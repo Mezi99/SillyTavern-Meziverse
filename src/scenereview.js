@@ -9,9 +9,11 @@
 
 import {
     acceptEdit,
+    addMapVerdict,
     chatMessages,
     editMessage,
     editorTextarea,
+    mapVerdicts,
     on,
     personaName,
 } from './st.js';
@@ -19,6 +21,7 @@ import { saveSettings, settings } from './settings.js';
 import { notify } from './notify.js';
 import { weatherGlyph } from './prose.js';
 import { sourceOf } from './mapdata.js';
+import { refreshMap } from './map.js';
 import {
     buildPlaceTree,
     buildReview,
@@ -193,7 +196,7 @@ function requestRebuild() {
 
 function rebuild() {
     if (!win) return;
-    review = buildReview(chatMessages(), { persona: personaName() });
+    review = buildReview(chatMessages(), { persona: personaName(), verdicts: mapVerdicts() });
     tree = buildPlaceTree(review.rows);
 
     const found = new Set(review.rows.map(row => row.id));
@@ -256,6 +259,9 @@ function flagHtml(row) {
         if (row.fix && (flag.kind === 'typo' || flag.kind === 'parents')) {
             const text = flag.kind === 'typo' ? 'Fix' : 'Use full';
             parts.push(`<button type="button" data-mz-sr-fix="${esc(row.id)}">${text}</button>`);
+        }
+        for (const choice of flag.choices || []) {
+            parts.push(`<button class="is-verdict" type="button" data-mz-sr-verdict="${esc(flag.key)}" data-mz-sr-vkind="${esc(choice.kind)}" data-mz-sr-vkeys="${esc(JSON.stringify(choice.keys || []))}">${esc(choice.label)}</button>`);
         }
         return `<span class="mz-sr-pill">${parts.join('')}</span>`;
     }).join('')}</div>`;
@@ -391,7 +397,16 @@ function render() {
     if (!visible.length) {
         out.push(`<div class="mz-sr-empty">${onlyFlag && !query ? 'Nothing needs a look.' : 'No scene matches.'}</div>`);
     } else if (view === 'place') {
-        tree.roots.forEach(root => nodeHtml(root, 0, out));
+        // Vehicles are not places. They keep their rows and rename buttons,
+        // but they sit on their own shelf the way the map rail sorts them.
+        const sections = [
+            ['Places', tree.placeRoots],
+            ['Vehicles', tree.vehicleRoots],
+        ].filter(([, roots]) => roots.length);
+        sections.forEach(([label, roots]) => {
+            if (sections.length > 1) out.push(`<div class="mz-sr-gh">${label}</div>`);
+            roots.forEach(root => nodeHtml(root, 0, out));
+        });
     } else {
         out.push(...storyHtml(visible));
     }
@@ -470,6 +485,41 @@ function applyFix(id) {
     if (!row?.fix) return;
     const targets = exactRows(review.rows, row).map(other => ({ id: other.id, levels: row.fix.levels }));
     queue(targets, row.fix.kind === 'typo' ? 'Spelling fixed' : 'Full location applied');
+}
+
+/** Settles a map suspicion in the chat itself, so it survives a reload. */
+function saveVerdict(button) {
+    const reason = writeBlockReason();
+    if (reason) {
+        notify(reason, 'warning');
+        return;
+    }
+
+    const kind = button.dataset.mzSrVkind;
+    let keys = null;
+    try {
+        keys = JSON.parse(button.dataset.mzSrVkeys || '[]');
+    } catch {
+        notify('That decision could not be read.', 'error');
+        return;
+    }
+
+    const result = addMapVerdict(kind, keys);
+    if (result === 'failed') {
+        notify('That decision could not be saved.', 'error');
+        return;
+    }
+
+    editing = null;
+    rename = null;
+    pending = null;
+    rebuild();
+    if (isSceneReviewOpen()) render();
+    refreshMap();
+    notify(result === 'saved'
+        ? 'Decision saved in this chat.'
+        : 'Decision remembered here, but SillyTavern could not write it to disk.',
+    result === 'saved' ? 'success' : 'info');
 }
 
 function saveRename() {
@@ -766,6 +816,7 @@ function wireWin() {
         }
         if (button.dataset.mzSrSave !== undefined) { saveEditor(button.dataset.mzSrSave); return; }
         if (button.dataset.mzSrFix !== undefined) { applyFix(button.dataset.mzSrFix); return; }
+        if (button.dataset.mzSrVerdict !== undefined) { saveVerdict(button); return; }
         if (button.hasAttribute('data-mz-sr-batchcancel')) { pending = null; render(); return; }
         if (button.hasAttribute('data-mz-sr-apply')) { void runPending(); return; }
         if (button.hasAttribute('data-mz-sr-stop')) { cancelRequested = true; return; }

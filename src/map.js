@@ -27,7 +27,7 @@ import {
     stoodPlaces,
 } from './mapdata.js';
 import { recordSrc } from './backgrounds.js';
-import { bgStore, chatMessages, currentChatId, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
+import { bgStore, chatMessages, currentChatId, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
 import { mapMiniOn, mapOn, saveSettings, settings } from './settings.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord, weatherFx } from './terrain.js';
 
@@ -399,6 +399,8 @@ function chatSignature() {
         const text = typeof message.mes === 'string' ? message.mes : '';
         signature += `|${swipes}:${Number(message.swipe_id ?? 0)}:${hashFold(text)}`;
     }
+    const verdicts = mapVerdicts();
+    signature += `|u:${verdicts.unique.join(',')}|s:${verdicts.same.map(pair => pair.join('~')).join(',')}`;
     return signature;
 }
 
@@ -433,7 +435,7 @@ function ensure() {
         let obs = extractObservations(messages, { persona: personaName() });
         // No tags in the story: the drawn backgrounds still name their places.
         if (!obs.length) obs = extractStampObservations(messages, bgStore().records);
-        atlas = obs.length ? buildAtlas(obs) : null;
+        atlas = obs.length ? buildAtlas(obs, { verdicts: mapVerdicts() }) : null;
         derived = atlas ? deriveLegs(atlas) : null;
         layout = null;
         layoutDepth = null;
@@ -614,6 +616,7 @@ function renderChart(mode) {
             flagged.add(b);
         });
         Object.values(nodes).forEach(node => {
+            if (node.resolved) return;
             if (atlas.flags.ambiguous.includes(node.fold) || atlas.flags.mobilePending.includes(node.fold)) flagged.add(node.id);
         });
     }

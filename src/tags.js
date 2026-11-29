@@ -33,7 +33,8 @@ const MARKS = new Set(['lie', 'filter', 'flashback']);
 const NAMES = new Set([...SELF, ...KEEP, ...HIDDEN, ...MARKS]);
 
 const OPEN = /<([A-Za-z][A-Za-z0-9_-]*)/y;
-const ATTRIBUTE = /([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const IDENT = /[A-Za-z_:][\w:.-]*/y;
+const ASSIGN = /([A-Za-z_:][\w:.-]*)\s*=\s*/g;
 
 const parseCache = new WeakMap();
 
@@ -349,29 +350,116 @@ function findOpen(text, from, inCode) {
     return null;
 }
 
+function skipSpace(text, from) {
+    let cursor = from;
+    while (cursor < text.length && /\s/.test(text[cursor])) cursor += 1;
+    return cursor;
+}
+
+/** The end of an unquoted attribute value: the next assignment, or the tag's
+    own close. Spaces belong to the value until a new `name=` begins, so a
+    malformed `weather=(Full dark, wind)")` cannot eat the tag after it. */
+function unquotedStop(text, from) {
+    let cursor = from;
+    while (cursor < text.length) {
+        const char = text[cursor];
+        if (char === '<' || char === '>') return cursor;
+        if (!/\s/.test(char)) {
+            cursor += 1;
+            continue;
+        }
+
+        const probe = skipSpace(text, cursor);
+        if (probe >= text.length) return text.length;
+        if (text[probe] === '>' || (text[probe] === '/' && text[probe + 1] === '>')) return cursor;
+
+        IDENT.lastIndex = probe;
+        const next = IDENT.exec(text);
+        if (next && next.index === probe) {
+            const equals = skipSpace(text, next.index + next[0].length);
+            if (text[equals] === '=') return cursor;
+        }
+        cursor = probe;
+    }
+    return text.length;
+}
+
 function readTag(text, open, inCode) {
     let cursor = open.nameEnd;
-    let quote = null;
     let close = -1;
+    let hardEnd = -1;
 
-    for (; cursor < text.length; cursor += 1) {
+    while (cursor < text.length) {
         const char = text[cursor];
-        if (quote) {
-            if (char === quote) quote = null;
-        } else if (char === '"' || char === "'") {
-            quote = char;
-        } else if (char === '>') {
-            close = cursor;
+
+        // A catalogue tag starting inside this one means the open tag was
+        // malformed. Stop before it instead of swallowing the tag after it.
+        if (char === '<') {
+            const nested = findOpen(text, cursor, inCode);
+            if (nested && nested.index === cursor) {
+                hardEnd = cursor;
+                break;
+            }
+        }
+
+        if (char === '>' || (char === '/' && text[cursor + 1] === '>')) {
+            close = char === '>' ? cursor : cursor + 1;
             break;
+        }
+        if (/\s/.test(char)) {
+            cursor += 1;
+            continue;
+        }
+
+        IDENT.lastIndex = cursor;
+        const name = IDENT.exec(text);
+        if (!name || name.index !== cursor) {
+            cursor += 1;
+            continue;
+        }
+
+        let at = skipSpace(text, name.index + name[0].length);
+        if (text[at] !== '=') {
+            cursor = name.index + name[0].length;
+            continue;
+        }
+        at = skipSpace(text, at + 1);
+        if (at >= text.length) {
+            cursor = at;
+            break;
+        }
+
+        if (text[at] === '"' || text[at] === "'") {
+            const end = text.indexOf(text[at], at + 1);
+            if (end < 0) {
+                cursor = text.length;
+                break;
+            }
+            cursor = end + 1;
+        } else {
+            cursor = unquotedStop(text, at);
         }
     }
 
-    const innerEnd = close >= 0 ? close : text.length;
+    const innerEnd = close >= 0 ? close : hardEnd >= 0 ? hardEnd : text.length;
     const inner = text.slice(open.nameEnd, innerEnd);
     const attrs = parseAttributes(inner);
 
     const slash = /\/\s*$/.test(inner);
     const selfClosing = SELF.has(open.name) || slash;
+
+    if (hardEnd >= 0 && close < 0) {
+        return {
+            name: open.name,
+            attrs,
+            body: null,
+            selfClosing,
+            closed: selfClosing,
+            openEnded: selfClosing,
+            start: open.index,
+            end: hardEnd,
+        };
+    }
 
     if (selfClosing) {
         return {
@@ -439,13 +527,28 @@ function readTag(text, open, inCode) {
 
 function parseAttributes(inner) {
     const attrs = {};
-    ATTRIBUTE.lastIndex = 0;
+    ASSIGN.lastIndex = 0;
 
     let match;
-    while ((match = ATTRIBUTE.exec(inner))) {
+    while ((match = ASSIGN.exec(inner))) {
         const name = match[1].toLowerCase();
-        if (match[2] !== undefined) attrs[name] = decodeAttr(match[2]);
-        else attrs[name] = decodeAttr(match[3] ?? '');
+        const start = ASSIGN.lastIndex;
+        let value;
+
+        if (inner[start] === '"' || inner[start] === "'") {
+            const quote = inner[start];
+            const end = inner.indexOf(quote, start + 1);
+            value = end < 0 ? inner.slice(start + 1) : inner.slice(start + 1, end);
+            ASSIGN.lastIndex = end < 0 ? inner.length : end + 1;
+        } else {
+            const end = unquotedStop(inner, start);
+            value = inner.slice(start, end)
+                .replace(/\s*\/\s*$/, '')
+                .replace(/^["']+|["'\s]+$/g, '');
+            ASSIGN.lastIndex = end;
+        }
+
+        attrs[name] = decodeAttr(value);
     }
 
     return attrs;
@@ -487,17 +590,28 @@ export function sceneTagAt(mes, at) {
  * @param {string} mes the raw message text
  * @param {number} at the scene tag's ordinal in that message
  * @param {Record<string, string>} changes attribute name -> new value
+ * @param {{expect?:Record<string,string>}} [options] values the tag must
+ *   already carry - a row/tag mismatch refuses the edit rather than silently
+ *   changing a different tag.
  * @returns {string} the message with only that tag's attributes rewritten
  */
-export function editSceneAttrs(mes, at, changes) {
+export function editSceneAttrs(mes, at, changes, { expect = null } = {}) {
     const text = typeof mes === 'string' ? mes : '';
     const tag = sceneTagAt(text, at);
     if (!tag) return text;
 
+    const wanted = Object.entries(changes || {});
+    if (!wanted.length) return text;
+
+    if (expect && Object.entries(expect).some(([name, value]) =>
+        String(tag.attrs[String(name).toLowerCase()] ?? '') !== String(value ?? ''))) {
+        return text;
+    }
+
     // a scene is always self-closing here, so the tag is one open span
     let open = text.slice(tag.start, tag.end);
 
-    for (const [name, value] of Object.entries(changes || {})) {
+    for (const [name, value] of wanted) {
         const escaped = encodeAttrValue(value);
         const written = new RegExp(`(\\s${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=\\s*)(?:"[^"]*"|'[^']*')`, 'i');
 
@@ -508,7 +622,13 @@ export function editSceneAttrs(mes, at, changes) {
             : open.replace(/\s*(\/?)\s*>$/, (all, slash) => ` ${name}="${escaped}"${slash ? ' /' : ''}>`);
     }
 
-    return text.slice(0, tag.start) + open + text.slice(tag.end);
+    const after = text.slice(0, tag.start) + open + text.slice(tag.end);
+    const check = sceneTagAt(after, at);
+    if (wanted.some(([name, value]) =>
+        !check || String(check.attrs[String(name).toLowerCase()] ?? '') !== String(value ?? ''))) {
+        return text;
+    }
+    return after;
 }
 
 /* ---------- code spans ---------- */

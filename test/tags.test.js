@@ -332,6 +332,27 @@ test('a scene edit off the end changes nothing', () => {
     assert.equal(editSceneAttrs('no tags at all', 0, { location: 'Nowhere' }), 'no tags at all');
 });
 
+test('a malformed attribute never swallows the next catalogue tag', () => {
+    const mes = [
+        '<scene date="Day 1" location="USA | New York City | Main Room" weather=(Full dark, wind howling, 36°F)" />',
+        '<scene date="Day 1" location="Istanbul" weather="Clear" />',
+    ].join('\n');
+    const tags = parseTags(mes);
+
+    assert.equal(tags.length, 2);
+    assert.equal(tags[0].attrs.location, 'USA | New York City | Main Room');
+    assert.equal(tags[1].attrs.location, 'Istanbul');
+    assert.equal(editSceneAttrs(mes, 1, { location: 'Ankara' }).includes('location="Ankara"'), true);
+});
+
+test('an edit refuses a tag that no longer matches the row it came from', () => {
+    const mes = '<scene location="Docks" /><scene location="Castle" />';
+
+    assert.equal(editSceneAttrs(mes, 1, { location: 'Keep' }, { expect: { location: 'Docks' } }), mes);
+    assert.equal(editSceneAttrs(mes, 1, { location: 'Keep' }, { expect: { location: 'Castle' } }),
+        '<scene location="Docks" /><scene location="Keep" />');
+});
+
 test('sceneTagAt counts scenes like the ribbons do', () => {
     const mes = 'a <scene date="1" /> b <scene date="2"> c';
 

@@ -128,12 +128,10 @@ test('shape 1: a fixed container with varying spots builds one containment tree'
     assert.equal(Object.values(atlas.nodes).filter(node => node.kind === 'mobile').length, 0);
 });
 
-test('shape 2: one mobile node per vehicle, trips as legs, parked stops as spots of their place', () => {
+test('explicit En Route: one mobile node per vehicle, with a travelled trail', () => {
     const atlas = buildAtlas(obs(
         ['USA', 'New York City', 'En Route', 'Jin\u2019s Lotus Emira - Interior'],
-        ['USA', 'New York City', 'Street', 'Jin\u2019s Lotus Emira - Interior'],
-        ['USA', 'New York City', 'Local Cafe Parking Lot', 'Jin\u2019s Lotus Emira'],
-        ['USA', 'New York City', 'Downtown Streets', 'Jin\u2019s Lotus Emira'],
+        ['USA', 'New York City', 'En Route', 'Jin\u2019s Lotus Emira'],
     ));
 
     const car = byFold(atlas, 'jins lotus emira');
@@ -142,24 +140,36 @@ test('shape 2: one mobile node per vehicle, trips as legs, parked stops as spots
     assert.equal(car[0].parentId, null);
     assert.equal(car[0].key, '~jins lotus emira');
     assert.equal(car[0].name, 'Jin\u2019s Lotus Emira');
-    assert.equal(car[0].visits.length, 4);
-    assert.equal(car[0].trajectory.length, 4);
+    assert.equal(car[0].visits.length, 2);
+    assert.equal(car[0].trajectory.length, 2);
 
     // route context above the keyword is where the car WAS - placed as the
-    // trail's crossed levels (visited, never a stop); the generic street
-    // levels name no place and stay out
-    assert.deepEqual(foldsOf(atlas).sort(), [
-        'jins lotus emira',
-        'local cafe parking lot',
-        'new york city',
-        'usa',
-    ]);
-    const lot = byFold(atlas, 'local cafe parking lot')[0];
-    assert.equal(lot.kind, 'spot');
+    // trail's crossed levels (visited, never a stop); the keyword itself names
+    // no place
+    assert.deepEqual(foldsOf(atlas).sort(), ['jins lotus emira', 'new york city', 'usa']);
     assert.deepEqual(
         car[0].trajectory.map(stop => (stop.positionId ? atlas.nodes[stop.positionId].name : null)),
-        ['New York City', 'New York City', 'Local Cafe Parking Lot', 'New York City']);
-    assert.deepEqual(car[0].trajectory.map(stop => !!stop.moving), [true, true, false, true]);
+        ['New York City', 'New York City']);
+    assert.deepEqual(car[0].trajectory.map(stop => !!stop.moving), [true, true]);
+});
+
+test('En Route alone is transport; a bike under a backyard is a place', () => {
+    const ride = buildAtlas(obs(['USA', 'Mike\u2019s backyard', 'En Route', 'Mike\u2019s bike']));
+    const bike = byFold(ride, 'mikes bike')[0];
+    assert.equal(bike.kind, 'mobile');
+    assert.equal(bike.key, '~mikes bike');
+    assert.equal(byFold(ride, 'en route').length, 0);
+
+    const parked = buildAtlas(obs(['USA', 'Mike\u2019s backyard', 'Mike\u2019s bike']));
+    const spot = byFold(parked, 'mikes bike')[0];
+    assert.equal(spot.kind, 'spot');
+    assert.equal(parked.nodes[spot.parentId].fold, 'mikes backyard');
+    assert.equal(Object.values(parked.nodes).filter(node => node.kind === 'mobile').length, 0);
+
+    const street = buildAtlas(obs(['Street', 'The Car'], ['Road', 'The Car']));
+    assert.equal(byFold(street, 'the car')[0].kind, 'spot');
+    assert.equal(byFold(street, 'street').length, 1);
+    assert.equal(byFold(street, 'road').length, 1);
 });
 
 test('en route places the route context as the trail - soft, and nothing at the keyword', () => {
@@ -224,9 +234,9 @@ test('stable keys: same-named rooms in different buildings get different keys', 
 
 test('an aspect is the same place, and its interior/exterior flavour is remembered', () => {
     const atlas = buildAtlas(obs(
-        ['Garage', 'Jin\u2019s Lotus Emira - Interior'],
-        ['Driveway', 'Jin\u2019s Lotus Emira - Interior'],
-        ['Parking Lot', 'Jin\u2019s Lotus Emira'],
+        ['Garage', 'En Route', 'Jin\u2019s Lotus Emira - Interior'],
+        ['Driveway', 'En Route', 'Jin\u2019s Lotus Emira - Interior'],
+        ['Parking Lot', 'En Route', 'Jin\u2019s Lotus Emira'],
     ));
 
     const car = byFold(atlas, 'jins lotus emira');
@@ -255,29 +265,34 @@ test('depth healing: bare and middle-dropped chains attach to the known subtree'
     assert.equal(locker[0].parentId, school[0].id);
 });
 
-test('two same-named rooms stay two nodes, and the bare one flags as ambiguous', () => {
-    const atlas = buildAtlas(obs(
+test('two same-named rooms stay two nodes, and a saved verdict settles both', () => {
+    const story = () => obs(
         ['Jammie\u2019s house', 'Kitchen'],
         ['Anna\u2019s house', 'Kitchen'],
         ['Kitchen'],
-    ));
+    );
+    const atlas = buildAtlas(story());
 
     const kitchens = byFold(atlas, 'kitchen');
     assert.equal(kitchens.length, 2);
     assert.ok(atlas.flags.ambiguous.includes('kitchen'));
-    assert.ok(atlas.flags.mobilePending.includes('kitchen'));
+    assert.equal(atlas.flags.mobilePending.length, 0);
     assert.equal(Object.values(atlas.nodes).filter(node => node.kind === 'mobile').length, 0);
 
     const recent = kitchens.reduce((a, b) => (a.lastSeen > b.lastSeen ? a : b));
     assert.deepEqual(recent.visits, [1, 2]);
+
+    const settled = buildAtlas(story(), { verdicts: { unique: kitchens.map(node => node.key) } });
+    assert.equal(settled.flags.ambiguous.length, 0);
+    assert.deepEqual(byFold(settled, 'kitchen').map(node => !!node.resolved), [true, true]);
 });
 
-test('interleaving other places never splits a mobile place', () => {
+test('interleaving other places never splits an explicit mobile place', () => {
     const atlas = buildAtlas(obs(
         ['En Route', 'The Car'],
         ['Jammie\u2019s house', 'Kitchen'],
-        ['Street', 'The Car'],
-        ['Road', 'The Car'],
+        ['En Route', 'The Car'],
+        ['En Route', 'The Car'],
     ));
 
     const car = byFold(atlas, 'the car');
@@ -286,10 +301,8 @@ test('interleaving other places never splits a mobile place', () => {
     assert.equal(car[0].trajectory.length, 3);
     assert.equal(byFold(atlas, 'kitchen').length, 1);
 
-    // route context is not a place
+    // the keyword is route talk, not a place
     assert.equal(byFold(atlas, 'en route').length, 0);
-    assert.equal(byFold(atlas, 'street').length, 0);
-    assert.equal(byFold(atlas, 'road').length, 0);
 });
 
 test('equivalences fold two spellings onto one place', () => {
@@ -742,6 +755,30 @@ test('similarity is flagged for the curator, and digits alone never flag', () =>
     assert.ok(pair('st vincents high school', 'st vincents high'));
     assert.ok(!pair('pier 9', 'pier 10'));
     assert.equal(atlas.flags.same.length, 2);
+});
+
+test('similarity never compares a vehicle room with a land place', () => {
+    const atlas = buildAtlas(obs(
+        ['Corporate Space', 'En Route', 'Mira Spaceship', 'Corridor'],
+        ['Corporate Space', 'En Route', 'CV-7742 Shuttle', 'Corridor'],
+        ['Corporate Space', 'Helios-9', 'Platform K-22', 'Vault Corridor'],
+    ));
+
+    // "corridor" would otherwise look like "vault corridor" and like the
+    // other ship's corridor. Vehicles sit apart from places on the rail, so
+    // their rooms sit apart in the flag list too.
+    assert.equal(atlas.flags.same.length, 0);
+});
+
+test('a saved same-place verdict silences its pair for good', () => {
+    const story = () => obs(['The Docks'], ['Docks'], ['Pier 9'], ['Pier 10']);
+    const first = buildAtlas(story());
+    const [a, b] = first.flags.same[0];
+    const keys = [first.nodes[a].key, first.nodes[b].key];
+
+    const settled = buildAtlas(story(), { verdicts: { same: [keys] } });
+    assert.equal(settled.flags.same.length, 0);
+    assert.deepEqual(Object.values(settled.nodes).filter(node => node.resolved).map(node => node.key).sort(), keys.slice().sort());
 });
 
 test('the trail: the journey segments through every level the ship crossed', () => {

@@ -305,6 +305,17 @@
     text-align: center;
 }
 
+.mz-sr-gh {
+    margin: 14px 0 4px;
+    color: var(--mz-text-dim);
+    font-size: var(--mz-text-xs);
+    font-weight: 700;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+}
+
+.mz-sr-gh:first-child { margin-top: 2px; }
+
 /* ---------- by place ---------- */
 
 .mz-sr-node { margin-top: 2px; }
@@ -470,9 +481,11 @@
 
 .mz-sr-pill {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
-    max-width: 300px;
+    max-width: 360px;
     padding: 2px 4px 2px 9px;
     border: 1px solid var(--mz-flag-line);
     border-radius: var(--mz-r-pill);
@@ -498,6 +511,13 @@
 }
 
 .mz-sr-pill button:hover { filter: brightness(1.1); }
+
+.mz-sr-pill button.is-verdict {
+    border: 1px solid var(--mz-flag-line);
+    background: var(--mz-surface-2);
+    color: var(--mz-flag);
+    font-weight: 500;
+}
 
 .mz-sr-acts { display: flex; gap: 2px; opacity: .75; }
 .mz-sr-tag:hover .mz-sr-acts,

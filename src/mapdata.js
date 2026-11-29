@@ -16,16 +16,14 @@
  *     USA | New York City | St. Vincent's High School | Main Hallway
  *     ...the tail is a spot inside a fixed container. Plain containment.
  *
- *   Shape 2 - stable tail, churning prefix:
+ *   Shape 2 - an explicit ride:
  *     USA | New York City | En Route | Jin's Lotus Emira - Interior
- *     USA | New York City | Street | Jin's Lotus Emira - Interior
- *     ...the tail is a MOBILE place (the car). Route context above it is not
- *     a place at all: the En Route rule (`en route`, or a legacy transient
- *     spot above a known vehicle) places nothing at or above the keyword -
- *     the prefix of a leg cannot be trusted - and the level after it is THE
- *     vehicle. One mobile node per vehicle, keyed by name, with a trajectory
- *     of parked positions; the journeys between places are legs (deriveLegs),
- *     not containment.
+ *     ...the level right after `En Route` is a MOBILE place (the vehicle),
+ *     and the route context above it is not a place at all. Nothing else
+ *     makes a place mobile: `Mike's backyard | Mike's bike` is a bike sitting
+ *     in a backyard, so every level is a place. One mobile node per vehicle,
+ *     keyed by name, with a trajectory of the levels the ride crossed; the
+ *     journeys between places are legs (deriveLegs), not containment.
  *
  * One rule shapes everything below: false splits are cosmetic, false merges
  * corrupt the map. Auto-merge happens only on fold-equality (spelling drift),
@@ -329,10 +327,6 @@ export function isTransientFold(fold) {
         && words.some(word => TRANSIENT_STRONG.has(word));
 }
 
-/* Things that move: one more piece of evidence that a churning tail is a
-   mobile place and not two same-named rooms. */
-const VEHICLE = /\b(?:car|bus|train|ship|boat|plane|aircraft|taxi|van|truck|motorcycle|bike|scooter|rv|camper|wagon|carriage|subway|ferry|yacht|jet|limo|limousine|vessel|helicopter|tram|trolley|suv|horse|steed|mount|cart|caravan|sled|rickshaw|palanquin|chariot|starship|spaceship|shuttle|rocket|pod|orbiter|freighter|lander|skiff|canoe|barge|galleon|raft|submarine|dirigible|balloon|glider|hovercar|speeder)\b/;
-
 /* ---------- the atlas ---------- */
 
 /**
@@ -353,13 +347,14 @@ const VEHICLE = /\b(?:car|bus|train|ship|boat|plane|aircraft|taxi|van|truck|moto
  * that ended at it - the places pictures belong to.
  *
  * @param {Array<{chain:string[], at?:object, date?:string, time?:string, hour?:number|null, weather?:string, locationTag?:string, present?:string[]}>} observations
- * @param {{equivalences?: Array<[string, string]>}} [options]
+ * @param {{equivalences?: Array<[string, string]>, verdicts?:object}} [options]
  *   `equivalences` are known-same name pairs ("NYC" = "New York City") -
  *   the bg store's alias map and the curator's merges feed this. Raw names or
- *   folds both work.
- * @returns {{nodes:Record<string,object>, order:string[], roots:string[], flags:{same:string[][], mobilePending:string[], ambiguous:string[]}, observations:object[]}}
+ *   folds both work. `verdicts` is the chat's saved `{unique, same}` decision
+ *   list; a resolved node keeps its place but stops raising flags.
+ * @returns {{nodes:Record<string,object>, order:string[], roots:string[], flags:{same:string[][], mobilePending:string[], ambiguous:string[]}, observations:object[], resolved:Set<string>}}
  */
-export function buildAtlas(observations, { equivalences = [] } = {}) {
+export function buildAtlas(observations, { equivalences = [], verdicts = null } = {}) {
     const obs = (Array.isArray(observations) ? observations : [])
         .map(entry => processObservation(entry))
         .filter(entry => entry && entry.parts.length);
@@ -376,25 +371,20 @@ export function buildAtlas(observations, { equivalences = [] } = {}) {
 
     const flags = { same: [], mobilePending: [], ambiguous: [] };
 
-    /* The En Route rule: route context is not a place. A chain with a route
-       keyword places nothing at or above it - a flight changes country
-       mid-leg, so the prefix cannot be trusted - and the level right after
-       the keyword is THE vehicle: one mobile node per folded vehicle name,
-       shared by every trip and every parked stop. `en route` is the keyword
-       by contract; a legacy transient spot counts only above a known
-       vehicle, so "Main Street | Building 5" stays a place. The churn
-       analysis remains the evidence for old chats without the keyword. */
-    const analysis = analyseChurn(obs);
-    flags.mobilePending.push(...analysis.pending);
-
-    const vehicleFolds = new Set(analysis.mobileFolds);
+    /* The En Route rule: route context is not a place. A chain with the
+       literal `En Route` keyword places nothing at or above it - a flight
+       changes country mid-leg, so the prefix cannot be trusted - and the
+       level right after the keyword is THE vehicle: one mobile node per
+       folded vehicle name. Nothing else makes a node mobile: a bike in a
+       backyard is a place inside that backyard. */
+    const vehicleFolds = new Set();
     for (const entry of obs) {
         for (let i = 0; i < entry.parts.length - 1; i += 1) {
             if (entry.parts[i].fold === 'en route') vehicleFolds.add(entry.parts[i + 1].fold);
         }
     }
     for (const entry of obs) {
-        const keyword = enRouteKeyword(entry.parts, vehicleFolds);
+        const keyword = enRouteKeyword(entry.parts);
         if (keyword < 0) continue;
         const vehicle = entry.parts[keyword + 1] || null;
         if (vehicle) vehicleFolds.add(vehicle.fold);
@@ -594,8 +584,38 @@ export function buildAtlas(observations, { equivalences = [] } = {}) {
 
     flagSimilar(nodes, order, flags);
 
+    /* A saved verdict never rewrites where a scene says it is - it only
+       silences the suspicion. Node keys are stable folded paths, so the
+       decision follows the place through a rebuild. */
+    const decisions = mapVerdictsOf(verdicts);
+    const resolved = new Set();
+    for (const id of order) {
+        if (decisions.unique.includes(nodes[id].key)) resolved.add(id);
+    }
+    for (const [a, b] of decisions.same) {
+        const left = order.find(id => nodes[id].key === a);
+        const right = order.find(id => nodes[id].key === b);
+        if (!left || !right) continue;
+        resolved.add(left);
+        resolved.add(right);
+    }
+    for (const id of resolved) nodes[id].resolved = true;
+
+    const held = new Set(resolved);
+    flags.same = flags.same.filter(([a, b]) => !held.has(a) && !held.has(b));
+    for (const key of Object.keys(flags)) {
+        if (!Array.isArray(flags[key]) || typeof flags[key][0] !== 'string') continue;
+        const fold = flags[key][0];
+        const settled = order.some(id => nodes[id].fold === fold && held.has(id));
+        const live = order.some(id => nodes[id].fold === fold && !held.has(id));
+        // One settled node in a suspicious fold means the user has spoken for
+        // that name: the whole suspicion retires, including a bare tag that
+        // healed onto one of the twins.
+        if (settled || !live) flags[key] = [];
+    }
+
     const roots = order.filter(id => !nodes[id].parentId);
-    return { nodes, order, roots, flags, observations: obs };
+    return { nodes, order, roots, flags, observations: obs, resolved };
 }
 
 /** One observation's chain as identity-ready parts (empty folds dropped). */
@@ -627,83 +647,43 @@ function processObservation(entry) {
 }
 
 /**
- * The index of a chain's route keyword, or -1 when it has none: `en route`
- * by contract, or a legacy transient spot sitting right above a known
- * vehicle (the old tags churned the position instead of naming the keyword).
+ * The index of a chain's literal route keyword, or -1 when it has none. An
+ * unmarked bike, street or interior is a place: only `En Route` declares a
+ * ride, so a same-named bike/kitchen under a backyard/house stays where the
+ * tag says it is.
  */
-function enRouteKeyword(parts, vehicleFolds) {
-    for (let i = 0; i < parts.length; i += 1) {
-        if (parts[i].fold === 'en route') return i;
-        const next = parts[i + 1];
-        if (next && isTransientFold(parts[i].fold) && (vehicleFolds.has(next.fold) || next.aspect)) return i;
-    }
-    return -1;
+function enRouteKeyword(parts) {
+    return parts.findIndex(part => part.fold === 'en route');
 }
 
-/**
- * Shape 2 detection over the story: for each place, compare its occurrences
- * (by deepest name, consecutive in story order) - a stable tail with churned
- * content above it is churn evidence for the tail. Two churns with two
- * distinct positions make a mobile place when the evidence says "thing that
- * moves" (a transient position, a vehicle word, or an interior/exterior
- * aspect); without that flavour it only raises a flag - same-named rooms in
- * different buildings must never merge.
- */
-function analyseChurn(obs) {
-    const churn = new Map();
-    const positions = new Map();
-    const aspectFolds = new Set();
-
-    for (const entry of obs) {
-        for (const part of entry.parts) {
-            if (part.aspect) aspectFolds.add(part.fold);
+/** Only well-formed, chat-saved verdicts count; a malformed store is ignored. */
+function mapVerdictsOf(value) {
+    const unique = [];
+    const seenKeys = new Set();
+    for (const key of Array.isArray(value?.unique) ? value.unique : []) {
+        const text = typeof key === 'string' ? key.trim() : '';
+        if (text && !seenKeys.has(text)) {
+            seenKeys.add(text);
+            unique.push(text);
         }
     }
 
-    const lastByFold = new Map();
-    obs.forEach((entry, i) => {
-        const folds = entry.parts.map(part => part.fold);
-        const deepest = folds[folds.length - 1];
-        const prev = lastByFold.get(deepest);
-        lastByFold.set(deepest, i);
-        if (prev === undefined) return;
-
-        const a = obs[prev].parts.map(part => part.fold);
-        const b = folds;
-        let shared = 0;
-        while (shared < a.length && shared < b.length && a[a.length - 1 - shared] === b[b.length - 1 - shared]) shared += 1;
-        if (!shared) return;
-
-        const aboveA = a.slice(0, a.length - shared);
-        const aboveB = b.slice(0, b.length - shared);
-        if (aboveA.length === aboveB.length && aboveA.every((fold, k) => fold === aboveB[k])) return;
-
-        const tailTop = b[b.length - shared];
-        churn.set(tailTop, (churn.get(tailTop) || 0) + 1);
-
-        const spots = positions.get(tailTop) || new Set();
-        for (const chain of [a, b]) {
-            const position = chain[chain.length - shared - 1];
-            if (position) spots.add(position);
-        }
-        positions.set(tailTop, spots);
-    });
-
-    const mobileFolds = new Set();
-    const pending = [];
-    for (const [fold, count] of churn) {
-        if (count < 2) continue;
-        const spots = [...(positions.get(fold) || [])];
-        if (spots.length < 2) continue;
-
-        const strong = spots.some(fold2 => isTransientFold(fold2))
-            || VEHICLE.test(fold)
-            || aspectFolds.has(fold);
-        if (strong) mobileFolds.add(fold);
-        else pending.push(fold);
+    const same = [];
+    const seenPairs = new Set();
+    for (const pair of Array.isArray(value?.same) ? value.same : []) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const a = typeof pair[0] === 'string' ? pair[0].trim() : '';
+        const b = typeof pair[1] === 'string' ? pair[1].trim() : '';
+        // A repeated key is a deliberate "this one" verdict: the user has
+        // settled that exact node, even when a bare tag had healed onto it.
+        if (!a || !b) continue;
+        const id = [a, b].sort().join('\u0000');
+        if (seenPairs.has(id)) continue;
+        seenPairs.add(id);
+        same.push([a, b]);
     }
 
-    return { mobileFolds, pending };
+    return { unique, same };
 }
 
 /** Union-find over folded names: the identity behind merges. */
@@ -742,6 +722,16 @@ function tokens(fold) {
     return new Set(String(fold ?? '').split(/[^a-z0-9]+/).filter(Boolean));
 }
 
+/** The mobile root a node belongs to, or null for land. A room aboard a
+    vehicle belongs to that vehicle alone and is never a near-twin of a land
+    place or of a room aboard another vehicle. */
+function vehicleRootOf(node, nodes) {
+    for (let at = node; at; at = at.parentId ? nodes[at.parentId] : null) {
+        if (at.kind === 'mobile') return at.id;
+    }
+    return null;
+}
+
 function flagSimilar(nodes, order, flags) {
     for (let i = 0; i < order.length && flags.same.length < FLAG_PAIRS_MAX; i += 1) {
         for (let j = i + 1; j < order.length && flags.same.length < FLAG_PAIRS_MAX; j += 1) {
@@ -749,6 +739,7 @@ function flagSimilar(nodes, order, flags) {
             const b = nodes[order[j]];
             if (a.fold === b.fold) continue;
             if (a.fold.replace(/\d+/g, '#') === b.fold.replace(/\d+/g, '#')) continue;
+            if (vehicleRootOf(a, nodes) !== vehicleRootOf(b, nodes)) continue;
 
             const ta = tokens(a.fold);
             const tb = tokens(b.fold);

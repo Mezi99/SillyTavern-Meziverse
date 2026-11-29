@@ -81,6 +81,75 @@ test('a shallow location with a deeper same-named leaf suggests its parents', ()
     assert.deepEqual(short.fix.levels, ['Building', 'Office']);
 });
 
+test('two houses\' kitchens are distinct, not a missing-parents case', () => {
+    const { rows } = buildReview(messagesOf(
+        scene('USA | New York City | Brooklyn | Johanson House | Kitchen'),
+        scene('USA | New York City | Manhattan | Choi Residence | Kitchen'),
+    ));
+    const choi = rows.find(row => row.placeKey.includes('Choi Residence'));
+
+    assert.ok(choi);
+    assert.equal(choi.flags.some(flag => flag.key === 'parents'), false);
+    assert.equal(choi.fix, null);
+    assert.equal(choi.hard, false);
+});
+
+test('a real parents flag offers both verdicts, and a saved one settles it for good', () => {
+    const story = messagesOf(scene('Office'), scene('Building | Office'));
+    const first = buildReview(story);
+    const short = first.rows.find(row => row.placeKey === 'Office');
+    const flag = short?.flags.find(item => item.key === 'parents');
+
+    assert.ok(flag);
+    assert.equal(flag.choices.filter(choice => choice.kind === 'same').length, 1);
+    assert.equal(flag.choices.filter(choice => choice.kind === 'unique').length, 1);
+    assert.deepEqual(short.fix.levels, ['Building', 'Office']);
+
+    const settled = buildReview(story, { verdicts: { same: [flag.choices[0].keys] } });
+    assert.ok(settled.rows.every(row => !row.flags.some(item => item.key === 'parents')));
+});
+
+test('the by-place tree keeps vehicles off the places shelf', () => {
+    const { rows } = buildReview(messagesOf(
+        scene('USA | House'),
+        scene('USA | En Route | Jin\'s Lotus Emira | Cockpit'),
+    ));
+    const tree = buildPlaceTree(rows);
+    const flat = node => [node.name, ...node.children.flatMap(flat)];
+
+    assert.ok(tree.placeRoots.some(node => node.name === 'USA'));
+    assert.ok(!tree.placeRoots.flatMap(flat).includes('En Route'));
+    assert.ok(tree.vehicleRoots.flatMap(flat).includes('En Route'));
+    assert.equal(tree.roots.length, tree.placeRoots.length + tree.vehicleRoots.length);
+});
+
+test('En Route vehicle rooms never borrow land parents or another vehicle', () => {
+    const { rows, summary } = buildReview(messagesOf(
+        scene('Corporate Space | En Route | CV-7742 Shuttle | Cockpit'),
+        scene('Corporate Space | Helios-9 | En Route | Mira Spaceship | Cockpit'),
+        scene('Cockpit'),
+    ));
+
+    // The guide's typo/parent checks are land checks. A ship's cockpit is not
+    // a shallow form of either land place, and `En Route` is not a parent.
+    assert.ok(rows.every(row => !row.flags.some(flag => flag.key === 'parents' || flag.key === 'typo')));
+    assert.ok(rows.every(row => !row.fix));
+    assert.equal(summary.places, 1, 'only the land place counts as a place');
+});
+
+test('the same vehicle room under different route context stays one vehicle space', () => {
+    const { rows } = buildReview(messagesOf(
+        scene('USA | En Route | Mira Spaceship | Cockpit'),
+        scene('Japan | En Route | Mira Spaceship | Cockpit'),
+    ));
+
+    assert.deepEqual(rows.map(row => row.levels), [
+        ['USA', 'En Route', 'Mira Spaceship', 'Cockpit'],
+        ['Japan', 'En Route', 'Mira Spaceship', 'Cockpit'],
+    ]);
+    assert.ok(rows.every(row => !row.flags.some(flag => flag.key === 'parents' || flag.key === 'typo')));
+});
+
 test('missing time and weather are soft chips, never a hard flag', () => {
     const { rows } = buildReview(messagesOf(scene('Home', { time: '', weather: '' })));
     const keys = rows[0].flags.map(flag => flag.key);
@@ -97,6 +166,47 @@ test('the map\'s similar-place flag joins the story flags', () => {
 
     assert.ok(annex?.hard);
     assert.equal(annex.flags.find(flag => flag.key === 'map-same')?.kind, 'similar');
+});
+
+test('a bare third kitchen offers both existing kitchens and a third place, and a verdict settles them', () => {
+    const story = messagesOf(
+        scene('USA | Jammie’s house | Kitchen'),
+        scene('USA | Choi residence | Kitchen'),
+        scene('Kitchen'),
+    );
+    const first = buildReview(story);
+    const bare = first.rows[2];
+    const flag = bare.flags.find(item => item.key.startsWith('map-ambiguous'));
+
+    assert.ok(flag);
+    assert.equal(flag.choices.filter(choice => choice.kind === 'same').length, 2);
+    assert.equal(flag.choices.filter(choice => choice.kind === 'unique').length, 1);
+
+    // One of those choices is the place the bare tag already healed onto.
+    // Settling it by name must clear the whole suspicion, not just its row.
+    const hereChoice = flag.choices.find(choice => choice.kind === 'same'
+        && choice.keys[0] === choice.keys[1]);
+    assert.ok(hereChoice);
+    const settledHere = buildReview(story, { verdicts: { same: [hereChoice.keys] } });
+    assert.ok(settledHere.rows.every(row => row.flags.length === 0 && !row.hard));
+
+    const keys = [...new Set(first.rows.map(row => row.nodeKey).filter(Boolean))].sort();
+    assert.equal(keys.length, 2);
+    const settled = buildReview(story, { verdicts: { unique: keys } });
+
+    assert.ok(settled.rows.every(row => row.flags.length === 0 && !row.hard));
+});
+
+test('a saved same-place verdict clears the similar-place flag in the review', () => {
+    const story = messagesOf(scene('USA | Grand Hotel'), scene('USA | Grand Hotel Annex'));
+    const first = buildReview(story);
+    const annex = first.rows.find(row => row.placeKey.endsWith('Annex'));
+    const keys = [first.rows[0].nodeKey, annex.nodeKey];
+
+    assert.ok(annex.flags.some(flag => flag.key === 'map-same'));
+    const settled = buildReview(story, { verdicts: { same: [keys] } });
+
+    assert.ok(settled.rows.every(row => row.flags.length === 0 && !row.hard));
 });
 
 test('buildPlaceTree folds spelling drift into one node and roots are populated', () => {
@@ -146,6 +256,16 @@ test('planEdits groups a message into one write and drops no-ops', () => {
     assert.equal(writes[0].after.includes('location="X | One"'), true);
     assert.equal(writes[0].after.includes('location="X | Three"'), true);
     assert.equal(writes[0].after.includes('location="A | Two"'), true);
+});
+
+test('planEdits refuses a row whose tag no longer matches what it shows', () => {
+    const text = [scene('A | One'), scene('B | Two')].join('\n');
+    const { rows } = buildReview(messagesOf(text));
+
+    // A stale ordinal would otherwise rewrite the first tag with the second
+    // row's location - the live malformed-tag bug.
+    rows[1].at = 0;
+    assert.deepEqual(planEdits(rows, [{ id: rows[1].id, levels: ['X', 'Two'] }]), []);
 });
 
 test('exactRows targets the same written location, not merely a folded twin', () => {

@@ -224,6 +224,102 @@ export function saveChatMetadata() {
     return false;
 }
 
+/* ---------- the chat's own place verdicts ---------- */
+
+/**
+ * The user's settled decisions about suspicious places, read from this chat's
+ * metadata. `unique` holds node keys the user says are separate places; `same`
+ * holds pairs the user says are one. Nothing here guesses: a bad store reads
+ * as no decisions at all.
+ *
+ * @returns {{unique:string[], same:Array<[string,string]>}}
+ */
+export function mapVerdicts() {
+    const value = ctx()?.chatMetadata?.meziverse?.mapVerdicts;
+    if (!value || typeof value !== 'object') return { unique: [], same: [] };
+
+    const unique = [];
+    const keys = new Set();
+    for (const key of Array.isArray(value.unique) ? value.unique : []) {
+        const text = typeof key === 'string' ? key.trim() : '';
+        if (text && !keys.has(text)) {
+            keys.add(text);
+            unique.push(text);
+        }
+    }
+
+    const same = [];
+    const pairs = new Set();
+    for (const pair of Array.isArray(value.same) ? value.same : []) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const a = typeof pair[0] === 'string' ? pair[0].trim() : '';
+        const b = typeof pair[1] === 'string' ? pair[1].trim() : '';
+        // A repeated key is a deliberate "this one" verdict: the user has
+        // settled that exact node, even when a bare tag had healed onto it.
+        if (!a || !b) continue;
+        const id = [a, b].sort().join('\u0000');
+        if (pairs.has(id)) continue;
+        pairs.add(id);
+        same.push([a, b]);
+    }
+
+    return { unique, same };
+}
+
+/**
+ * Saves one place verdict in the open chat and asks SillyTavern to persist it.
+ * The latest choice wins: calling a place unique withdraws any `same` pair that
+ * named it, and calling two places the same withdraws either's `unique` note.
+ * The decision outlives a reload because it lives in the chat, not the scene.
+ *
+ * @param {'unique'|'same'} kind
+ * @param {string[]} keys one or more keys for `unique`; two for `same` (the
+ *   same key twice settles that one place)
+ * @returns {'saved'|'memory-only'|'failed'}
+ */
+export function addMapVerdict(kind, keys) {
+    const context = ctx();
+    const metadata = context?.chatMetadata;
+    if (!metadata || typeof metadata !== 'object') return 'failed';
+
+    const wanted = (Array.isArray(keys) ? keys : [])
+        .map(key => typeof key === 'string' ? key.trim() : '')
+        .filter(Boolean);
+    if ((kind === 'unique' && !wanted.length) || (kind === 'same' && wanted.length !== 2)) {
+        return 'failed';
+    }
+
+    if (!metadata.meziverse || typeof metadata.meziverse !== 'object') metadata.meziverse = {};
+    const store = metadata.meziverse.mapVerdicts;
+    if (!store || typeof store !== 'object' || Array.isArray(store)) metadata.meziverse.mapVerdicts = {};
+    const target = metadata.meziverse.mapVerdicts;
+
+    if (!Array.isArray(target.unique)) target.unique = [];
+    if (!Array.isArray(target.same)) target.same = [];
+
+    if (kind === 'unique') {
+        for (const key of wanted) {
+            if (!target.unique.includes(key)) target.unique.push(key);
+        }
+        target.same = target.same.filter(pair => !Array.isArray(pair)
+            || !wanted.some(key => pair.includes(key)));
+    } else {
+        const [a, b] = wanted;
+        target.unique = target.unique.filter(key => key !== a && key !== b);
+        const held = target.same.some(pair => Array.isArray(pair)
+            && pair.length >= 2 && ((pair[0] === a && pair[1] === b) || (pair[0] === b && pair[1] === a)));
+        if (!held) target.same.push([a, b]);
+    }
+
+    const read = mapVerdicts();
+    if (kind === 'unique' ? !wanted.every(key => read.unique.includes(key))
+        : !read.same.some(pair => pair.includes(wanted[0]) && pair.includes(wanted[1]))) {
+        return 'failed';
+    }
+
+    return saveChatMetadata() ? 'saved' : 'memory-only';
+}
+
 /** The active persona's name, or ''. */
 export function personaName() {
     try {

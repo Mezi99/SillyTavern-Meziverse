@@ -25,6 +25,26 @@ const digitsFolded = value => String(value ?? '').replace(/\d+/g, '#');
 
 const locationKey = levels => levels.join(' | ');
 
+const isEnRouteLevel = level => foldSegment(level) === 'en route';
+
+/**
+ * An En Route chain names a vehicle, not a place. The guide must not read its
+ * rooms as land places: route context above the keyword is where the vehicle
+ * was, and the room belongs to the vehicle alone. Such rows stay editable and
+ * keep their soft metadata chips, but they never trade typo/parent fixes with
+ * the land map.
+ */
+const isTransportChain = levels => Array.isArray(levels) && levels.some(isEnRouteLevel);
+
+/** The same location text the guide shows, read straight from a tag. */
+const displayedLocation = value => String(value ?? '')
+    .split('|').map(level => level.trim()).filter(Boolean).join(' | ');
+
+function completeSceneTags(mes) {
+    return parseMessage({ mes: typeof mes === 'string' ? mes : '' })
+        .tags.filter(tag => tag.name === 'scene' && tag.closed);
+}
+
 /** A prefix key that cannot collide when a name itself contains a slash. */
 const pathKey = folds => (folds.length ? folds.map(fold => encodeURIComponent(fold)).join('/') : '~empty');
 
@@ -62,10 +82,10 @@ function addFlag(row, flag) {
  * source the map draws - so an unselected variant never becomes editable.
  *
  * @param {object[]} messages SillyTavern's chat array
- * @param {{persona?: string}} [options]
+ * @param {{persona?: string, verdicts?:object}} [options]
  * @returns {{rows:object[], summary:object}}
  */
-export function buildReview(messages, { persona = '' } = {}) {
+export function buildReview(messages, { persona = '', verdicts = null } = {}) {
     const list = Array.isArray(messages) ? messages : [];
     const rows = [];
 
@@ -102,19 +122,22 @@ export function buildReview(messages, { persona = '' } = {}) {
                 flags: [],
                 fix: null,
                 hard: false,
+                nodeId: '',
+                nodeKey: '',
+                nodeResolved: false,
             };
             rows.push(row);
         });
     });
 
-    attachMapFlags(rows, list, persona);
-    attachStoryFlags(rows);
+    const atlas = attachMapFlags(rows, list, persona, verdicts);
+    attachStoryFlags(rows, atlas);
 
     rows.forEach(row => {
         row.hard = row.flags.some(flag => flag.hard);
     });
 
-    const places = new Set(rows.filter(row => row.placeKey).map(row => row.placeKey));
+    const places = new Set(rows.filter(row => row.placeKey && !isTransportChain(row.levels)).map(row => row.placeKey));
     return {
         rows,
         summary: {
@@ -127,14 +150,56 @@ export function buildReview(messages, { persona = '' } = {}) {
     };
 }
 
-/** Flags the atlas already raised on the map, attached to their rows. */
-function attachMapFlags(rows, messages, persona) {
-    const observations = extractObservations(messages, { persona });
-    if (!observations.length) return;
+/** A place's readable name with just enough of its path to tell twins apart. */
+function nodeLabel(atlas, node) {
+    if (!node) return 'another place';
+    const parts = [];
+    for (let at = node; at; at = at.parentId ? atlas.nodes[at.parentId] : null) parts.unshift(at.name);
+    return parts.join(' › ');
+}
 
-    const atlas = buildAtlas(observations);
+/** The two ways a user can settle a suspicion: a twin, or a separate place. */
+function verdictChoices(atlas, here, others = [], uniqueKeys = null, includeHere = false) {
+    const seen = new Set();
+    const choices = others
+        .filter(node => node && node.key && !node.resolved && (includeHere || node !== here))
+        .filter(node => !seen.has(node.key) && seen.add(node.key))
+        .slice(0, 4)
+        .map(node => ({
+            kind: 'same',
+            keys: [here?.key, node.key].filter(Boolean),
+            label: `Same as ${nodeLabel(atlas, node)}`,
+        }));
+    const keys = (uniqueKeys || (here?.key ? [here.key] : [])).filter(Boolean);
+    if (keys.length) choices.push({ kind: 'unique', keys, label: 'Different place' });
+    return choices;
+}
+
+/** Flags the atlas already raised on the map, attached to their rows. */
+function attachMapFlags(rows, messages, persona, verdicts) {
+    const observations = extractObservations(messages, { persona });
+    if (!observations.length) return null;
+
+    const atlas = buildAtlas(observations, { verdicts });
     const byScene = new Map();
     rows.forEach(row => byScene.set(`${row.msgIndex}:${row.tagIndex}`, row));
+
+    const nodes = Object.values(atlas.nodes);
+    const foldNodes = new Map();
+    for (const node of nodes) {
+        const bucket = foldNodes.get(node.fold) || [];
+        bucket.push(node);
+        foldNodes.set(node.fold, bucket);
+    }
+
+    atlas.observations.forEach(obs => {
+        const row = byScene.get(`${obs.at.msgIndex}:${obs.at.tagIndex}`);
+        if (!row) return;
+        const node = atlas.nodes[obs.nodeId];
+        row.nodeId = node?.id || '';
+        row.nodeKey = node?.key || '';
+        row.nodeResolved = !!node?.resolved;
+    });
 
     const sameOf = new Map();
     (atlas.flags.same || []).forEach(pair => {
@@ -147,27 +212,35 @@ function attachMapFlags(rows, messages, persona) {
         const row = byScene.get(`${obs.at.msgIndex}:${obs.at.tagIndex}`);
         if (!row || !sameOf.has(obs.nodeId)) return;
         const other = atlas.nodes[sameOf.get(obs.nodeId)];
+        const here = atlas.nodes[obs.nodeId];
+        if (row.nodeResolved || other?.resolved) return;
         addFlag(row, {
             key: 'map-same',
             kind: 'similar',
             hard: true,
-            label: `Looks like: ${other?.name || 'another place'}`,
+            label: `Looks like: ${nodeLabel(atlas, other)}`,
+            choices: verdictChoices(atlas, here, other ? [other] : [],
+                [here?.key, other?.key].filter(Boolean)),
         });
     });
 
     const ambiguous = new Set(atlas.flags.ambiguous || []);
     const mobile = new Set(atlas.flags.mobilePending || []);
-    if (!ambiguous.size && !mobile.size) return;
+    if (!ambiguous.size && !mobile.size) return atlas;
 
     rows.forEach(row => {
+        if (row.nodeResolved) return;
         row.levels.forEach(level => {
             const fold = foldSegment(level);
+            const here = atlas.nodes[row.nodeId];
+            const twins = foldNodes.get(fold) || [];
             if (ambiguous.has(fold)) {
                 addFlag(row, {
                     key: `map-ambiguous:${fold}`,
                     kind: 'ambiguous',
                     hard: true,
                     label: 'Name lives in more than one place',
+                    choices: verdictChoices(atlas, here, twins, twins.map(node => node.key), true),
                 });
             }
             if (mobile.has(fold)) {
@@ -176,17 +249,42 @@ function attachMapFlags(rows, messages, persona) {
                     kind: 'mobile',
                     hard: true,
                     label: 'May be a moving place',
+                    choices: verdictChoices(atlas, here),
                 });
             }
         });
     });
+    return atlas;
+}
+
+/**
+ * A short location is a parent-less form only when it is the tail of a deeper
+ * one: "Office" fits "Building | Office", but two houses' kitchens do not.
+ */
+const isTailOf = (shortLevels, deepLevels) => {
+    if (!Array.isArray(shortLevels) || !Array.isArray(deepLevels)) return false;
+    if (!shortLevels.length || shortLevels.length >= deepLevels.length) return false;
+    const offset = deepLevels.length - shortLevels.length;
+    return shortLevels.every((level, i) => foldSegment(level) === foldSegment(deepLevels[offset + i]));
+};
+
+/** The atlas node named by a location, so a verdict can carry its stable key. */
+function nodeForLevels(atlas, levels) {
+    if (!atlas?.nodes || !Array.isArray(levels)) return null;
+    const wanted = levels.map(foldSegment).join('/');
+    for (const node of Object.values(atlas.nodes)) {
+        const path = [];
+        for (let at = node; at; at = at.parentId ? atlas.nodes[at.parentId] : null) path.unshift(at.fold);
+        if (path.join('/') === wanted) return node;
+    }
+    return null;
 }
 
 /** The guide's own checks: spelling drift, missing parents, missing metadata. */
-function attachStoryFlags(rows) {
+function attachStoryFlags(rows, atlas) {
+    const guideRows = rows.filter(row => row.placeKey && !row.nodeResolved && !isTransportChain(row.levels));
     const counts = new Map();
-    rows.forEach(row => {
-        if (!row.placeKey) return;
+    guideRows.forEach(row => {
         const held = counts.get(row.placeKey) || { levels: row.levels, count: 0 };
         held.count += 1;
         counts.set(row.placeKey, held);
@@ -202,7 +300,14 @@ function attachStoryFlags(rows) {
     });
 
     rows.forEach(row => {
-        if (row.placeKey) {
+        // A settled place is no longer a suspicion: the user's verdict wins
+        // over every derived flag, hard or soft, until a new story edit lands.
+        if (row.nodeResolved) return;
+
+        // A vehicle room is its vehicle's own space. Its route context is
+        // where the vehicle was, not a missing land parent, so the guide may
+        // leave it alone without hiding the row or its metadata chips.
+        if (row.placeKey && !isTransportChain(row.levels)) {
             const current = counts.get(row.placeKey);
             const here = digitsFolded(row.placeKey.toLowerCase());
             let best = null;
@@ -243,7 +348,7 @@ function attachStoryFlags(rows) {
                 const leaf = foldSegment(row.levels[row.levels.length - 1]);
                 let deep = null;
                 for (const info of leaves.get(leaf) || []) {
-                    if (info.levels.length <= row.levels.length) continue;
+                    if (!isTailOf(row.levels, info.levels)) continue;
                     if (!deep || info.levels.length > deep.levels.length
                         || (info.levels.length === deep.levels.length && info.count > deep.count)) {
                         deep = info;
@@ -251,12 +356,16 @@ function attachStoryFlags(rows) {
                 }
                 if (deep) {
                     const parents = deep.levels.slice(0, -1).join(' › ');
+                    const here = atlas?.nodes?.[row.nodeId];
+                    const deepNode = nodeForLevels(atlas, deep.levels);
                     addFlag(row, {
                         key: 'parents',
                         kind: 'parents',
                         hard: true,
                         parents,
                         label: `Parents missing → ${parents} …`,
+                        choices: verdictChoices(atlas, here, deepNode ? [deepNode] : [],
+                            [here?.key, deepNode?.key].filter(Boolean)),
                     });
                     row.fix = {
                         kind: 'parents',
@@ -280,34 +389,44 @@ function attachStoryFlags(rows) {
  * The by-place tree: one node per folded level identity, so a spelling drift
  * folds into its neighbours instead of making a twin branch. Nodes carry both
  * their exact rows (ending here) and every row underneath, which is what a
- * rename writes.
+ * rename writes. Vehicles live in their own namespace and on their own shelf:
+ * an `En Route` chain is a vehicle, never a place under the places heading.
  *
  * @param {object[]} rows
- * @returns {{roots:object[], byKey:Map<string,object>}}
+ * @returns {{roots:object[], placeRoots:object[], vehicleRoots:object[], byKey:Map<string,object>}}
  */
 export function buildPlaceTree(rows) {
     const byKey = new Map();
-    const makeNode = (folds, name, depth) => {
-        const key = pathKey(folds);
-        let node = byKey.get(key);
-        if (node) return node;
 
-        node = {
-            key,
-            depth,
-            name,
-            displays: new Map(),
-            rows: [],
-            all: [],
-            children: new Map(),
+    const makeTree = namespace => {
+        const root = { key: '', depth: -1, name: '', displays: new Map(), rows: [], all: [], children: new Map() };
+        const makeNode = (folds, name, depth) => {
+            const key = namespace + pathKey(folds);
+            let node = byKey.get(key);
+            if (node) return node;
+
+            node = {
+                key,
+                depth,
+                name,
+                displays: new Map(),
+                rows: [],
+                all: [],
+                children: new Map(),
+            };
+            byKey.set(key, node);
+            return node;
         };
-        byKey.set(key, node);
-        return node;
+        return { root, makeNode };
     };
 
-    const root = { key: '', depth: -1, name: '', displays: new Map(), rows: [], all: [], children: new Map() };
+    const place = makeTree('');
+    const vehicle = makeTree('~vehicle:');
 
     rows.forEach(row => {
+        const transport = isTransportChain(row.levels);
+        const namespace = transport ? '~vehicle:' : '';
+        const { root, makeNode } = transport ? vehicle : place;
         root.all.push(row);
         if (!row.levels.length) {
             const node = makeNode([], 'No place', 0);
@@ -322,7 +441,7 @@ export function buildPlaceTree(rows) {
         row.levels.forEach((level, depth) => {
             folds.push(foldSegment(level));
             const node = makeNode([...folds], level, depth);
-            const parent = depth === 0 ? root : byKey.get(pathKey(folds.slice(0, -1)));
+            const parent = depth === 0 ? root : byKey.get(namespace + pathKey(folds.slice(0, -1)));
             parent.children.set(node.key, node);
             node.displays.set(level, (node.displays.get(level) || 0) + 1);
             node.all.push(row);
@@ -339,8 +458,12 @@ export function buildPlaceTree(rows) {
         return node;
     };
 
+    const placeRoots = [...place.root.children.values()].map(finish);
+    const vehicleRoots = [...vehicle.root.children.values()].map(finish);
     return {
-        roots: [...root.children.values()].map(finish),
+        roots: [...placeRoots, ...vehicleRoots],
+        placeRoots,
+        vehicleRoots,
         byKey,
     };
 }
@@ -376,6 +499,12 @@ export function matchesRow(row, query) {
 export function planEdits(rows, targets) {
     const byId = new Map((Array.isArray(rows) ? rows : []).map(row => [String(row.id), row]));
     const grouped = new Map();
+    const tagsByBefore = new Map();
+
+    const tagsFor = before => {
+        if (!tagsByBefore.has(before)) tagsByBefore.set(before, completeSceneTags(before));
+        return tagsByBefore.get(before);
+    };
 
     for (const target of Array.isArray(targets) ? targets : []) {
         const id = String(target?.id ?? '');
@@ -389,26 +518,40 @@ export function planEdits(rows, targets) {
         const location = locationKey(levels);
         if (location === row.placeKey) continue;
 
+        // The guide's row and the raw tag must still agree. A malformed tag or
+        // a shifted ordinal must fail closed, never edit a neighbouring scene.
+        const before = typeof row.before === 'string' ? row.before : '';
+        const expectedTag = tagsFor(before)[row.at];
+        const expected = expectedTag ? String(expectedTag.attrs.location ?? '') : '';
+        if (!expected || displayedLocation(expected) !== row.placeKey) continue;
+
         const edits = grouped.get(row.msgIndex) || new Map();
-        edits.set(row.at, location);
+        edits.set(row.at, { location, expect: expected });
         grouped.set(row.msgIndex, edits);
     }
 
     const writes = [];
     for (const [msgIndex, edits] of grouped) {
         const first = [...byId.values()].find(row => row.msgIndex === msgIndex);
-        let after = typeof first?.before === 'string' ? first.before : '';
-        const before = after;
+        const before = typeof first?.before === 'string' ? first.before : '';
+        let after = before;
         let applied = 0;
 
-        for (const [at, location] of [...edits].sort((a, b) => a[0] - b[0])) {
-            const next = editSceneAttrs(after, at, { location });
+        for (const [at, { location, expect }] of [...edits].sort((a, b) => a[0] - b[0])) {
+            const next = editSceneAttrs(after, at, { location }, { expect: { location: expect } });
             if (next === after) continue;
             after = next;
             applied += 1;
         }
 
-        if (applied && after !== before) writes.push({ msgIndex, before, after, edits: applied });
+        // Every intended attribute is checked after the whole message is
+        // rewritten, so one bad edit can never leave a half-correct write.
+        const final = completeSceneTags(after);
+        const honest = [...edits].every(([at, { location }]) =>
+            String(final[at]?.attrs.location ?? '') === location);
+        if (applied && after !== before && honest) {
+            writes.push({ msgIndex, before, after, edits: applied });
+        }
     }
     return writes;
 }
