@@ -1,5 +1,25 @@
 # Meziverse — version log
 
+## 2.11.7 - 2026-11-29
+
+Scene cleanup moves into the story: a Scene Review window lists every scene tag with its flags, and the curator's decisions live in the chat so they stick across reloads. Vehicles sit on their own shelf, apart from places.
+
+### Scene Review
+- A pill in the Meziverse header carries the count of scenes needing a look and opens the new window; `src/scenereview.js` owns the DOM, `src/scenedata.js` is its pure half, and `css/95-scenes.css` dresses it. Two views - story order and a by-place tree - with search, collapse/expand, a flagged-only filter, and per-row buttons that jump back to the message.
+- Every row keeps two ordinals: `at` counts all complete `scene` tags (the number `editSceneAttrs` writes by), while `tagIndex` counts usable scenes (the number the map's observations speak in). The pencil edits one row's location level by level, optionally across every scene at that exact place, and the write goes through **ST's own editor** one message at a time - several edits in one message become one write. A rename edits every row under a folded place node. Tag recovery stops a malformed `scene` tag before a nested catalogue tag, `editSceneAttrs(..., { expect })` checks the attribute before and after, and `planEdits()` re-checks the displayed raw tag and every final attribute.
+- Hard flags (duplicate, ambiguous name, mobile suspect, spelling drift, missing parents) wear pills; missing time and weather stay soft dashed chips and never raise the badge. A parents hint now fires only when the short chain is the true tail of a deeper one, so two houses' kitchens are no longer one another's missing parents.
+
+### Verdicts that stick
+- `chatMetadata.meziverse.mapVerdicts` holds `unique` node keys and `same` key pairs under stable folded atlas keys; the latest choice wins and SillyTavern writes the chat. A settled place is marked `resolved` in `buildAtlas`, its fold's flags are cleared, and `buildReview` drops the flag and the badge count for it - permanently, across reloads and rebuilds, without rewriting a word of the story.
+- Flags carry real choices: **Same as …** (every known twin, plus the self-same case of a bare tag that healed onto one place) and **Different place**. Similarity, ambiguous names, mobile suspects and parents suggestions all offer them, so same-named kitchens and bedrooms can be declared one place or two by hand.
+
+### Vehicles off the places shelf
+- `En Route` detection is literal now: churn scoring and vehicle-word guessing are gone. A transport chain is a vehicle, not a land place - the route context names where the vehicle was, and its rooms belong to the vehicle alone. The guide's typo/parent checks and the place count skip it, and similarity never pairs a vehicle room with land or with another vehicle's room.
+- The map's text index splits into **Places** and **Vehicles**, and Scene Review's by-place tree does the same on its own shelf. Vehicle rows keep their full path, their edits and their rename buttons; only the shelving changes.
+
+### Notes
+- `manifest.json` and the top-bar version both read 2.11.7; the synthetic suite stands at 404 tests. Landed on `main` from `Background_Module`.
+
 ## 2.11.6 - 2026-11-28
 
 The music player takes up less room, and the header's music pill now drives the Music DJ.
