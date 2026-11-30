@@ -5,7 +5,10 @@ import { parseTags } from '../src/tags.js';
 import {
     INDOOR_EFFECTS,
     assignBandSides,
+    climateOf,
+    climatePlan,
     clockHour,
+    daypart,
     describeScene,
     describeScenes,
     describeSpeech,
@@ -19,18 +22,24 @@ import {
     isExpressionLabel,
     isUsableScene,
     locationTagValue,
+    moonPhase,
     parseClock,
     resolveScene,
+    roomEffect,
     sceneAt,
     seenNameCounts,
     seenNames,
+    skyBody,
+    skyStateOf,
     splitDate,
     splitLocation,
     splitPresent,
+    temperatureC,
     weatherEffect,
     weatherIntensity,
     weatherPlan,
     weatherTagValue,
+    windowWeather,
 } from '../src/scene.js';
 
 const tag = mes => parseTags(mes)[0];
@@ -248,15 +257,21 @@ test('locationTagValue folds synonyms and forgets the rest', () => {
     assert.equal(locationTagValue('submarine'), '');
 });
 
-test('weatherEffect plays only outdoors, and never for clear', () => {
+test('weatherEffect plays only outdoors, and clear plays too', () => {
     const scene = mes => describeScene(tag(mes));
     assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Rain" locationTag="Outdoor" />')), 'rain');
     assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Storm" locationTag="Outdoor" />')), 'storm');
     assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Rain" locationTag="Indoor" />')), '');
     assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Rain" />')), '');
-    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Clear" locationTag="Outdoor" />')), '');
-    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Nuclear" locationTag="Outdoor" />')), '');
+    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Clear" locationTag="Outdoor" />')), 'clear');
+    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="xyzzy" locationTag="Outdoor" />')), '', 'an unknown tag shows nothing');
     assert.equal(weatherEffect(null), '');
+
+    // a climate tag earns its SKY: hot days show a sun, cold ones a clear sky
+    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Scorching" locationTag="Outdoor" />')), 'sunny');
+    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Frigid" locationTag="Outdoor" />')), 'clear');
+    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Freezing, light snow" locationTag="Outdoor" />')), 'snow');
+    assert.equal(weatherEffect(scene('<scene date="Day 1" weatherTag="Hot" locationTag="Indoor" />')), '');
 });
 
 test('weatherIntensity scales from the free-text weather', () => {
@@ -278,21 +293,138 @@ test('weatherPlan gathers state, intensity and the hour of the light', () => {
     assert.equal(weatherPlan(indoors), null);
 });
 
-test('indoorEffect is seeded by the place and plays only indoors', () => {
+test('climateOf reads the tag first, then numbers, then words', () => {
+    // the four climate tags speak for themselves
+    assert.deepEqual(climateOf({ weatherTag: 'scorching', weather: 'Scorching, 43\u00b0C' }), { kind: 'heat', intensity: 'heavy' });
+    assert.deepEqual(climateOf({ weatherTag: 'hot', weather: 'Hot' }), { kind: 'heat', intensity: 'med' });
+    assert.deepEqual(climateOf({ weatherTag: 'freezing', weather: '' }), { kind: 'freeze', intensity: 'med' });
+    assert.deepEqual(climateOf({ weatherTag: 'frigid', weather: '' }), { kind: 'freeze', intensity: 'heavy' });
+
+    // numbers and words still work under other tags
+    assert.deepEqual(climateOf({ weatherTag: 'snow', weather: 'Light snow, -15\u00b0C' }), { kind: 'freeze', intensity: 'heavy' });
+    assert.equal(climateOf({ weatherTag: 'clear', weather: 'Clear and cool, 13\u00b0C' }), null);
+    assert.deepEqual(climateOf({ weatherTag: 'sunny', weather: 'Sunny, 35 C' }), { kind: 'heat', intensity: 'med' });
+    assert.deepEqual(climateOf({ weatherTag: 'clear', weather: '104\u00b0F heatwave' }), { kind: 'heat', intensity: 'heavy' });
+    assert.deepEqual(climateOf({ weatherTag: 'wind', weather: 'frigid wind' }), { kind: 'freeze', intensity: 'heavy' });
+    assert.equal(climateOf({ weatherTag: 'clear', weather: 'cool and breezy' }), null);
+
+    // a stated mild temperature outranks stray words
+    assert.equal(climateOf({ weatherTag: 'clear', weather: 'hot day, 13\u00b0C' }), null);
+
+    // temperatureC folds fahrenheit and tolerates spellings
+    assert.equal(temperatureC('41\u00b0C'), 41);
+    assert.equal(temperatureC('-12 C'), -12);
+    assert.ok(Math.abs(temperatureC('105\u00b0F') - 40.56) < 0.02);
+    assert.equal(temperatureC('warm'), null);
+
+    // and the plan knows when it happens in a room
+    assert.equal(climatePlan({ weatherTag: 'hot' }, 'indoor').room, true);
+    assert.equal(climatePlan({ weatherTag: 'hot' }, 'outdoor').room, false);
+    assert.equal(climatePlan({ weatherTag: 'clear' }, 'outdoor'), null);
+});
+
+test('skyStateOf maps climate tags through their sky', () => {
+    assert.equal(skyStateOf({ weatherTag: 'scorching', weather: 'Scorching, 43\u00b0C' }), 'sunny');
+    assert.equal(skyStateOf({ weatherTag: 'scorching', weather: 'Scorching, smoke and haze' }), 'fog');
+    assert.equal(skyStateOf({ weatherTag: 'freezing', weather: 'Freezing, light snow' }), 'snow');
+    assert.equal(skyStateOf({ weatherTag: 'frigid', weather: 'Frigid, -20\u00b0C' }), 'clear');
+    assert.equal(skyStateOf({ weatherTag: 'rain', weather: 'Rain' }), 'rain');
+    assert.equal(skyStateOf({ weatherTag: 'clear', weather: '' }), 'clear');
+    assert.equal(skyStateOf({ weatherTag: '', weather: '' }), '');
+});
+
+test('daypart bands the clock', () => {
+    assert.equal(daypart(null), 'day');
+    assert.equal(daypart(6), 'dawn');
+    assert.equal(daypart(9), 'day');
+    assert.equal(daypart(17.5), 'golden');
+    assert.equal(daypart(19), 'dusk');
+    assert.equal(daypart(23), 'night');
+    assert.equal(daypart(2), 'night');
+});
+
+test('windowWeather shows the outside only through an indoor window', () => {
+    assert.equal(windowWeather('rain', 'indoor'), 'rain');
+    assert.equal(windowWeather('rain', 'outdoor'), '');
+    assert.equal(windowWeather('blizzard', 'indoor'), 'snow');
+    assert.equal(windowWeather('storm', 'indoor'), 'storm');
+    assert.equal(windowWeather('', 'indoor'), '');
+    assert.equal(windowWeather('sunny', 'indoor'), '');
+});
+
+test('roomEffect draws from the pool the hour allows', () => {
+    assert.ok(['candle', 'fireplace', 'lamp', 'dust'].includes(roomEffect(7, 'night')));
+    assert.equal(roomEffect(0, 'night', { windowWx: true }), 'candle');
+    assert.ok(['candle', 'fireplace', 'lamp'].includes(roomEffect(3, 'night', { windowWx: true })), 'a rainy window takes the shaft and the dust out');
+
+    // a cold room keeps a hearth within reach
+    assert.equal(roomEffect(3, 'day', { cold: true }), 'fireplace');
+    assert.ok(['window', 'dust', 'lamp'].includes(roomEffect(1, 'day')));
+
+    // an unknown light band falls back to the day pool
+    assert.ok(['window', 'dust', 'lamp'].includes(roomEffect(2, 'nonsense')));
+});
+
+test('skyBody walks the sun and the moon along the sky', () => {
+    const noon = skyBody({ hour: 13, sky: 'sunny' });
+    assert.equal(noon.kind, 'sun');
+    assert.ok(Math.abs(noon.x - 50) < 1.5);
+    assert.ok(noon.y <= 11);
+
+    const morning = skyBody({ hour: 7, sky: 'clear' });
+    const evening = skyBody({ hour: 18.5, sky: 'clear' });
+    assert.ok(morning.x < 25 && evening.x > 75, 'the sun climbs from the left and sets on the right');
+    assert.ok(morning.y > noon.y && evening.y > noon.y, 'lower at the edges');
+
+    // only clear skies show a body; overcast hides it behind a smudge
+    assert.equal(skyBody({ hour: 12, sky: 'rain' }), null);
+    assert.equal(skyBody({ hour: 12, sky: 'storm' }), null);
+    assert.equal(skyBody({ hour: 12, sky: 'overcast' }).kind, 'haze');
+    assert.equal(skyBody({ hour: null, sky: 'clear' }), null, 'no clock, no claim');
+
+    assert.equal(skyBody({ hour: 23, sky: 'clear' }).kind, 'moon');
+    assert.equal(skyBody({ hour: 23, sky: 'storm' }), null);
+    const n1 = skyBody({ hour: 21, sky: 'clear' });
+    const n2 = skyBody({ hour: 4, sky: 'clear' });
+    assert.ok(n1.x < n2.x, 'the moon crosses left to right too');
+
+    // kept to the top third of the frame, where painted skies are
+    assert.ok(skyBody({ hour: 12, sky: 'sunny' }).y <= 30);
+    assert.ok(skyBody({ hour: 19.9, sky: 'sunny' }).y <= 30);
+});
+
+test('moonPhase reads the scene date, and an unknown date shows full', () => {
+    assert.equal(moonPhase('nonsense').known, false);
+    assert.equal(moonPhase('nonsense').k, 1);
+    assert.ok(moonPhase('Friday, November 13, 2026').k < 0.3);
+    assert.ok(moonPhase('Friday, November 27, 2026').k > 0.9);
+});
+
+test('indoorEffect is seeded by the place and wears the hour band', () => {
     const scene = mes => describeScene(tag(mes));
-    const kitchen = scene('<scene date="Day 1" location="Japan | Kyoto | House | Kitchen" locationTag="Indoor" />');
+    const kitchen = scene('<scene date="Day 1" time="13:00" location="Japan | Kyoto | House | Kitchen" locationTag="Indoor" />');
     assert.ok(INDOOR_EFFECTS.includes(indoorEffect(kitchen)));
 
-    const sameRoom = scene('<scene date="Day 2" location="Japan | Kyoto | House | Kitchen" locationTag="Indoor" />');
-    assert.equal(indoorEffect(sameRoom), indoorEffect(kitchen));
+    const sameRoom = scene('<scene date="Day 2" time="14:00" location="Japan | Kyoto | House | Kitchen" locationTag="Indoor" />');
+    assert.equal(indoorEffect(sameRoom), indoorEffect(kitchen), 'the room keeps its mood inside an hour band');
 
     assert.equal(indoorEffect(scene('<scene date="Day 1" location="Kitchen" locationTag="Outdoor" />')), '');
     assert.equal(indoorEffect(null), '');
 
-    // every room in a small town eventually wears every mood
+    // by day the pool is window/dust/lamp; at night it is candle/fireplace/lamp/dust
+    for (let i = 0; i < 50; i += 1) {
+        assert.ok(['window', 'dust', 'lamp'].includes(
+            indoorEffect(scene(`<scene date="Day 1" time="13:00" location="Town | Street ${i} | House ${i} | Room" locationTag="Indoor" />`))));
+        assert.ok(['candle', 'fireplace', 'lamp', 'dust'].includes(
+            indoorEffect(scene(`<scene date="Day 1" time="23:00" location="Town | Street ${i} | House ${i} | Room" locationTag="Indoor" />`))));
+    }
+
+    // every room across the hours eventually wears every mood
     const seen = new Set();
     for (let i = 0; i < 200; i += 1) {
-        seen.add(indoorEffect(scene(`<scene date="Day 1" location="Town | Street ${i} | House ${i} | Room" locationTag="Indoor" />`)));
+        for (const hour of [9, 18, 23]) {
+            seen.add(indoorEffect(scene(`<scene date="Day 1" time="${hour}:00" location="Town | Street ${i} | House ${i} | Room" locationTag="Indoor" />`)));
+        }
     }
     assert.deepEqual([...seen].sort(), [...INDOOR_EFFECTS].sort());
 });

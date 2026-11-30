@@ -155,6 +155,14 @@ const WEATHER_WORDS = [
     ['fog', ['fog', 'foggy', 'mist', 'misty', 'haze', 'hazy']],
     ['overcast', ['overcast', 'cloudy', 'cloud', 'clouds']],
     ['wind', ['wind', 'windy', 'breeze', 'breezy', 'gust', 'gale']],
+    // The four climate states: how hot or cold it is, not what the sky does.
+    // They sit after the sky words on purpose - the forgiving scan below runs
+    // by `includes` in this order, so 'freezing rain' still resolves to rain
+    // and the climate comes from the number or the words instead.
+    ['scorching', ['scorching', 'blistering', 'searing', 'sweltering']],
+    ['hot', ['hot', 'heatwave']],
+    ['frigid', ['frigid', 'bitter', 'arctic', 'subzero']],
+    ['freezing', ['freezing', 'icy']],
     ['sunny', ['sunny', 'sun', 'sunshine', 'sunlit', 'sunset', 'sunrise']],
     ['clear', ['clear', 'fine', 'fair', 'none']],
 ];
@@ -220,16 +228,113 @@ export function weatherIntensity(value) {
     return 'med';
 }
 
+/* ---------- climate: heat and freeze ----------
+   The weatherTag carries four temperature states: Hot / Scorching /
+   Freezing / Frigid. They are climate, not sky, so they compose: the
+   free-text weather still decides whether snow is falling. Sources,
+   strongest first:
+   1. the weatherTag itself
+   2. a number in the free-text weather: "41°C", "-12 C", "105°F"
+   3. words in the free text: sweltering, frigid, frost...
+   2 and 3 let a plain Snow tag with "-15°C" still freeze, and keep old
+   chats working. */
+export const CLIMATE_TAGS = {
+    hot: ['heat', 'med'], scorching: ['heat', 'heavy'],
+    freezing: ['freeze', 'med'], frigid: ['freeze', 'heavy'],
+};
+
+const TEMP_RE = /(-?\d+(?:[.,]\d+)?)\s*(?:°|º|˚|degrees?)?\s*(c|f|celsius|fahrenheit)\b/i;
+
+/** The temperature a string stands for, in Celsius - or null for no claim. */
+export function temperatureC(value) {
+    const m = TEMP_RE.exec(String(value ?? ''));
+    if (!m) return null;
+    const n = parseFloat(m[1].replace(',', '.'));
+    if (!Number.isFinite(n)) return null;
+    return /^f/i.test(m[2]) ? (n - 32) * 5 / 9 : n;
+}
+
+const HEAT_HEAVY = ['scorching', 'blistering', 'searing', 'sweltering', 'heatwave', 'heat wave', 'baking', 'boiling', 'furnace', 'inferno'];
+const HEAT_MED = ['hot', 'sultry', 'sizzling', 'oppressive', 'muggy', 'burning sun'];
+const FREEZE_HEAVY = ['frigid', 'bitter', 'arctic', 'bone-chilling', 'bone chilling', 'sub-zero', 'subzero', 'below zero', 'polar', 'biting'];
+const FREEZE_MED = ['freezing', 'icy', 'frost', 'frosty', 'frozen', 'ice cold', 'ice-cold', 'wintry'];
+
 /**
- * The effect state a scene earns: its weatherTag's state, but only outdoors.
- * 'clear' and everything unknown or indoor answer ''.
+ * How hot or cold the scene is, or null when it makes no claim. A stated
+ * mild number outranks stray words.
+ *
+ * @param {{weather?:string, weatherTag?:string}|null} scene
+ * @returns {{kind:'heat'|'freeze', intensity:'med'|'heavy'}|null}
+ */
+export function climateOf(scene) {
+    const tag = CLIMATE_TAGS[weatherTagValue(scene?.weatherTag)];
+    if (tag) return { kind: tag[0], intensity: tag[1] };
+
+    const weather = text(scene?.weather).toLowerCase();
+    const c = temperatureC(weather);
+    if (c !== null) {
+        if (c >= 40) return { kind: 'heat', intensity: 'heavy' };
+        if (c >= 33) return { kind: 'heat', intensity: 'med' };
+        if (c <= -12) return { kind: 'freeze', intensity: 'heavy' };
+        if (c <= -2) return { kind: 'freeze', intensity: 'med' };
+        return null; // a stated mild temperature outranks stray words
+    }
+
+    const has = list => list.some(w => weather.includes(w));
+    if (has(HEAT_HEAVY)) return { kind: 'heat', intensity: 'heavy' };
+    if (has(FREEZE_HEAVY)) return { kind: 'freeze', intensity: 'heavy' };
+    if (has(HEAT_MED)) return { kind: 'heat', intensity: 'med' };
+    if (has(FREEZE_MED)) return { kind: 'freeze', intensity: 'med' };
+    return null;
+}
+
+/** Same, plus whether the scene is a room (felt, not blasted). */
+export function climatePlan(scene, locationValue) {
+    const c = climateOf(scene);
+    if (!c) return null;
+    return { ...c, room: locationValue !== 'outdoor' };
+}
+
+/* The SKY a scene shows. A climate tag says how hot or cold it is, not what
+   the sky does: look in the free text for a sky word, else Hot/Scorching
+   mean a sun and Freezing/Frigid a clear cold sky. */
+const SKY_WORDS = [
+    ['blizzard', ['blizzard', 'whiteout']],
+    ['storm', ['storm', 'thunder', 'lightning', 'tempest']],
+    ['rain', ['rain', 'drizzle', 'shower', 'downpour']],
+    ['snow', ['snow', 'flurr', 'sleet']],
+    ['fog', ['fog', 'mist', 'haze']],
+    ['overcast', ['overcast', 'cloud']],
+    ['wind', ['windy', 'breez', 'gust', 'gale']],
+];
+
+/**
+ * The sky the scene shows - the weatherTag's state, with the four climate
+ * tags mapped through their free text (or their default sky).
+ *
+ * @param {{weather?:string, weatherTag?:string}|null} scene
+ * @returns {string} one of the WEATHER_WORDS ids, or ''
+ */
+export function skyStateOf(scene) {
+    const tag = weatherTagValue(scene?.weatherTag);
+    if (!tag) return '';
+    if (!CLIMATE_TAGS[tag]) return tag;
+    const weather = text(scene?.weather).toLowerCase();
+    for (const [id, words] of SKY_WORDS) if (words.some(w => weather.includes(w))) return id;
+    return CLIMATE_TAGS[tag][0] === 'heat' ? 'sunny' : 'clear';
+}
+
+/**
+ * The effect state a scene earns - the SKY it shows, but only outdoors.
+ * 'clear' plays its stars and horizon glow now; everything unknown or
+ * indoor answers ''.
  *
  * @param {{weatherTag?:string, locationTag?:string}|null} scene
  * @returns {string}
  */
 export function weatherEffect(scene) {
-    const state = weatherTagValue(scene?.weatherTag);
-    if (!state || state === 'clear') return '';
+    const state = skyStateOf(scene);
+    if (!state) return '';
 
     return locationTagValue(scene?.locationTag) === 'outdoor' ? state : '';
 }
@@ -252,12 +357,108 @@ export function weatherPlan(scene) {
     };
 }
 
+/* ---------- time of day, sun and moon ----------
+   `daypart` colours every effect and picks the stars and horizon glow;
+   `skyBody` walks one body along an arc with the clock. */
+
+/** 'dawn' 5-7, 'day' 8-16, 'golden' 17-18, 'dusk' 19-20, 'night' 21-4. No clock -> 'day'. */
+export function daypart(hour) {
+    if (!Number.isFinite(hour)) return 'day';
+    const h = ((Math.floor(hour) % 24) + 24) % 24;
+    if (h >= 5 && h < 8) return 'dawn';
+    if (h >= 8 && h < 17) return 'day';
+    if (h >= 17 && h < 19) return 'golden';
+    if (h >= 19 && h < 21) return 'dusk';
+    return 'night';
+}
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const mix = (c1, c2, t) => c1.map((v, i) => Math.round(lerp(v, c2[i], t))).join(', ');
+
+/** Illumination 0..1 and waxing flag from a date string; unparsable -> full. */
+export function moonPhase(dateText) {
+    const raw = text(dateText).replace(/\s+·.*$/, '').trim();
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms)) return { k: 1, waxing: true, known: false };
+    const days = ms / 86400000 + 2440587.5 - 2451550.1;
+    const phase = ((days / 29.530588853) % 1 + 1) % 1;
+    return { k: (1 - Math.cos(2 * Math.PI * phase)) / 2, waxing: phase < 0.5, known: true };
+}
+
+/**
+ * The body on the sky for an hour: the sun 06-20 and the moon 20-06, both
+ * travelling left to right along an arc kept to the top third of the frame
+ * (where painted skies are). An overcast sky hides it behind a soft smudge;
+ * rain, storm, snow, fog and wind show nothing at all.
+ *
+ * @param {{hour:number|null, sky:string, date?:string}} p
+ * @returns {{kind:'sun'|'moon'|'haze', x:number, y:number, rgb:string, d:number, k?:number, dir?:number, elev:number}|null}
+ */
+export function skyBody({ hour, sky, date }) {
+    if (!Number.isFinite(hour)) return null;
+    const h = ((hour % 24) + 24) % 24;
+    const day = h >= 6 && h < 20;
+    const p = day ? (h - 6) / 14 : (((h - 20) + 24) % 24) / 10;
+    const arc = (p - 0.5) * 2;
+    const elev = 1 - arc * arc;                       // 0 at the horizon, 1 at the top
+    const x = 8 + p * 84;
+    const y = 10 + 20 * arc * arc;
+
+    if (day) {
+        if (sky === 'overcast') return { kind: 'haze', x, y, rgb: '236, 238, 244', d: 9, elev };
+        if (sky !== 'clear' && sky !== 'sunny') return null;
+        const t = Math.min(1, Math.max(0, (elev - 0.25) / 0.5)); // 0 low and red, 1 high and white
+        return { kind: 'sun', x, y, elev, d: lerp(8.5, 5.2, t),
+                 rgb: mix([255, 140, 70], [255, 246, 222], t) };
+    }
+    if (sky === 'overcast') return { kind: 'haze', x, y, rgb: '176, 192, 226', d: 8, elev };
+    if (sky !== 'clear' && sky !== 'sunny') return null;
+    const ph = moonPhase(date);
+    return { kind: 'moon', x, y, elev, d: 4.6, rgb: '206, 220, 255',
+             k: ph.k, dir: ph.waxing ? -1 : 1 };
+}
+
 /* ---------- indoor effects ----------
-   The tag carries no indoor field: the place itself decides the room's mood,
-   seeded so the same room always shows the same one and different rooms
-   differ. All five are calm by design - this is weather's quiet twin. */
+   Weather's quiet twin: what the room is alive with. No tag names it - the
+   place is born with its mood (seeded, stable per room), and the hour now
+   narrows the pool it is drawn from. All five are calm by design. */
 
 export const INDOOR_EFFECTS = ['candle', 'fireplace', 'window', 'dust', 'lamp'];
+
+/* The weather an indoor scene sees through its window. */
+const WINDOW_OF = { rain: 'rain', storm: 'storm', snow: 'snow', blizzard: 'snow', fog: 'fog' };
+
+/** The weather an indoor scene sees through its window, or ''. */
+export function windowWeather(weatherState, locationValue) {
+    return locationValue === 'indoor' ? (WINDOW_OF[weatherState] || '') : '';
+}
+
+/* The room's mood follows the hour: day pours through the window, night
+   burns low. */
+export const ROOM_POOLS = {
+    morning: ['window', 'dust', 'lamp'],
+    day: ['window', 'dust', 'lamp'],
+    evening: ['lamp', 'candle', 'fireplace', 'window'],
+    night: ['candle', 'fireplace', 'lamp', 'dust'],
+};
+
+/**
+ * Pick from the pool the hour allows; the place's seed still decides which,
+ * so a room is stable within an hour band. Cold rooms always get a hearth in
+ * the pool; a rainy window replaces the plain light shaft.
+ *
+ * @param {number} seed the place's stable seed
+ * @param {'morning'|'day'|'evening'|'night'} light
+ * @param {{cold?:boolean, windowWx?:boolean}} [options]
+ * @returns {string} one of INDOOR_EFFECTS
+ */
+export function roomEffect(seed, light, { cold = false, windowWx = false } = {}) {
+    let pool = [...(ROOM_POOLS[light] || ROOM_POOLS.day)];
+    if (cold && !pool.includes('fireplace')) pool.push('fireplace');
+    if (windowWx) pool = pool.filter(e => e !== 'window' && e !== 'dust');
+    if (!pool.length) pool = ['lamp'];
+    return pool[seed % pool.length];
+}
 
 /* A stable seed from a place name - FNV-1a over a folded key. Kept local on
    purpose: backgrounds.js already leans on this file. */
@@ -275,6 +476,9 @@ function seedOf(value) {
 
 /**
  * The indoor effect a scene's place is born with, or '' when not indoors.
+ * The place's seed still decides which effect the room wears, but the hour
+ * narrows the pool it is drawn from - and a cold room always keeps a hearth
+ * in reach while a rainy window steals the plain light shaft.
  *
  * @param {object|null} scene
  * @returns {string} one of INDOOR_EFFECTS, or ''
@@ -283,7 +487,14 @@ export function indoorEffect(scene) {
     if (locationTagValue(scene?.locationTag) !== 'indoor') return '';
 
     const place = text(scene?.placeFull) || text(scene?.place);
-    return INDOOR_EFFECTS[seedOf(place) % INDOOR_EFFECTS.length];
+    return roomEffect(
+        seedOf(place),
+        indoorLight(scene?.hour),
+        {
+            cold: climateOf(scene)?.kind === 'freeze',
+            windowWx: !!windowWeather(skyStateOf(scene), 'indoor'),
+        }
+    );
 }
 
 /**

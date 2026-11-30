@@ -107,3 +107,14 @@ test('weatherGlyph follows the weatherTag alone and reads Clear by the clock', (
     assert.notEqual(weatherGlyph('clear', 23), sun, 'a clear night reads as the crescent');
     assert.notEqual(weatherGlyph('rain', 12), weatherGlyph('storm', 12));
 });
+
+test('weatherGlyph draws the four climate states', () => {
+    for (const key of ['hot', 'scorching', 'freezing', 'frigid']) {
+        const drawn = weatherGlyph(key, 12);
+        assert.ok(drawn.includes('viewBox="0 0 24 24"'), `${key} draws a glyph`);
+        assert.notEqual(drawn, '', `${key} is not empty`);
+    }
+    assert.notEqual(weatherGlyph('hot', 12), weatherGlyph('freezing', 12), 'the two thermometers differ');
+    assert.notEqual(weatherGlyph('scorching', 12), weatherGlyph('frigid', 12));
+    assert.equal(weatherGlyph('Hot', 23), weatherGlyph('hot', 23), 'case-tolerant like the rest');
+});

@@ -82,6 +82,10 @@ const WEATHER_GLYPHS = {
     fog: '<path d="M5 7h14M3 11h18M6 15h13M9 19h8"/>',
     overcast: '<path d="M8 19a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 18 12a3.5 3.5 0 0 1 0 7Z"/><path d="M9.3 8.4A4 4 0 0 1 16.6 7.2"/>',
     wind: '<path d="M3 8h10a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/>',
+    hot: '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Z"/><path d="M12 9v7"/><path d="M17 6h3M17 10h2"/>',
+    scorching: '<circle cx="12" cy="9" r="3.5"/><path d="M12 2v1.5M4.5 4.5l1 1M19.5 4.5l-1 1M2 9h1.5M20.5 9H22"/><path d="M3 15c2-1.6 3.6 1.6 5.6 0s3.6 1.6 5.6 0 3.6 1.6 5.6 0M3 19.5c2-1.6 3.6 1.6 5.6 0s3.6 1.6 5.6 0 3.6 1.6 5.6 0"/>',
+    freezing: '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Z"/><path d="M12 14v4"/><path d="M17 6.5l3 1.7M20 6.5l-3 1.7M18.5 5.5v4.4"/>',
+    frigid: '<path d="M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17"/><path d="M9.5 3.8L12 6l2.5-2.2M9.5 20.2L12 18l2.5 2.2"/>',
 };
 
 const CLOCK_GLYPH = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
