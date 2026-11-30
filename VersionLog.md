@@ -1,5 +1,32 @@
 # Meziverse — version log
 
+## 2.12.0 - 2026-11-30
+
+The weather grows up: light that adds light, clear skies that do something, real heat and cold on the tag, a sun and moon that follow the clock - and condensation on the window glass. Built on the designer's weather-v2 package, then tested live against real chats and tuned.
+
+### Light that adds light
+- A second layer, `.mz-lights`, sits beside the weather layer with `mix-blend-mode: screen`: candlelight, the hearth, lamp glow, window shafts and the sky bodies now ADD light instead of laying a faint tint over the picture. The system's rule stands: nothing dims or tints the picture - every effect only moves or adds light.
+- Rain grows 60 -> 100 drops with splashes where it lands, the storm flash lights the whole frame, snow gains a cold outline, fog banks thicken. The new **Weather strength** knob (Subtle / Normal / Dramatic) scales every effect's alpha - the picture is never touched.
+
+### Clear skies play
+- `Clear` outdoors is no longer silent: twinkling stars at night and dusk, a horizon glow at dawn, golden hour and dusk. The scene's hour bands the day (`dawn / day / golden / dusk / night`), tints the effects, and picks what the sky shows.
+
+### Heat and cold
+- Four new `weatherTag` values - **Hot / Scorching / Freezing / Frigid** - are climate, not sky, so they compose with the free text (`Freezing, light snow` falls snow on a cold day). The climate reads the tag first, then a number in the weather (`41°C`, `-12 C`, `105°F`), then words - and a stated mild temperature outranks stray words, so old chats keep working.
+- Heat wears shimmer bands, rising motes and a warm wash; frost creeps in from the edges with six-armed crystals, visible breath and diamond dust. Behind **Heat haze and frost glass** (on by default), heat distorts the background with a true SVG displacement filter - the cast stays crisp - and frost rims the frame with frosted glass. Indoors both step down: the haze drops one step, the frost halves.
+
+### Sun and moon
+- A sun and moon walk the clock's arc across the top third of the frame, behind the **Sun and moon** switch. The moon carries the real lunar face (inlined texture; credited in the README) and a real terminator - crescent and gibbous curve like phases actually do, waxing lit right, waning left, the phase read from the scene's date (an unparsable fantasy date shows full).
+- The sun is warm now: gold at noon, orange at the horizon, a soft limb that melts into the sky over a long falloff, and a gold bloom in a normal layer under the screen one - because screen can only add light, the colour has to come from beneath. Overcast hides either body behind a soft smudge; rain, storm, snow, fog and wind show none.
+
+### Weather through the window
+- Indoors, the weather outside is still the weather: static condensation beads on the glass (tiny micro-droplets, no animation) over a faint condensation haze, and a storm flashes through the pane. The old running drops are gone - they read as snow, not water.
+- Rooms follow the hour: day pours through the window, evening burns lamp and candle, night burns low. The place's seed still decides the room's mood, stable within an hour band; a cold room keeps a hearth in reach and a rainy window takes the plain light shaft out of the pool.
+
+### Notes
+- `manifest.json` and the top-bar version both read 2.12.0; the synthetic suite stands at 414 tests. New coverage: climate parsing, sky mapping, daypart, window weather, room pools, sky-body arcs, moon phases and shapes, and the four new header glyphs (hot / scorching / freezing / frigid).
+- Three settings join Features > Stage: **Weather strength**, **Heat haze and frost glass**, **Sun and moon**. Moon texture © Solar System Scope, CC BY 4.0 - credited in the README.
+
 ## 2.11.8 - 2026-11-30
 
 A merge is an edit again: **Same as …** now rewrites the scene's location in the chat itself instead of only quieting the flag. The flag rows slim down - the buttons speak for themselves.
