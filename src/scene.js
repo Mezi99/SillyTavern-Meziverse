@@ -409,7 +409,7 @@ export function skyBody({ hour, sky, date }) {
         if (sky !== 'clear' && sky !== 'sunny') return null;
         const t = Math.min(1, Math.max(0, (elev - 0.25) / 0.5)); // 0 low and red, 1 high and white
         return { kind: 'sun', x, y, elev, d: lerp(9, 6.2, t),
-                 rgb: mix([255, 140, 70], [255, 246, 222], t) };
+                 rgb: mix([255, 132, 60], [255, 224, 128], t) };
     }
     if (sky === 'overcast') return { kind: 'haze', x, y, rgb: '176, 192, 226', d: 8, elev };
     if (sky !== 'clear' && sky !== 'sunny') return null;

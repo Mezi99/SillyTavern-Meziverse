@@ -410,12 +410,50 @@
 }
 
 /* the sun: a white-hot core with a soft limb, no hard edge */
+/* The sun is too bright to show an edge: a hot, pale core that melts into
+   gold and then into the sky over a long, eased falloff. No hard limb.
+   The element is 1.8x the body size so the soft shoulder has room. */
 .mz-orb-sun {
-    width: var(--mz-body-d, 5vmin);
-    height: var(--mz-body-d, 5vmin);
-    background: radial-gradient(circle at 42% 40%, #fffff6 0, #fff 30%, rgba(var(--mz-body-rgb, 255, 240, 210), .95) 60%, rgba(var(--mz-body-rgb, 255, 240, 210), .35) 72%, transparent 82%);
+    width: calc(var(--mz-body-d, 5vmin) * 1.8);
+    height: calc(var(--mz-body-d, 5vmin) * 1.8);
+    background: radial-gradient(circle closest-side,
+        rgba(255, 252, 230, 1)   0,
+        rgba(255, 246, 205, .97) 14%,
+        rgba(255, 232, 150, .88) 28%,
+        rgba(var(--mz-body-rgb, 255, 224, 128), .66) 42%,
+        rgba(var(--mz-body-rgb, 255, 224, 128), .40) 54%,
+        rgba(var(--mz-body-rgb, 255, 224, 128), .20) 65%,
+        rgba(var(--mz-body-rgb, 255, 224, 128), .08) 76%,
+        rgba(var(--mz-body-rgb, 255, 224, 128), .02) 88%,
+        transparent 100%);
 }
 .mz-frame[data-mz-body="sun"] .mz-orb-sun { opacity: 1; }
+
+/* Screen can only add light, so on a blue sky it can never take the blue away.
+   A normally-composited gold bloom UNDER the screen layer supplies the colour. */
+.mz-weather::after {
+    content: "";
+    position: absolute;
+    left: var(--mz-body-x, 50%);
+    top: var(--mz-body-y, 14%);
+    width: calc(var(--mz-body-d, 5vmin) * 2);
+    height: calc(var(--mz-body-d, 5vmin) * 2);
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle closest-side,
+        rgba(255, 214, 90, .62) 0,
+        rgba(255, 200, 70, .56) 22%,
+        rgba(255, 184, 56, .38) 40%,
+        rgba(255, 176, 48, .18) 54%,
+        rgba(255, 170, 40, .06) 68%,
+        rgba(255, 170, 40, .015) 82%,
+        transparent 94%);
+    filter: blur(calc(var(--mz-body-d, 5vmin) * .06));
+    opacity: 0;
+    transition: opacity 1200ms var(--mz-ease, ease), left 4s var(--mz-ease, ease), top 4s var(--mz-ease, ease);
+    pointer-events: none;
+}
+.mz-frame[data-mz-body="sun"] .mz-weather::after { opacity: 1; }
 
 /* lens ghosts: three soft discs on the line from the sun through the middle
    of the frame, only while the sun is high enough to flare */
