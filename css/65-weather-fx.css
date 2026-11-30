@@ -1,0 +1,485 @@
+/* ======================================================================
+   65-weather-fx.css - the v2 weather scenery, loaded right after
+   60-weather.css (style.css owns the order).
+
+   What it does
+   1. Strength: one knob, --mz-wx-gain, from the "Weather strength" setting
+      (subtle 0.55 / normal 1 / dramatic 1.5). It scales effect alpha only.
+   2. Rain/storm/snow get more, brighter particles and splashes. NOTHING in
+      this file dims or tints the picture: the watcher already paints the
+      weather and the hour into the background, so every effect here only
+      moves or ADDS light (screen layer).
+   3. Light sources (lamp, candle, hearth, window) use mix-blend-mode: screen:
+      they ADD light instead of laying a faint tint over it.
+   4. Time of day (data-mz-part) colours every outdoor effect and wakes a
+      clear sky: stars at night, a glow at dawn and dusk.
+   5. Heat and freeze (data-mz-clim), composing with any weather.
+   6. Weather through the window, for indoor scenes (data-mz-win).
+
+   Still transform + opacity only, still spawned once, still frozen under
+   reduced motion. No blur filters.
+   ====================================================================== */
+
+#mz-root                                { --mz-wx-gain: 1; }
+#mz-root[data-mz-wx-gain="subtle"]      { --mz-wx-gain: .55; }
+#mz-root[data-mz-wx-gain="dramatic"]    { --mz-wx-gain: 1.5; }
+
+/* time of day -> the tone every effect borrows. rgb triplets, so an effect
+   can write rgba(var(--mz-wx-tone), a). */
+.mz-weather                              { --mz-wx-tone: 150, 170, 200; --mz-wx-lift: 1; }
+.mz-frame[data-mz-part="dawn"]   .mz-weather { --mz-wx-tone: 196, 168, 190; --mz-wx-lift: .95; }
+.mz-frame[data-mz-part="golden"] .mz-weather { --mz-wx-tone: 214, 176, 140; --mz-wx-lift: .95; }
+.mz-frame[data-mz-part="dusk"]   .mz-weather { --mz-wx-tone: 150, 128, 178; --mz-wx-lift: .8; }
+.mz-frame[data-mz-part="night"]  .mz-weather { --mz-wx-tone: 92, 112, 168;  --mz-wx-lift: .7; }
+
+/* ---------- rain, louder ---------- */
+.mz-wx-rain i {
+    background: linear-gradient(to bottom, rgba(205, 224, 248, 0), rgba(214, 230, 252, .95));
+    box-shadow: 0 0 3px rgba(190, 215, 250, .35);
+}
+/* more drops wake: the reserve now starts at 61, light weather keeps 28 */
+.mz-wx-rain i:nth-child(n+35) { display: block; }
+.mz-wx-rain i:nth-child(n+61) { display: none; }
+.mz-frame[data-mz-wx="storm"] .mz-wx-rain i:nth-child(n+61) { display: block; }
+.mz-frame[data-mz-wx-int="light"] .mz-wx-rain i:nth-child(n+35) { display: none; }
+
+/* snow: bigger, brighter */
+.mz-wx-snow i {
+    background: radial-gradient(circle at 40% 40%, #fff, rgba(240, 247, 255, .85) 58%, rgba(240, 247, 255, 0) 100%);
+    box-shadow: 0 0 4px 1px rgba(90, 120, 175, .35);
+}
+.mz-wx-snow i { transform-origin: center; }
+
+/* splashes where the rain lands */
+.mz-wx-splash i {
+    position: absolute;
+    left: var(--x, 50%);
+    top: var(--y, 86%);
+    width: var(--w, 26px);
+    height: calc(var(--w, 26px) * .28);
+    margin-left: calc(var(--w, 26px) * -.5);
+    border-radius: 50%;
+    border: 1px solid rgba(214, 230, 252, .7);
+    opacity: 0;
+    animation: mz-splash var(--dur, 1.1s) ease-out infinite;
+    animation-delay: var(--delay, 0s);
+}
+@keyframes mz-splash {
+    0%   { transform: scale(.25); opacity: 0; }
+    12%  { opacity: .85; }
+    100% { transform: scale(1.5); opacity: 0; }
+}
+.mz-frame[data-mz-wx="rain"] .mz-wx-splash,
+.mz-frame[data-mz-wx="storm"] .mz-wx-splash { opacity: var(--mz-wx-alpha); }
+.mz-frame[data-mz-wx-int="light"] .mz-wx-splash i:nth-child(n+8) { display: none; }
+
+/* lightning: brighter, and it lights the whole frame, not just the top */
+.mz-wx-storm i {
+    background:
+        radial-gradient(ellipse 80% 60% at 60% 0%, rgba(240, 246, 255, .95), transparent 70%),
+        linear-gradient(180deg, rgba(214, 229, 255, .9), rgba(190, 212, 255, .55) 60%, rgba(190, 212, 255, .25));
+}
+
+/* fog: denser */
+.mz-wx-fog i {
+    background:
+        radial-gradient(ellipse 62% 45% at 28% 58%, rgba(226, 233, 244, .75), transparent 70%),
+        radial-gradient(ellipse 52% 38% at 74% 40%, rgba(214, 224, 238, .65), transparent 72%);
+}
+
+/* ---------- light that adds light ----------
+   Blend modes only reach the picture from a layer that shares its stacking
+   context, so every light source lives in a second layer, .mz-lights, a
+   sibling of .mz-weather with mix-blend-mode: screen. Candle, hearth, lamp,
+   window shaft, sun, horizon glow, heat wash and the window flash are built
+   into it; rain, snow, fog and frost stay in .mz-weather. */
+.mz-lights {
+    position: absolute;
+    inset: 0;
+    z-index: var(--mz-z-wx, 1);
+    overflow: hidden;
+    pointer-events: none;
+    mix-blend-mode: screen;
+}
+/* it speaks the same variables as the weather layer */
+.mz-lights { --mz-wx-speed: 1; --mz-wx-alpha: .85; --mz-wx-side-x: 14%; --mz-wx-side-dir: 1;
+             --mz-wx-light-rgb: 255, 250, 235; --mz-wx-in-alpha: .8; --mz-wx-tone: 150, 170, 200; }
+.mz-frame[data-mz-wx-int="light"] .mz-lights { --mz-wx-alpha: .55; }
+.mz-frame[data-mz-wx-int="heavy"] .mz-lights { --mz-wx-alpha: 1; }
+.mz-frame[data-mz-wx-side="right"] .mz-lights { --mz-wx-side-x: 86%; --mz-wx-side-dir: -1; }
+.mz-frame[data-mz-wx-light="morning"] .mz-lights { --mz-wx-light-rgb: 214, 231, 255; }
+.mz-frame[data-mz-wx-light="evening"] .mz-lights { --mz-wx-light-rgb: 255, 202, 148; }
+.mz-frame[data-mz-wx-light="night"]   .mz-lights { --mz-wx-light-rgb: 168, 194, 242; }
+.mz-frame[data-mz-wx-light="day"]     .mz-lights { --mz-wx-in-alpha: .55; }
+.mz-frame[data-mz-wx-light="morning"] .mz-lights { --mz-wx-in-alpha: .7; }
+.mz-frame[data-mz-wx-light="evening"] .mz-lights { --mz-wx-in-alpha: .95; }
+.mz-frame[data-mz-wx-light="night"]   .mz-lights { --mz-wx-in-alpha: 1; }
+.mz-frame[data-mz-wx-night="1"] .mz-lights .mz-wx-sun { --mz-wx-sun-rgb: 186, 205, 245; }
+.mz-frame.is-memory .mz-lights { opacity: 0; transition: opacity 500ms var(--mz-ease); }
+.mz-frame[data-mz-part="dawn"]   .mz-lights { --mz-wx-tone: 196, 168, 190; }
+.mz-frame[data-mz-part="golden"] .mz-lights { --mz-wx-tone: 214, 176, 140; }
+.mz-frame[data-mz-part="dusk"]   .mz-lights { --mz-wx-tone: 150, 128, 178; }
+.mz-frame[data-mz-part="night"]  .mz-lights { --mz-wx-tone: 92, 112, 168; }
+.mz-lights i { animation-play-state: inherit; }
+
+.mz-wx-candle i:nth-child(1)  { background: radial-gradient(circle at center, rgba(255, 206, 120, .85), rgba(255, 170, 70, .28) 42%, transparent 70%); }
+.mz-wx-candle i:nth-child(2)  { background: radial-gradient(circle at center, rgba(255, 176, 84, .6), rgba(255, 140, 50, .2) 45%, transparent 70%); }
+.mz-wx-fireplace i.mz-wx-fglow { background: radial-gradient(circle at center, rgba(255, 128, 48, .95), rgba(255, 96, 32, .38) 45%, transparent 72%); }
+.mz-wx-fireplace i.mz-wx-fglow:nth-child(2) { background: radial-gradient(circle at center, rgba(255, 176, 90, .95), rgba(255, 120, 44, .36) 48%, transparent 72%); }
+.mz-wx-lamp i                 { background: radial-gradient(circle at center, rgba(255, 220, 160, .7), rgba(255, 196, 120, .22) 45%, transparent 72%); }
+.mz-wx-lamp i:nth-child(2)    { background: radial-gradient(circle at center, rgba(255, 208, 140, .34), rgba(255, 190, 116, .1) 50%, transparent 74%); }
+.mz-wx-window i.mz-wx-shaft   { background: linear-gradient(to bottom, rgba(var(--mz-wx-light-rgb), .5), rgba(var(--mz-wx-light-rgb), .14) 55%, transparent 80%); }
+
+/* the room's mood follows the hour (vars above): night opens the window light
+   at 60%, by day the lights barely register */
+.mz-frame[data-mz-wx-light="night"] .mz-wx-window { opacity: calc(var(--mz-wx-in-alpha, 1) * .6); }
+
+/* ---------- a clear sky: stars at night, a glow at the edges of the day ---------- */
+.mz-wx-sky { --mz-sky-rgb: 255, 200, 150; }
+.mz-frame[data-mz-wx="clear"][data-mz-part="night"] .mz-wx-stars,
+.mz-frame[data-mz-wx="clear"][data-mz-part="dusk"] .mz-wx-stars { opacity: calc(var(--mz-wx-gain) * .9); }
+.mz-frame[data-mz-wx="clear"][data-mz-part="dawn"] .mz-wx-horizon,
+.mz-frame[data-mz-wx="clear"][data-mz-part="golden"] .mz-wx-horizon,
+.mz-frame[data-mz-wx="clear"][data-mz-part="dusk"] .mz-wx-horizon { opacity: calc(var(--mz-wx-gain) * .9); }
+.mz-frame[data-mz-part="dawn"]   .mz-wx-horizon { --mz-sky-rgb: 255, 196, 170; }
+.mz-frame[data-mz-part="dusk"]   .mz-wx-horizon { --mz-sky-rgb: 214, 150, 190; }
+
+.mz-wx-stars i {
+    position: absolute;
+    left: var(--x, 50%);
+    top: var(--y, 10%);
+    width: var(--size, 2px);
+    height: var(--size, 2px);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 4px 1px rgba(214, 228, 255, .7);
+    animation: mz-twinkle var(--dur, 4s) ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+}
+@keyframes mz-twinkle { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.25); } }
+
+.mz-wx-horizon i {
+    position: absolute;
+    inset: 0 -10%;
+    background: radial-gradient(ellipse 62% 42% at 50% 62%, rgba(var(--mz-sky-rgb), .5), rgba(var(--mz-sky-rgb), .16) 55%, transparent 80%);
+    animation: mz-horizon-breathe 16s ease-in-out infinite alternate;
+}
+@keyframes mz-horizon-breathe { from { opacity: .75; transform: scaleX(1); } to { opacity: 1; transform: scaleX(1.08); } }
+
+/* ======================================================================
+   HEAT   (data-mz-clim="heat", data-mz-clim-int="med|heavy")
+   A faint bloom, shimmer bands rising off the ground, bright specks, and (optional) true heat-haze distortion of the background.
+   ====================================================================== */
+.mz-wx-heat,
+.mz-wx-freeze { opacity: 0; transition: opacity 1600ms var(--mz-ease); }
+
+.mz-frame[data-mz-clim="heat"] .mz-wx-heat   { opacity: calc(var(--mz-clim-alpha, .9) * var(--mz-wx-gain)); }
+.mz-frame[data-mz-clim="freeze"] .mz-wx-freeze { opacity: calc(var(--mz-clim-alpha, .9) * var(--mz-wx-gain)); }
+.mz-frame[data-mz-clim-int="heavy"] .mz-weather { --mz-clim-alpha: 1; }
+.mz-frame[data-mz-clim-int="med"]   .mz-weather { --mz-clim-alpha: .8; }
+.mz-frame[data-mz-clim-room="1"]    .mz-weather { --mz-clim-alpha: .55; }   /* indoors: felt, not blasted */
+
+.mz-wx-heat-wash {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 70% 50% at 50% 0%, rgba(255, 236, 190, .3), transparent 72%);
+    animation: mz-heat-pulse 7s ease-in-out infinite alternate;
+}
+@keyframes mz-heat-pulse { from { opacity: .8; } to { opacity: 1; } }
+
+.mz-wx-heat-ripples i {
+    position: absolute;
+    left: -8%;
+    width: 116%;
+    top: var(--y, 70%);
+    height: var(--h, 14px);
+    background: linear-gradient(180deg, transparent, rgba(255, 240, 214, .3), transparent);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent);
+    animation: mz-ripple var(--dur, 4s) ease-in-out infinite alternate;
+    animation-delay: var(--delay, 0s);
+}
+@keyframes mz-ripple {
+    from { transform: translateX(-1.6%) scaleY(.7); opacity: .25; }
+    50%  { opacity: .9; }
+    to   { transform: translateX(1.6%) scaleY(2); opacity: .35; }
+}
+
+/* sweat of the air: bright specks rising */
+.mz-wx-heat-motes i {
+    position: absolute;
+    left: var(--x, 50%);
+    top: var(--y, 80%);
+    width: var(--size, 3px);
+    height: var(--size, 3px);
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 238, 200, .95), rgba(255, 200, 120, .4) 60%, transparent);
+    animation: mz-heat-rise var(--dur, 9s) ease-out infinite;
+    animation-delay: var(--delay, 0s);
+}
+@keyframes mz-heat-rise {
+    from { transform: translate(0, 0); opacity: 0; }
+    15%  { opacity: .9; }
+    to   { transform: translate(22px, -34vh); opacity: 0; }
+}
+
+/* ======================================================================
+   FREEZE   (data-mz-clim="freeze")
+   Cold light, frost growing in from the edges, breath, diamond dust.
+   ====================================================================== */
+/* frost: a rim of white that creeps in, plus six-armed crystals along the edges */
+.mz-wx-frost-rim {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(ellipse 78% 70% at 50% 50%, transparent 58%, rgba(224, 240, 255, .32) 82%, rgba(244, 250, 255, .6) 100%);
+    transform: scale(1.12);
+    transition: transform 6s var(--mz-ease);
+}
+.mz-frame[data-mz-clim="freeze"] .mz-wx-frost-rim { transform: scale(1); }
+
+.mz-wx-frost i {
+    position: absolute;
+    left: var(--x, 4%);
+    top: var(--y, 10%);
+    width: var(--size, 90px);
+    height: var(--size, 90px);
+    margin: calc(var(--size, 90px) * -.5) 0 0 calc(var(--size, 90px) * -.5);
+    border-radius: 50%;
+    background:
+        repeating-conic-gradient(from var(--rot, 0deg), rgba(236, 246, 255, .95) 0 1.6deg, transparent 1.6deg 60deg),
+        repeating-conic-gradient(from calc(var(--rot, 0deg) + 30deg), rgba(220, 238, 255, .6) 0 1deg, transparent 1deg 60deg);
+    -webkit-mask-image: radial-gradient(circle, #000 0, #000 28%, transparent 68%);
+    mask-image: radial-gradient(circle, #000 0, #000 28%, transparent 68%);
+    transform: scale(.15);
+    opacity: 0;
+    transition: transform 5s var(--mz-ease), opacity 5s var(--mz-ease);
+    transition-delay: var(--grow, 0s);
+}
+.mz-frame[data-mz-clim="freeze"] .mz-wx-frost i { transform: scale(1) rotate(var(--turn, 8deg)); opacity: .85; }
+
+/* breath: three soft puffs leaving the bottom of the frame */
+.mz-wx-breath i {
+    position: absolute;
+    left: var(--x, 50%);
+    bottom: 12%;
+    width: 22vmax;
+    height: 12vmax;
+    margin-left: -11vmax;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(236, 246, 255, .55), rgba(226, 240, 255, .2) 50%, transparent 72%);
+    animation: mz-breath 6s ease-out infinite;
+    animation-delay: var(--delay, 0s);
+    opacity: 0;
+}
+@keyframes mz-breath {
+    0%   { transform: translate(0, 0) scale(.35); opacity: 0; }
+    22%  { opacity: .95; }
+    100% { transform: translate(var(--drift, 30px), -9vh) scale(1.6); opacity: 0; }
+}
+
+.mz-wx-glints i {
+    position: absolute;
+    left: var(--x, 50%);
+    top: var(--y, 50%);
+    width: var(--size, 7px);
+    height: var(--size, 7px);
+    background:
+        linear-gradient(90deg, transparent 42%, #fff 50%, transparent 58%),
+        linear-gradient(0deg, transparent 42%, #fff 50%, transparent 58%);
+    animation: mz-glint var(--dur, 3.5s) ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+    opacity: 0;
+}
+@keyframes mz-glint {
+    0%, 60%, 100% { opacity: 0; transform: scale(.3) rotate(0deg); }
+    75%           { opacity: 1; transform: scale(1.3) rotate(25deg); }
+}
+
+/* ======================================================================
+   WEATHER THROUGH THE WINDOW   (indoor scenes, data-mz-win="rain|storm|snow|fog")
+   The weather outside is still the weather. The painted window can be
+   anywhere in the picture, so this is not tied to a side: a cool wash from
+   the top, drops running on the glass across the frame, a flash in storms.
+   ====================================================================== */
+.mz-wx-pane { opacity: 0; transition: opacity 900ms var(--mz-ease); }
+.mz-frame[data-mz-win] .mz-wx-pane { opacity: calc(.95 * var(--mz-wx-gain)); }
+
+.mz-wx-pane-drops i {
+    position: absolute;
+    left: var(--x, 50%);
+    top: -6%;
+    width: var(--w, 4px);
+    height: calc(var(--w, 4px) * 2.4);
+    border-radius: 50% 50% 55% 55%;
+    background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .9), rgba(190, 214, 245, .35) 60%, transparent);
+    animation: mz-run var(--dur, 9s) cubic-bezier(.5, 0, .7, 1) infinite;
+    animation-delay: var(--delay, 0s);
+    display: none;
+}
+.mz-frame[data-mz-win="rain"] .mz-wx-pane-drops i,
+.mz-frame[data-mz-win="storm"] .mz-wx-pane-drops i { display: block; }
+@keyframes mz-run {
+    from { transform: translateY(0); opacity: 0; }
+    8%   { opacity: .9; }
+    30%  { transform: translateY(28vh); }
+    38%  { transform: translateY(30vh); }
+    92%  { opacity: .8; }
+    to   { transform: translateY(104vh); opacity: 0; }
+}
+
+/* storm: a flash through the glass every so often */
+.mz-wx-pane-flash {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background: radial-gradient(ellipse 90% 70% at 50% 10%, rgba(214, 230, 255, .95), rgba(190, 212, 255, .4) 60%, transparent 85%);
+}
+.mz-frame[data-mz-win="storm"] .mz-wx-pane-flash { animation: mz-flash-a 13s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+    .mz-wx-pane-flash { display: none; }
+}
+#mz-root[data-mz-motion="reduced"] .mz-wx-pane-flash { display: none; }
+
+/* the hearth is bigger than the old one, so it can actually be seen */
+.mz-wx-fireplace i.mz-wx-fglow { width: 80vmax; height: 56vmax; bottom: -22%; }
+.mz-wx-fireplace i.mz-wx-fglow:nth-child(2) { width: 44vmax; height: 32vmax; }
+
+
+
+/* ======================================================================
+   SUN AND MOON   (data-mz-body="sun|moon|haze", lives in .mz-lights)
+   JS sets --mz-body-x / -y (%), --mz-body-rgb ("r, g, b"), --mz-body-d (a
+   length, e.g. 5.6vmin), and for the moon --mz-moon-k (0..1 lit) and
+   --mz-moon-dir (-1 lit on the right / waxing, 1 lit on the left).
+   ====================================================================== */
+.mz-wx-orb { opacity: 0; transition: opacity 1600ms var(--mz-ease); }
+.mz-frame[data-mz-body] .mz-wx-orb { opacity: 1; }
+
+.mz-wx-orb > * {
+    position: absolute;
+    left: var(--mz-body-x, 50%);
+    top: var(--mz-body-y, 20%);
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    transition: opacity 1200ms var(--mz-ease), left 4s var(--mz-ease), top 4s var(--mz-ease);
+}
+
+/* a wide bloom: the body's own light on the sky */
+.mz-orb-glow {
+    width: calc(var(--mz-body-d, 5vmin) * 10);
+    height: calc(var(--mz-body-d, 5vmin) * 10);
+    background: radial-gradient(circle, rgba(var(--mz-body-rgb, 255, 240, 210), .5), rgba(var(--mz-body-rgb, 255, 240, 210), .17) 20%, rgba(var(--mz-body-rgb, 255, 240, 210), .05) 40%, transparent 62%);
+    animation: mz-orb-breathe 9s ease-in-out infinite alternate;
+}
+/* a faint atmospheric ring */
+.mz-orb-halo {
+    width: calc(var(--mz-body-d, 5vmin) * 3.6);
+    height: calc(var(--mz-body-d, 5vmin) * 3.6);
+    background: radial-gradient(circle, transparent 42%, rgba(var(--mz-body-rgb, 255, 240, 210), .15) 49%, transparent 60%);
+}
+.mz-frame[data-mz-body="sun"] .mz-orb-glow,
+.mz-frame[data-mz-body="moon"] .mz-orb-glow { opacity: 1; }
+.mz-frame[data-mz-body="sun"] .mz-orb-halo,
+.mz-frame[data-mz-body="moon"] .mz-orb-halo { opacity: .8; }
+
+/* haze = the body behind cloud: a bright smudge and nothing else */
+.mz-frame[data-mz-body="haze"] .mz-orb-glow { opacity: .75; }
+
+@keyframes mz-orb-breathe {
+    from { transform: translate(-50%, -50%) scale(1); }
+    to   { transform: translate(-50%, -50%) scale(1.07); }
+}
+
+/* the sun: a white-hot core with a soft limb, no hard edge */
+.mz-orb-sun {
+    width: var(--mz-body-d, 5vmin);
+    height: var(--mz-body-d, 5vmin);
+    background: radial-gradient(circle, #fff 0, #fff 40%, rgba(var(--mz-body-rgb, 255, 240, 210), .95) 58%, rgba(var(--mz-body-rgb, 255, 240, 210), .35) 70%, transparent 80%);
+}
+.mz-frame[data-mz-body="sun"] .mz-orb-sun { opacity: 1; }
+
+/* lens ghosts: three soft discs on the line from the sun through the middle
+   of the frame, only while the sun is high enough to flare */
+.mz-orb-flare i {
+    position: absolute;
+    left: calc(var(--mz-body-x, 50%) + (50% - var(--mz-body-x, 50%)) * var(--t, .5));
+    top: calc(var(--mz-body-y, 20%) + (52% - var(--mz-body-y, 20%)) * var(--t, .5));
+    width: calc(var(--mz-body-d, 5vmin) * var(--s, 1));
+    height: calc(var(--mz-body-d, 5vmin) * var(--s, 1));
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle, rgba(var(--mz-body-rgb, 255, 240, 210), .0) 40%, rgba(var(--mz-body-rgb, 255, 240, 210), .22) 62%, transparent 72%);
+}
+.mz-orb-flare { transition: opacity 1200ms var(--mz-ease); }
+.mz-frame[data-mz-body="sun"] .mz-orb-flare { opacity: var(--mz-flare, 0); }
+
+/* the moon: a pale disc with dim seas, lit by phase. The lit part is the disc
+   minus a same-size circle slid sideways by (k x diameter): k=1 full, k=0 none */
+.mz-orb-moon {
+    width: var(--mz-body-d, 4.6vmin);
+    height: var(--mz-body-d, 4.6vmin);
+    background:
+        radial-gradient(circle at 34% 38%, rgba(126, 140, 176, .55) 0 9%, transparent 11%),
+        radial-gradient(circle at 60% 30%, rgba(126, 140, 176, .4) 0 12%, transparent 14%),
+        radial-gradient(circle at 52% 62%, rgba(126, 140, 176, .5) 0 14%, transparent 16%),
+        radial-gradient(circle at 70% 66%, rgba(126, 140, 176, .35) 0 7%, transparent 9%),
+        radial-gradient(circle at 40% 36%, #fafcff, #e1e8f7 58%, #b9c6e2 100%);
+    -webkit-mask-image: radial-gradient(circle calc(var(--mz-body-d, 4.6vmin) * .5) at calc(50% + var(--mz-moon-dir, -1) * var(--mz-moon-k, 1) * var(--mz-body-d, 4.6vmin) * 1.04) 50%, transparent 98%, #000 100%);
+    mask-image: radial-gradient(circle calc(var(--mz-body-d, 4.6vmin) * .5) at calc(50% + var(--mz-moon-dir, -1) * var(--mz-moon-k, 1) * var(--mz-body-d, 4.6vmin) * 1.04) 50%, transparent 98%, #000 100%);
+}
+/* a full moon has no cut: the offset circle is a whole diameter away */
+.mz-frame[data-mz-body="moon"] .mz-orb-moon { opacity: 1; }
+/* the unlit part: earthshine, barely there */
+.mz-orb-earth {
+    width: var(--mz-body-d, 4.6vmin);
+    height: var(--mz-body-d, 4.6vmin);
+    background: radial-gradient(circle, rgba(150, 168, 214, .2), rgba(150, 168, 214, .1) 70%, transparent 76%);
+}
+.mz-frame[data-mz-body="moon"] .mz-orb-earth { opacity: 1; }
+
+/* ======================================================================
+   TRUE DISTORTION (optional: "Heat haze and frost glass" setting, which sets
+   data-mz-distort="1" on #mz-root). Costs GPU; everything else here works
+   without it.
+   HEAT  - an SVG displacement filter on the background stack only, so the
+           cast stays crisp. The filters live in the markup (see the md).
+   FREEZE - a frosted-glass rim: backdrop blur masked to the frame edges.
+   ====================================================================== */
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="heat"] .mz-bgstack { filter: url(#mz-haze); }
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="heat"][data-mz-clim-int="heavy"] .mz-bgstack { filter: url(#mz-haze-heavy); }
+
+.mz-wx-frostglass {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 2400ms var(--mz-ease);
+    -webkit-backdrop-filter: blur(3px) saturate(.92) brightness(1.06);
+    backdrop-filter: blur(3px) saturate(.92) brightness(1.06);
+    -webkit-mask-image: radial-gradient(ellipse 90% 84% at 50% 50%, transparent 56%, #000 98%);
+    mask-image: radial-gradient(ellipse 90% 84% at 50% 50%, transparent 56%, #000 98%);
+}
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="freeze"] .mz-wx-frostglass { opacity: .9; }
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="freeze"][data-mz-clim-int="heavy"] .mz-wx-frostglass {
+    -webkit-backdrop-filter: blur(6px) saturate(.85) brightness(1.1);
+    backdrop-filter: blur(6px) saturate(.85) brightness(1.1);
+    -webkit-mask-image: radial-gradient(ellipse 88% 82% at 50% 50%, transparent 40%, #000 92%);
+    mask-image: radial-gradient(ellipse 88% 82% at 50% 50%, transparent 40%, #000 92%);
+}
+.mz-frame[data-mz-clim-room="1"] .mz-wx-frostglass { opacity: .5 !important; }
+
+/* the lights layer - stars, glows, the sun and moon - freezes with
+   everything else under reduced motion */
+.mz-lights .mz-orb-glow { animation-play-state: inherit; }
+@media (prefers-reduced-motion: reduce) {
+    .mz-lights i,
+    .mz-orb-glow { animation-play-state: paused !important; }
+}
+#mz-root[data-mz-motion="reduced"] .mz-lights i,
+#mz-root[data-mz-motion="reduced"] .mz-orb-glow { animation-play-state: paused !important; }
+#mz-root[data-mz-motion="reduced"] .mz-bgstack { filter: none !important; }
+
+.mz-wx-orb { position: absolute; inset: 0; }
+.mz-wx-orb > .mz-orb-flare { left: 0; top: 0; width: 100%; height: 100%; transform: none; border-radius: 0; }

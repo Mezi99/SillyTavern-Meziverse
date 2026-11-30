@@ -50,6 +50,16 @@ const DEFAULTS = {
     // Indoor effects: the room's quiet mood, seeded per place. Independent
     // of the weather switch and of image generation.
     indoorFx: true,
+    // Weather strength: how hard the effects read ('subtle' / 'normal' /
+    // 'dramatic'). Scales effect alpha only - nothing is ever dimmed.
+    weatherStrength: 'normal',
+    // Heat haze and frost glass: true distortion in hot and cold scenes - an
+    // SVG displacement filter on the background and a frost-glass rim. The
+    // one effect here with a real GPU cost, so it gets its own switch.
+    weatherDistort: true,
+    // Sun and moon: a drawn body follows the clock on clear skies. Off leaves
+    // the sky to a background that already paints its own.
+    skyBodies: true,
     // Speech bubbles in the reading pane: the speaker's label, the words in
     // a quiet bubble, the tone said in after. Off leaves the prose plain.
     speechFx: true,
@@ -279,6 +289,27 @@ export function weatherFxOn() {
 /** Whether the indoor effects play - the room's quiet mood. */
 export function indoorFxOn() {
     return settings().indoorFx !== false;
+}
+
+const WEATHER_STRENGTHS = ['subtle', 'normal', 'dramatic'];
+
+/**
+ * How hard the weather reads: 'subtle', 'normal' or 'dramatic'. Scales the
+ * effects only - it never dims the picture.
+ */
+export function weatherStrength() {
+    const value = settings().weatherStrength;
+    return WEATHER_STRENGTHS.includes(value) ? value : 'normal';
+}
+
+/** Whether the heat-haze and frost-glass distortions may run. */
+export function weatherDistortOn() {
+    return settings().weatherDistort !== false;
+}
+
+/** Whether a sun or moon is drawn on the sky. */
+export function skyBodiesOn() {
+    return settings().skyBodies !== false;
 }
 
 /** Whether the speech bubbles play in the reading pane. */

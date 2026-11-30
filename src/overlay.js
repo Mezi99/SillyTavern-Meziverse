@@ -7,7 +7,7 @@
  */
 
 import { chatMessages, currentChatId, errorText, imageGenerationStatus, on, sendUserMessage, stopGeneration, clickComposerControl, clickOptionsMenu, hasParentChat, stComposer, stDefaultBackground } from './st.js';
-import { settings, saveSettings, avatarsOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
+import { settings, saveSettings, avatarsOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
 import { DEFAULT_DJ_PROMPT, getLastDjRequest } from './musicdj.js';
 import {
     forceBackground,
@@ -24,7 +24,7 @@ import { createTranscript } from './transcript.js';
 import { mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
 import { resolveLedger } from './ledger.js';
 import { parseMessage } from './tags.js';
-import { weatherPlan, indoorPlan, describeSpeeches } from './scene.js';
+import { weatherPlan, indoorPlan, describeSpeeches, climatePlan, daypart, locationTagValue, skyBody, skyStateOf, windowWeather } from './scene.js';
 import { placeHtml } from './prose.js';
 import { mountCues, closeMemory } from './cues.js';
 import { closeFloats } from './floats.js';
@@ -81,6 +81,21 @@ const FRAME_HTML = `
         <div class="mz-bgstage" data-slot="b"><div class="mz-bg"></div><div class="mz-bgsoft"></div></div>
     </div>
     <div class="mz-weather" aria-hidden="true"></div>
+    <div class="mz-lights" aria-hidden="true"></div>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <filter id="mz-haze" x="-3%" y="-3%" width="106%" height="106%" color-interpolation-filters="sRGB">
+            <feTurbulence type="fractalNoise" baseFrequency="0.005 0.028" numOctaves="2" seed="4" result="n">
+                <animate attributeName="baseFrequency" dur="16s" values="0.005 0.028;0.007 0.04;0.005 0.028" repeatCount="indefinite"/>
+            </feTurbulence>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="9" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+        <filter id="mz-haze-heavy" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB">
+            <feTurbulence type="fractalNoise" baseFrequency="0.006 0.034" numOctaves="2" seed="4" result="n">
+                <animate attributeName="baseFrequency" dur="11s" values="0.006 0.034;0.009 0.05;0.006 0.034" repeatCount="indefinite"/>
+            </feTurbulence>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="20" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+    </svg>
     <div class="mz-scrim" aria-hidden="true"></div>
 
     <header class="mz-header">
@@ -351,6 +366,22 @@ const FRAME_HTML = `
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Indoor effects</b><button type="button" class="mz-hint" data-tip="Candlelight, hearth, window light. Indoor scenes only." aria-label="Candlelight, hearth, window light. Indoor scenes only.">i</button></span>
                     <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Indoor effects" data-mz-action="indoor-fx"><i></i></button>
+                </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Weather strength</b><button type="button" class="mz-hint" data-tip="How hard the weather reads. Scales the effects only - the picture is never dimmed." aria-label="How hard the weather reads. Scales the effects only - the picture is never dimmed.">i</button></span>
+                    <div class="mz-seg" role="group" aria-label="Weather strength">
+                        <button type="button" data-mz-pick-wxgain="subtle">Subtle</button>
+                        <button type="button" data-mz-pick-wxgain="normal">Normal</button>
+                        <button type="button" data-mz-pick-wxgain="dramatic">Dramatic</button>
+                    </div>
+                </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Heat haze and frost glass</b><button type="button" class="mz-hint" data-tip="True heat shimmer and frosted edges in hot and cold scenes. Uses more GPU." aria-label="True heat shimmer and frosted edges in hot and cold scenes. Uses more GPU.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Heat haze and frost glass" data-mz-action="wx-distort"><i></i></button>
+                </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Sun and moon</b><button type="button" class="mz-hint" data-tip="A drawn sun and moon follow the clock on clear skies. Turn off if a background already paints its own." aria-label="A drawn sun and moon follow the clock on clear skies. Turn off if a background already paints its own.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Sun and moon" data-mz-action="wx-skybodies"><i></i></button>
                 </div>
             </div>
         </div>
@@ -676,6 +707,7 @@ export function mount() {
         place: root.querySelector('[data-mz="place"]'),
         weather: root.querySelector('[data-mz="weather"]'),
         weatherLayer: root.querySelector('.mz-weather'),
+        lightLayer: root.querySelector('.mz-lights'),
         cast: root.querySelector('.mz-cast'),
         prose: root.querySelector('[data-mz="prose"]'),
         speaker: root.querySelector('[data-mz="speaker"]'),
@@ -783,6 +815,9 @@ export function mount() {
     buildWeather();
     applyWeatherFx();
     applyIndoorFx();
+    applyWeatherStrength();
+    applyWeatherDistort();
+    applySkyBodies();
     applySpeechFx();
     applyDialogueFaces();
     applySceneHeader();
@@ -1018,9 +1053,10 @@ const wxRand = (min, max) => min + Math.random() * (max - min);
  */
 function buildWeather() {
     const layer = els.weatherLayer;
-    if (!layer || layer.childElementCount) return;
+    const lights = els.lightLayer;
+    if (!layer || !lights || layer.childElementCount) return;
 
-    const effect = (className, count, dress) => {
+    const effect = (className, count, dress, target = layer) => {
         const wrap = document.createElement('div');
         wrap.className = `mz-wx ${className}`;
         for (let i = 0; i < count; i += 1) {
@@ -1028,7 +1064,7 @@ function buildWeather() {
             dress(particle);
             wrap.appendChild(particle);
         }
-        layer.appendChild(wrap);
+        target.appendChild(wrap);
     };
 
     // rain: a leaning curtain of streaks at mixed depths - the second half
@@ -1104,7 +1140,7 @@ function buildWeather() {
         orbs.appendChild(orb);
     }
     sun.appendChild(orbs);
-    layer.appendChild(sun);
+    lights.appendChild(sun);
 
     // overcast: three cloud banks, their drift shaped in css
     effect('mz-wx-overcast', 3, () => {});
@@ -1141,7 +1177,7 @@ function buildWeather() {
     layer.appendChild(wind);
 
     // candlelight: two warm glows breathing on their own beats
-    effect('mz-wx-candle', 2, () => {});
+    effect('mz-wx-candle', 2, () => {}, lights);
 
     // fireplace: the hearth's pulse and a handful of embers rising
     const hearth = document.createElement('div');
@@ -1161,7 +1197,7 @@ function buildWeather() {
         ember.style.setProperty('--delay', `-${wxRand(0, 9).toFixed(1)}s`);
         hearth.appendChild(ember);
     }
-    layer.appendChild(hearth);
+    lights.appendChild(hearth);
 
     // window light: one shaft and the dust turning slowly inside it
     const windowLight = document.createElement('div');
@@ -1179,7 +1215,7 @@ function buildWeather() {
         mote.style.setProperty('--delay', `-${wxRand(0, 14).toFixed(1)}s`);
         windowLight.appendChild(mote);
     }
-    layer.appendChild(windowLight);
+    lights.appendChild(windowLight);
 
     // still dust: plain motes in the air
     effect('mz-wx-dust', 14, particle => {
@@ -1191,7 +1227,82 @@ function buildWeather() {
     });
 
     // lamp glow: a steady pool of warm light
-    effect('mz-wx-lamp', 2, () => {});
+    effect('mz-wx-lamp', 2, () => {}, lights);
+
+    // the v2 scenery: splashes, stars, horizon glow, heat, frost, the window
+    // pane and the sun/moon orb - see buildWeatherV2 below
+    buildWeatherV2(layer, lights);
+}
+
+/**
+ * The v2 scenery, built once beside the older effects: splashes where the
+ * rain lands, stars and a horizon glow for clear skies, heat and frost for
+ * the climate tags, weather on the window pane, and the sun/moon orb. The
+ * light half builds into the screen-blend layer so it ADDS light; the rest
+ * stays in the normal weather layer. Scenery, like everything else here:
+ * spawned once with desynced clocks and never touched again.
+ */
+function buildWeatherV2(layer, lights) {
+    if (!layer || !lights || layer.dataset.v2) return;
+    layer.dataset.v2 = '1';
+
+    const R = (a, b) => a + Math.random() * (b - a);
+    const set = (el, vars) => { for (const k in vars) el.style.setProperty('--' + k, vars[k]); return el; };
+    const el = (cls, kids = []) => {
+        const d = document.createElement('div');
+        d.className = cls;
+        kids.forEach(k => d.appendChild(k));
+        return d;
+    };
+    const many = (n, dress) => Array.from({ length: n }, () => dress(document.createElement('i')));
+
+    // rain: 60 -> 100 drops, splashes where it lands
+    const rain = layer.querySelector('.mz-wx-rain');
+    for (let i = rain ? rain.childElementCount : 100; i < 100; i += 1) {
+        const p = document.createElement('i');
+        p.style.left = `${R(-4, 104).toFixed(1)}%`;
+        p.style.opacity = R(.45, .9).toFixed(2);
+        rain.appendChild(set(p, { w: `${R(1.4, 3).toFixed(1)}px`, len: `${R(40, 95).toFixed(0)}px`, dur: `${R(.9, 1.9).toFixed(2)}s`, delay: `-${R(0, 2.4).toFixed(2)}s` }));
+    }
+    layer.appendChild(el('mz-wx mz-wx-splash', many(12, i => set(i, { x: `${R(4, 96).toFixed(1)}%`, y: `${R(76, 96).toFixed(1)}%`, w: `${R(18, 44).toFixed(0)}px`, dur: `${R(.8, 1.4).toFixed(2)}s`, delay: `-${R(0, 1.4).toFixed(2)}s` }))));
+
+    // clear sky: stars and a horizon glow
+    lights.appendChild(el('mz-wx mz-wx-stars', many(46, i => set(i, { x: `${R(2, 98).toFixed(1)}%`, y: `${R(2, 52).toFixed(1)}%`, size: `${R(1.2, 2.8).toFixed(1)}px`, dur: `${R(2.5, 6).toFixed(1)}s`, delay: `-${R(0, 6).toFixed(1)}s` }))));
+    lights.appendChild(el('mz-wx mz-wx-horizon', [document.createElement('i')]));
+
+    // heat: the wash adds light, the rest sits in the normal layer
+    lights.appendChild(el('mz-wx mz-wx-heat', [el('mz-wx-heat-wash')]));
+    layer.appendChild(el('mz-wx mz-wx-heat', [
+        el('mz-wx-heat-ripples', many(8, i => set(i, { y: `${R(56, 94).toFixed(1)}%`, h: `${R(6, 14).toFixed(0)}px`, dur: `${R(2.6, 5).toFixed(1)}s`, delay: `-${R(0, 5).toFixed(1)}s` }))),
+        el('mz-wx-heat-motes', many(14, i => set(i, { x: `${R(4, 96).toFixed(1)}%`, y: `${R(62, 96).toFixed(1)}%`, size: `${R(2, 4.5).toFixed(1)}px`, dur: `${R(7, 13).toFixed(1)}s`, delay: `-${R(0, 12).toFixed(1)}s` }))),
+    ]));
+
+    // freeze: crystals grow in from the four edges
+    const nearEdge = () => {
+        const t = R(0, 100), d = R(0, 14);
+        return [[t, d], [t, 100 - d], [d, t], [100 - d, t]][Math.floor(Math.random() * 4)];
+    };
+    layer.appendChild(el('mz-wx mz-wx-freeze', [
+        el('mz-wx-frost-rim'),
+        el('mz-wx-frost', many(18, i => { const [x, y] = nearEdge(); return set(i, { x: `${x.toFixed(1)}%`, y: `${y.toFixed(1)}%`, size: `${R(70, 190).toFixed(0)}px`, rot: `${R(0, 60).toFixed(0)}deg`, turn: `${R(-14, 14).toFixed(0)}deg`, grow: `${R(0, 3).toFixed(1)}s` }); })),
+        el('mz-wx-breath', many(3, i => set(i, { x: `${R(38, 62).toFixed(0)}%`, delay: `-${R(0, 6).toFixed(1)}s`, drift: `${R(-30, 40).toFixed(0)}px` }))),
+        el('mz-wx-glints', many(12, i => set(i, { x: `${R(4, 96).toFixed(1)}%`, y: `${R(8, 92).toFixed(1)}%`, size: `${R(6, 12).toFixed(0)}px`, dur: `${R(2.6, 5).toFixed(1)}s`, delay: `-${R(0, 5).toFixed(1)}s` }))),
+    ]));
+
+    // weather through the window (indoors)
+    lights.appendChild(el('mz-wx mz-wx-pane', [el('mz-wx-pane-flash')]));
+    layer.appendChild(el('mz-wx mz-wx-pane', [
+        el('mz-wx-pane-drops', many(12, i => set(i, { x: `${R(4, 96).toFixed(1)}%`, w: `${R(3, 6).toFixed(1)}px`, dur: `${R(6, 12).toFixed(1)}s`, delay: `-${R(0, 12).toFixed(1)}s` }))),
+    ]));
+
+    // sun / moon / haze: one set of parts, shown by data-mz-body
+    const flare = el('mz-orb-flare');
+    [[.55, 1.1], [1.15, 2.4], [1.7, .8]].forEach(([t, s]) => { const i = document.createElement('i'); set(i, { t, s }); flare.appendChild(i); });
+    lights.appendChild(el('mz-wx-orb', [el('mz-orb-glow'), el('mz-orb-halo'), el('mz-orb-earth'), el('mz-orb-moon'), el('mz-orb-sun'), flare]));
+
+    // frost glass: a direct child of the weather layer on purpose - an element
+    // with its own opacity would not let a backdrop-filter see the picture
+    layer.appendChild(el('mz-wx-frostglass'));
 }
 
 /** Syncs the weather switch with the setting. */
@@ -1207,6 +1318,39 @@ function applyWeatherFx() {
 function applyIndoorFx() {
     const on = indoorFxOn();
     for (const button of root.querySelectorAll('[data-mz-action="indoor-fx"]')) {
+        button.classList.toggle('is-on', on);
+        button.setAttribute('aria-checked', String(on));
+    }
+}
+
+/** Weather strength: the gain knob on #mz-root, and its segment's marks. */
+function applyWeatherStrength() {
+    const value = weatherStrength();
+    root.dataset.mzWxGain = value;
+
+    root.querySelectorAll('[data-mz-pick-wxgain]').forEach(button => {
+        const isOn = button.dataset.mzPickWxgain === value;
+        button.classList.toggle('is-on', isOn);
+        button.setAttribute('aria-pressed', String(isOn));
+    });
+}
+
+/** Syncs the distortion switch - and its flag on #mz-root - with the setting. */
+function applyWeatherDistort() {
+    const on = weatherDistortOn();
+    if (on) root.dataset.mzDistort = '1';
+    else delete root.dataset.mzDistort;
+
+    for (const button of root.querySelectorAll('[data-mz-action="wx-distort"]')) {
+        button.classList.toggle('is-on', on);
+        button.setAttribute('aria-checked', String(on));
+    }
+}
+
+/** Syncs the sun-and-moon switch with the setting. */
+function applySkyBodies() {
+    const on = skyBodiesOn();
+    for (const button of root.querySelectorAll('[data-mz-action="wx-skybodies"]')) {
         button.classList.toggle('is-on', on);
         button.setAttribute('aria-checked', String(on));
     }
@@ -1372,6 +1516,11 @@ function applyMap() {
  * background stage, or takes it off. Outdoors the weatherTag decides;
  * indoors the place itself is born with its effect. The plan decides the
  * state and its strength; the layer only fades between what is already built.
+ *
+ * The same scene clock also drives what the v2 scenery reads: `mz-part` (the
+ * hour band), `mz-clim` (heat and freeze from the climate tags), `mz-win`
+ * (weather seen through an indoor window) and `mz-body` (the sun or moon on
+ * its arc, with its CSS variables).
  */
 function applyWeather(record) {
     const scene = record?.scene || null;
@@ -1398,6 +1547,48 @@ function applyWeather(record) {
         delete frame.dataset.mzWxLight;
     }
 
+    const hour = Number.isFinite(scene?.hour) ? scene.hour : null;
+    const loc = locationTagValue(scene?.locationTag);
+    const sky = skyStateOf(scene);                    // weatherTag already normalised
+
+    if (hour !== null) frame.dataset.mzPart = daypart(hour);
+    else delete frame.dataset.mzPart;
+
+    // heat and freeze: climate, so they compose with any weather - felt in a
+    // room at 55% (data-mz-clim-room), blasted outdoors
+    const clim = weatherFxOn() ? climatePlan(scene, loc) : null;
+    if (clim) {
+        frame.dataset.mzClim = clim.kind;
+        frame.dataset.mzClimInt = clim.intensity;
+    } else {
+        delete frame.dataset.mzClim;
+        delete frame.dataset.mzClimInt;
+    }
+    if (clim?.room) frame.dataset.mzClimRoom = '1';
+    else delete frame.dataset.mzClimRoom;
+
+    // the weather outside is still the weather - drops running on the glass
+    const win = indoorFxOn() ? windowWeather(sky, loc) : '';
+    if (win) frame.dataset.mzWin = win;
+    else delete frame.dataset.mzWin;
+
+    const body = skyBodiesOn() && loc === 'outdoor' ? skyBody({ hour, sky, date: scene?.date }) : null;
+    if (body) {
+        frame.dataset.mzBody = body.kind;
+        const st = frame.style;
+        st.setProperty('--mz-body-x', `${body.x.toFixed(1)}%`);
+        st.setProperty('--mz-body-y', `${body.y.toFixed(1)}%`);
+        st.setProperty('--mz-body-rgb', body.rgb);
+        st.setProperty('--mz-body-d', `${body.d.toFixed(2)}vmin`);
+        if (body.kind === 'moon') {
+            st.setProperty('--mz-moon-k', body.k.toFixed(3));
+            st.setProperty('--mz-moon-dir', String(body.dir));
+        }
+        st.setProperty('--mz-flare', String(Math.max(0, Math.min(1, (body.elev - 0.4) / 0.35)) * 0.9));
+    } else {
+        delete frame.dataset.mzBody;
+    }
+
     applySun(plan);
 }
 
@@ -1413,7 +1604,7 @@ function applySun(plan) {
     if (night) frame.dataset.mzWxNight = '1';
     else delete frame.dataset.mzWxNight;
 
-    const sun = els.weatherLayer?.querySelector('.mz-wx-sun');
+    const sun = els.lightLayer?.querySelector('.mz-wx-sun');
     if (!sun || plan?.state !== 'sunny' || !Number.isFinite(plan.hour)) return;
 
     const progress = Math.min(1, Math.max(0, (plan.hour - 6) / 14));
@@ -2558,6 +2749,14 @@ function wireActions() {
             return;
         }
 
+        const wxGain = event.target.closest('[data-mz-pick-wxgain]');
+        if (wxGain) {
+            settings().weatherStrength = wxGain.dataset.mzPickWxgain;
+            saveSettings();
+            applyWeatherStrength();
+            return;
+        }
+
         const landPick = event.target.closest('[data-mz-pick-mapland]');
         if (landPick) {
             settings().mapTerrain = landPick.dataset.mzPickMapland;
@@ -2764,6 +2963,17 @@ function wireActions() {
             case 'indoor-fx':
                 settings().indoorFx = !settings().indoorFx;
                 applyIndoorFx();
+                applyWeather(lastShown);
+                saveSettings();
+                break;
+            case 'wx-distort':
+                settings().weatherDistort = !settings().weatherDistort;
+                applyWeatherDistort();
+                saveSettings();
+                break;
+            case 'wx-skybodies':
+                settings().skyBodies = !settings().skyBodies;
+                applySkyBodies();
                 applyWeather(lastShown);
                 saveSettings();
                 break;
