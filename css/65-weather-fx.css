@@ -483,3 +483,26 @@
 
 .mz-wx-orb { position: absolute; inset: 0; }
 .mz-wx-orb > .mz-orb-flare { left: 0; top: 0; width: 100%; height: 100%; transform: none; border-radius: 0; }
+
+/* ======================================================================
+   WEATHER STRENGTH, EVERYWHERE
+   The delivered file wired --mz-wx-gain into the v2 effects only; these
+   multipliers put the knob on every effect's alpha. The intensity tiers
+   stay the base and the knob scales them; at "normal" (gain 1) nothing
+   changes. Last in the file on purpose: the band rules above would
+   otherwise out-rank these.
+   ====================================================================== */
+.mz-frame .mz-weather                          { --mz-wx-alpha: calc(.85 * var(--mz-wx-gain, 1)); --mz-wx-in-alpha: calc(.8 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-int="light"] .mz-weather  { --mz-wx-alpha: calc(.55 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-int="heavy"] .mz-weather  { --mz-wx-alpha: calc(1 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx="storm"] .mz-weather      { --mz-wx-alpha: calc(1 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx="blizzard"] .mz-weather   { --mz-wx-alpha: calc(1 * var(--mz-wx-gain, 1)); }
+.mz-frame .mz-lights                           { --mz-wx-alpha: calc(.85 * var(--mz-wx-gain, 1)); --mz-wx-in-alpha: calc(.8 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-int="light"] .mz-lights   { --mz-wx-alpha: calc(.55 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-int="heavy"] .mz-lights   { --mz-wx-alpha: calc(1 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx="storm"] .mz-lights       { --mz-wx-alpha: calc(1 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx="blizzard"] .mz-lights    { --mz-wx-alpha: calc(1 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-light="day"]     .mz-lights { --mz-wx-in-alpha: calc(.55 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-light="morning"] .mz-lights { --mz-wx-in-alpha: calc(.7 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-light="evening"] .mz-lights { --mz-wx-in-alpha: calc(.95 * var(--mz-wx-gain, 1)); }
+.mz-frame[data-mz-wx-light="night"]   .mz-lights { --mz-wx-in-alpha: calc(1 * var(--mz-wx-gain, 1)); }
