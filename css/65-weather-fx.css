@@ -299,34 +299,50 @@
 /* ======================================================================
    WEATHER THROUGH THE WINDOW   (indoor scenes, data-mz-win="rain|storm|snow|fog")
    The weather outside is still the weather. The painted window can be
-   anywhere in the picture, so this is not tied to a side: a cool wash from
-   the top, drops running on the glass across the frame, a flash in storms.
+   anywhere in the picture, so this is not tied to a side: static
+   condensation beads on the glass across the frame, a haze behind them,
+   and a flash in storms.
    ====================================================================== */
 .mz-wx-pane { opacity: 0; transition: opacity 900ms var(--mz-ease); }
 .mz-frame[data-mz-win] .mz-wx-pane { opacity: calc(.95 * var(--mz-wx-gain)); }
 
+/* static micro droplets: condensation beads, not falling drops. Tiny
+   (2-8.5px, mostly mist), translucent, with a tight highlight and rim so
+   they read as water on glass instead of snow in the air. No animation. */
 .mz-wx-pane-drops i {
     position: absolute;
-    left: var(--x, 50%);
-    top: -6%;
-    width: var(--w, 4px);
-    height: calc(var(--w, 4px) * 2.4);
-    border-radius: 50% 50% 55% 55%;
-    background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .9), rgba(190, 214, 245, .35) 60%, transparent);
-    animation: mz-run var(--dur, 9s) cubic-bezier(.5, 0, .7, 1) infinite;
-    animation-delay: var(--delay, 0s);
+    border-radius: 50%;
+    background: radial-gradient(
+        circle at 32% 28%,
+        rgba(255, 255, 255, .95) 0%,
+        rgba(255, 255, 255, .4) 18%,
+        rgba(255, 255, 255, .05) 48%,
+        rgba(10, 20, 35, .28) 84%,
+        rgba(255, 255, 255, .6) 100%
+    );
+    /* tightened shadows so 2px-8px beads stay crisp instead of muddy */
+    box-shadow:
+        0 1.5px 3px rgba(0, 0, 0, .38),
+        inset 0 1px 1.2px rgba(255, 255, 255, .85),
+        inset 0 -1px 2px rgba(0, 12, 28, .5);
     display: none;
 }
 .mz-frame[data-mz-win="rain"] .mz-wx-pane-drops i,
 .mz-frame[data-mz-win="storm"] .mz-wx-pane-drops i { display: block; }
-@keyframes mz-run {
-    from { transform: translateY(0); opacity: 0; }
-    8%   { opacity: .9; }
-    30%  { transform: translateY(28vh); }
-    38%  { transform: translateY(30vh); }
-    92%  { opacity: .8; }
-    to   { transform: translateY(104vh); opacity: 0; }
+
+/* the condensation haze under the beads: a faint glass blur, behind the
+   "Heat haze and frost glass" switch with the other GPU effects */
+.mz-wx-condense {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 1600ms var(--mz-ease);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+    background: rgba(255, 255, 255, .02);
 }
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-win="rain"] .mz-wx-condense,
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-win="storm"] .mz-wx-condense { opacity: 1; }
 
 /* storm: a flash through the glass every so often */
 .mz-wx-pane-flash {

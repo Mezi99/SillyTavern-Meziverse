@@ -1289,11 +1289,25 @@ function buildWeatherV2(layer, lights) {
         el('mz-wx-glints', many(12, i => set(i, { x: `${R(4, 96).toFixed(1)}%`, y: `${R(8, 92).toFixed(1)}%`, size: `${R(6, 12).toFixed(0)}px`, dur: `${R(2.6, 5).toFixed(1)}s`, delay: `-${R(0, 5).toFixed(1)}s` }))),
     ]));
 
-    // weather through the window (indoors)
+    // weather through the window (indoors): static condensation beads on the
+    // glass - tiny micro droplets, no animation (calibrated in the design file)
     lights.appendChild(el('mz-wx mz-wx-pane', [el('mz-wx-pane-flash')]));
     layer.appendChild(el('mz-wx mz-wx-pane', [
-        el('mz-wx-pane-drops', many(12, i => set(i, { x: `${R(4, 96).toFixed(1)}%`, w: `${R(3, 6).toFixed(1)}px`, dur: `${R(6, 12).toFixed(1)}s`, delay: `-${R(0, 12).toFixed(1)}s` }))),
+        el('mz-wx-pane-drops', many(140, i => {
+            const size = Math.pow(Math.random(), 1.6) * 6.5 + 2;
+            i.style.width = `${size.toFixed(1)}px`;
+            i.style.height = `${(size * R(.95, 1.12)).toFixed(1)}px`;
+            i.style.left = `${R(.5, 99).toFixed(2)}%`;
+            i.style.top = `${R(.5, 99).toFixed(2)}%`;
+            i.style.opacity = R(.55, .95).toFixed(2);
+            return i;
+        })),
     ]));
+
+    // the condensation haze under the beads - a glass effect, so it is a
+    // direct child of the weather layer: an opacity-carrying ancestor would
+    // stop the backdrop filter from seeing the picture (like the frost glass)
+    layer.appendChild(el('mz-wx-condense'));
 
     // sun / moon / haze: one set of parts, shown by data-mz-body
     const flare = el('mz-orb-flare');
