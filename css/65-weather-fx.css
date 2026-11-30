@@ -450,6 +450,10 @@
    ====================================================================== */
 #mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="heat"] .mz-bgstack { filter: url(#mz-haze); }
 #mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="heat"][data-mz-clim-int="heavy"] .mz-bgstack { filter: url(#mz-haze-heavy); }
+/* indoors the haze drops one step - felt, not blasted (the frost glass
+   halves below) */
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="heat"][data-mz-clim-room="1"] .mz-bgstack { filter: none; }
+#mz-root[data-mz-distort="1"] .mz-frame[data-mz-clim="heat"][data-mz-clim-room="1"][data-mz-clim-int="heavy"] .mz-bgstack { filter: url(#mz-haze); }
 
 .mz-wx-frostglass {
     position: absolute;
@@ -506,3 +510,13 @@
 .mz-frame[data-mz-wx-light="morning"] .mz-lights { --mz-wx-in-alpha: calc(.7 * var(--mz-wx-gain, 1)); }
 .mz-frame[data-mz-wx-light="evening"] .mz-lights { --mz-wx-in-alpha: calc(.95 * var(--mz-wx-gain, 1)); }
 .mz-frame[data-mz-wx-light="night"]   .mz-lights { --mz-wx-in-alpha: calc(1 * var(--mz-wx-gain, 1)); }
+
+/* ======================================================================
+   THE NIGHT WINDOW, GATED
+   The delivered file (and 60-weather.css) light the window shaft in every
+   night room at 60%, whatever the room's effect - it fought the hour-based
+   room pools. Now it only shows when the room's own effect IS the window;
+   a rainy window (which steals the shaft from the pool) truly replaces it.
+   ====================================================================== */
+.mz-frame[data-mz-wx-light="night"] .mz-wx-window { opacity: 0; }
+.mz-frame[data-mz-wx-light="night"][data-mz-wx="window"] .mz-wx-window { opacity: calc(var(--mz-wx-in-alpha, .8) * .6); }
