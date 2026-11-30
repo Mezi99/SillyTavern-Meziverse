@@ -408,14 +408,27 @@ export function skyBody({ hour, sky, date }) {
         if (sky === 'overcast') return { kind: 'haze', x, y, rgb: '236, 238, 244', d: 9, elev };
         if (sky !== 'clear' && sky !== 'sunny') return null;
         const t = Math.min(1, Math.max(0, (elev - 0.25) / 0.5)); // 0 low and red, 1 high and white
-        return { kind: 'sun', x, y, elev, d: lerp(8.5, 5.2, t),
+        return { kind: 'sun', x, y, elev, d: lerp(9, 6.2, t),
                  rgb: mix([255, 140, 70], [255, 246, 222], t) };
     }
     if (sky === 'overcast') return { kind: 'haze', x, y, rgb: '176, 192, 226', d: 8, elev };
     if (sky !== 'clear' && sky !== 'sunny') return null;
     const ph = moonPhase(date);
-    return { kind: 'moon', x, y, elev, d: 4.6, rgb: '206, 220, 255',
+    return { kind: 'moon', x, y, elev, d: 6.2, rgb: '206, 220, 255',
              k: ph.k, dir: ph.waxing ? -1 : 1 };
+}
+
+/**
+ * The shape the moon wears at an illumination: 'new', 'crescent', 'gibbous'
+ * or 'full'. The CSS cuts the terminator from these four.
+ *
+ * @param {number} k illumination 0..1
+ * @returns {'new'|'crescent'|'gibbous'|'full'}
+ */
+export function moonShape(k) {
+    if (k < 0.04) return 'new';
+    if (k > 0.97) return 'full';
+    return k < 0.5 ? 'crescent' : 'gibbous';
 }
 
 /* ---------- indoor effects ----------

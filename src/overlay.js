@@ -24,7 +24,7 @@ import { createTranscript } from './transcript.js';
 import { mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
 import { resolveLedger } from './ledger.js';
 import { parseMessage } from './tags.js';
-import { weatherPlan, indoorPlan, describeSpeeches, climatePlan, daypart, locationTagValue, skyBody, skyStateOf, windowWeather } from './scene.js';
+import { weatherPlan, indoorPlan, describeSpeeches, climatePlan, daypart, locationTagValue, moonShape, skyBody, skyStateOf, windowWeather } from './scene.js';
 import { placeHtml } from './prose.js';
 import { mountCues, closeMemory } from './cues.js';
 import { closeFloats } from './floats.js';
@@ -1598,12 +1598,17 @@ function applyWeather(record) {
         st.setProperty('--mz-body-rgb', body.rgb);
         st.setProperty('--mz-body-d', `${body.d.toFixed(2)}vmin`);
         if (body.kind === 'moon') {
-            st.setProperty('--mz-moon-k', body.k.toFixed(3));
-            st.setProperty('--mz-moon-dir', String(body.dir));
+            // the terminator: shape, the ellipse's width (|1 - 2k|) and side
+            frame.dataset.mzMoonShape = moonShape(body.k);
+            st.setProperty('--mz-moon-ex', Math.abs(1 - 2 * body.k).toFixed(3));
+            st.setProperty('--mz-moon-side', body.dir === -1 ? '90deg' : '270deg'); // waxing lit on the right
+        } else {
+            delete frame.dataset.mzMoonShape;
         }
         st.setProperty('--mz-flare', String(Math.max(0, Math.min(1, (body.elev - 0.4) / 0.35)) * 0.9));
     } else {
         delete frame.dataset.mzBody;
+        delete frame.dataset.mzMoonShape;
     }
 
     applySun(plan);

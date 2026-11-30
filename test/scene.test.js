@@ -23,6 +23,7 @@ import {
     isUsableScene,
     locationTagValue,
     moonPhase,
+    moonShape,
     parseClock,
     resolveScene,
     roomEffect,
@@ -398,6 +399,16 @@ test('moonPhase reads the scene date, and an unknown date shows full', () => {
     assert.equal(moonPhase('nonsense').k, 1);
     assert.ok(moonPhase('Friday, November 13, 2026').k < 0.3);
     assert.ok(moonPhase('Friday, November 27, 2026').k > 0.9);
+});
+
+test('moonShape names the phase the terminator cuts', () => {
+    assert.equal(moonShape(0.03), 'new');
+    assert.equal(moonShape(0.2), 'crescent');
+    assert.equal(moonShape(0.5), 'gibbous');
+    assert.equal(moonShape(0.7), 'gibbous');
+    assert.equal(moonShape(0.98), 'full');
+    assert.equal(moonShape(1), 'full');
+    assert.equal(moonShape(0), 'new');
 });
 
 test('indoorEffect is seeded by the place and wears the hour band', () => {

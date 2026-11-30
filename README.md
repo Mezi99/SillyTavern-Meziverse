@@ -52,6 +52,10 @@ Meziverse has a visual language of its own: ink and one metal, Newsreader for pr
 
 Nothing in `css/` or `src/` is shared with other extensions, and SillyTavern's own styles are left untouched outside `#mz-root`.
 
+## Credits
+
+- Moon texture © Solar System Scope, CC BY 4.0 (https://www.solarsystemscope.com/textures/, https://creativecommons.org/licenses/by/4.0/). Changes: projected to a disc, levels adjusted, resized.
+
 ## Licence
 
 AGPL-3.0. See [LICENSE](LICENSE).
