@@ -479,6 +479,7 @@
     gap: 4px;
 }
 
+/* The buttons are the pills; the row behind them is just layout. */
 .mz-sr-pill {
     display: inline-flex;
     flex-wrap: wrap;
@@ -486,16 +487,16 @@
     justify-content: flex-end;
     gap: 6px;
     max-width: 360px;
-    padding: 2px 4px 2px 9px;
-    border: 1px solid var(--mz-flag-line);
-    border-radius: var(--mz-r-pill);
-    background: var(--mz-flag-soft);
-    color: var(--mz-flag);
     font-size: var(--mz-text-xs);
     line-height: 1.5;
 }
 
-.mz-sr-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mz-sr-l {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--mz-flag);
+}
 .mz-sr-l s { opacity: .7; text-decoration-thickness: 1px; }
 .mz-sr-l em { color: var(--mz-text); font-style: normal; }
 
@@ -508,6 +509,10 @@
     font-size: 10.5px;
     font-weight: 600;
     flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .mz-sr-pill button:hover { filter: brightness(1.1); }

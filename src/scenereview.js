@@ -251,19 +251,23 @@ function metaHtml(row) {
 
 function flagHtml(row) {
     // Soft gaps live in the meta line as dashed chips; only hard flags earn
-    // a pill (and, where the story suggests a fix, a button).
+    // a pill (and, where the story suggests a fix, a button). When the buttons
+    // already name the places involved, a label repeating the same chain is
+    // just spent space - the chain lives on the buttons (and in the tooltip).
     const flags = row.flags.filter(flag => flag.hard);
     if (!flags.length) return '';
     return `<div class="mz-sr-flags">${flags.map(flag => {
-        const parts = [`<span class="mz-sr-l">${esc(flag.label)}</span>`];
+        const restates = flag.key === 'map-same' || flag.key === 'parents';
+        const parts = [];
+        if (!restates) parts.push(`<span class="mz-sr-l">${esc(flag.label)}</span>`);
         if (row.fix && (flag.kind === 'typo' || flag.kind === 'parents')) {
-            const text = flag.kind === 'typo' ? 'Fix' : 'Use full';
-            parts.push(`<button type="button" data-mz-sr-fix="${esc(row.id)}">${text}</button>`);
+            const text = flag.kind === 'typo' ? 'Fix' : esc(row.fix.label);
+            parts.push(`<button type="button" data-mz-sr-fix="${esc(row.id)}" title="${esc(flag.kind === 'typo' ? 'Fix the spelling' : row.fix.label)}">${text}</button>`);
         }
         for (const choice of flag.choices || []) {
-            parts.push(`<button class="is-verdict" type="button" data-mz-sr-verdict="${esc(flag.key)}" data-mz-sr-vkind="${esc(choice.kind)}" data-mz-sr-vkeys="${esc(JSON.stringify(choice.keys || []))}">${esc(choice.label)}</button>`);
+            parts.push(`<button class="is-verdict" type="button" data-mz-sr-verdict="${esc(flag.key)}" data-mz-sr-vkind="${esc(choice.kind)}" data-mz-sr-vrow="${esc(row.id)}" data-mz-sr-vkeys="${esc(JSON.stringify(choice.keys || []))}" data-mz-sr-vlevels="${esc(JSON.stringify(choice.levels || []))}" title="${esc(flag.label)}">${esc(choice.label)}</button>`);
         }
-        return `<span class="mz-sr-pill">${parts.join('')}</span>`;
+        return `<span class="mz-sr-pill"${restates ? ` title="${esc(flag.label)}"` : ''}>${parts.join('')}</span>`;
     }).join('')}</div>`;
 }
 
@@ -487,7 +491,13 @@ function applyFix(id) {
     queue(targets, row.fix.kind === 'typo' ? 'Spelling fixed' : 'Full location applied');
 }
 
-/** Settles a map suspicion in the chat itself, so it survives a reload. */
+/**
+ * Settles a map suspicion - and a merge is an edit, not a memo. `same` rewrites
+ * the chat: this scene (and every scene at this exact place) is moved onto the
+ * twin's chain through the same staged writes the pencil uses, so the flag is
+ * gone because the tag now says it. Only `unique` is a pure verdict - separate
+ * places have nothing to write - and only that lives in the chat's metadata.
+ */
 function saveVerdict(button) {
     const reason = writeBlockReason();
     if (reason) {
@@ -496,6 +506,25 @@ function saveVerdict(button) {
     }
 
     const kind = button.dataset.mzSrVkind;
+
+    if (kind === 'same') {
+        let levels = [];
+        try {
+            levels = JSON.parse(button.dataset.mzSrVlevels || '[]');
+        } catch {
+            levels = [];
+        }
+        levels = (Array.isArray(levels) ? levels : []).map(level => String(level ?? '').trim()).filter(Boolean);
+        const row = rowOf(button.dataset.mzSrVrow);
+        if (!row || !levels.length) {
+            notify('That decision could not be read.', 'error');
+            return;
+        }
+        const targets = exactRows(review.rows, row).map(other => ({ id: other.id, levels }));
+        queue(targets, `Now at ${levels.join(' › ')}`);
+        return;
+    }
+
     let keys = null;
     try {
         keys = JSON.parse(button.dataset.mzSrVkeys || '[]');

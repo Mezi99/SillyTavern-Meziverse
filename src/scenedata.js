@@ -150,15 +150,24 @@ export function buildReview(messages, { persona = '', verdicts = null } = {}) {
     };
 }
 
-/** A place's readable name with just enough of its path to tell twins apart. */
-function nodeLabel(atlas, node) {
-    if (!node) return 'another place';
+/** A place's full chain of names, root first - what a merge writes into a tag. */
+function nodePath(atlas, node) {
     const parts = [];
     for (let at = node; at; at = at.parentId ? atlas.nodes[at.parentId] : null) parts.unshift(at.name);
-    return parts.join(' › ');
+    return parts;
 }
 
-/** The two ways a user can settle a suspicion: a twin, or a separate place. */
+/** A place's readable name with just enough of its path to tell twins apart. */
+function nodeLabel(atlas, node) {
+    return node ? nodePath(atlas, node).join(' › ') : 'another place';
+}
+
+/**
+ * The two ways a user can settle a suspicion: a twin, or a separate place.
+ * A `same` choice carries the twin's `levels` - merging is an edit to the
+ * chat (the tag is rewritten to that chain), not a suppressed flag - while
+ * a `unique` choice is a pure verdict: separate places have nothing to write.
+ */
 function verdictChoices(atlas, here, others = [], uniqueKeys = null, includeHere = false) {
     const seen = new Set();
     const choices = others
@@ -168,6 +177,7 @@ function verdictChoices(atlas, here, others = [], uniqueKeys = null, includeHere
         .map(node => ({
             kind: 'same',
             keys: [here?.key, node.key].filter(Boolean),
+            levels: nodePath(atlas, node),
             label: `Same as ${nodeLabel(atlas, node)}`,
         }));
     const keys = (uniqueKeys || (here?.key ? [here.key] : [])).filter(Boolean);
@@ -364,8 +374,10 @@ function attachStoryFlags(rows, atlas) {
                         hard: true,
                         parents,
                         label: `Parents missing → ${parents} …`,
-                        choices: verdictChoices(atlas, here, deepNode ? [deepNode] : [],
-                            [here?.key, deepNode?.key].filter(Boolean)),
+                        // Merging with the deeper place is exactly what the fix
+                        // writes, so it stays a fix ("Use …") and no `same`
+                        // choice duplicates it. Only the split is a verdict.
+                        choices: verdictChoices(atlas, here, [], [here?.key, deepNode?.key].filter(Boolean)),
                     });
                     row.fix = {
                         kind: 'parents',

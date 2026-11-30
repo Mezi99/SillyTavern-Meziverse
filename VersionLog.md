@@ -1,5 +1,21 @@
 # Meziverse — version log
 
+## 2.11.8 - 2026-11-30
+
+A merge is an edit again: **Same as …** now rewrites the scene's location in the chat itself instead of only quieting the flag. The flag rows slim down - the buttons speak for themselves.
+
+### Same as means same as
+- Pressing **Same as …** on a flag moves the scene onto the twin's full chain (`USA | Jammie's house | Kitchen`): the tag is rewritten through the same staged, ST-owned writes the pencil uses, for this scene and every scene at the same exact place. The flag is gone because the message now says it - the location, the map and the badge all follow, and it survives any reload. If the write cannot run or the batch is cancelled, the flag stays put: nothing is suppressed on trust.
+- **Different place** remains a pure verdict in `chatMetadata.meziverse.mapVerdicts` - separate places have nothing to write - and the saved `same` pairs older chats hold still settle their flags.
+- The parents flag stops offering a **Same as …** that duplicated its fix: one button now names the path it writes (**Use Building › Office**), with **Different place** beside it.
+
+### Lighter flag rows
+- The label that merely repeated a chain already named on a button is gone ("Looks like: …", "Parents missing → …"); informative labels ("Name lives in more than one place", "May be a moving place", the spelling drift) stay. The dropped labels live on as hover tooltips.
+- The pill's background is gone with them: the buttons are the pills now, on plain row space. Long chain labels ellipsize inside their button.
+
+### Notes
+- `manifest.json` and the top-bar version both read 2.11.8; the synthetic suite stands at 405 tests.
+
 ## 2.11.7 - 2026-11-29
 
 Scene cleanup moves into the story: a Scene Review window lists every scene tag with its flags, and the curator's decisions live in the chat so they stick across reloads. Vehicles sit on their own shelf, apart from places.

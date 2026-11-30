@@ -94,19 +94,31 @@ test('two houses\' kitchens are distinct, not a missing-parents case', () => {
     assert.equal(choi.hard, false);
 });
 
-test('a real parents flag offers both verdicts, and a saved one settles it for good', () => {
+test('a real parents flag offers the full path and a split, and either settles it for good', () => {
     const story = messagesOf(scene('Office'), scene('Building | Office'));
     const first = buildReview(story);
     const short = first.rows.find(row => row.placeKey === 'Office');
     const flag = short?.flags.find(item => item.key === 'parents');
 
     assert.ok(flag);
-    assert.equal(flag.choices.filter(choice => choice.kind === 'same').length, 1);
+    // Merging with the deeper place is the fix's own rewrite ("Use …"), so no
+    // `same` choice duplicates it. The split - "Different place" - is the only
+    // verdict, because separate places have nothing to write.
+    assert.equal(flag.choices.filter(choice => choice.kind === 'same').length, 0);
     assert.equal(flag.choices.filter(choice => choice.kind === 'unique').length, 1);
     assert.deepEqual(short.fix.levels, ['Building', 'Office']);
+    assert.equal(short.fix.label, 'Use Building › Office');
 
-    const settled = buildReview(story, { verdicts: { same: [flag.choices[0].keys] } });
+    const settled = buildReview(story, { verdicts: { unique: [short.nodeKey] } });
     assert.ok(settled.rows.every(row => !row.flags.some(item => item.key === 'parents')));
+
+    // The fix itself settles it with no verdict at all: the written tag now
+    // carries the full chain, so the suspicion cannot come back.
+    const writes = planEdits(first.rows, [{ id: short.id, levels: short.fix.levels }]);
+    assert.equal(writes.length, 1);
+    assert.ok(writes[0].after.includes('location="Building | Office"'));
+    const merged = buildReview(messagesOf(writes[0].after, scene('Building | Office')));
+    assert.ok(merged.rows.every(row => row.flags.length === 0 && !row.hard));
 });
 
 test('the by-place tree keeps vehicles off the places shelf', () => {
@@ -166,6 +178,12 @@ test('the map\'s similar-place flag joins the story flags', () => {
 
     assert.ok(annex?.hard);
     assert.equal(annex.flags.find(flag => flag.key === 'map-same')?.kind, 'similar');
+
+    // A merge carries the twin's full chain: that is what the edit writes.
+    const merge = annex.flags.find(flag => flag.key === 'map-same')
+        ?.choices.find(choice => choice.kind === 'same');
+    assert.ok(merge);
+    assert.deepEqual(merge.levels, ['USA', 'Grand Hotel']);
 });
 
 test('a bare third kitchen offers both existing kitchens and a third place, and a verdict settles them', () => {
@@ -181,6 +199,10 @@ test('a bare third kitchen offers both existing kitchens and a third place, and 
     assert.ok(flag);
     assert.equal(flag.choices.filter(choice => choice.kind === 'same').length, 2);
     assert.equal(flag.choices.filter(choice => choice.kind === 'unique').length, 1);
+    for (const choice of flag.choices.filter(item => item.kind === 'same')) {
+        assert.deepEqual(choice.levels.slice(-1), ['Kitchen']);
+        assert.equal(choice.levels.length, 3, 'a merge carries the twin\'s full chain');
+    }
 
     // One of those choices is the place the bare tag already healed onto.
     // Settling it by name must clear the whole suspicion, not just its row.
@@ -195,6 +217,28 @@ test('a bare third kitchen offers both existing kitchens and a third place, and 
     const settled = buildReview(story, { verdicts: { unique: keys } });
 
     assert.ok(settled.rows.every(row => row.flags.length === 0 && !row.hard));
+});
+
+test('a Same as choice merges by rewriting the tag, never by suppressing the flag', () => {
+    const story = messagesOf(
+        scene('USA | Jammie’s house | Kitchen'),
+        scene('USA | Choi residence | Kitchen'),
+        scene('Kitchen'),
+    );
+    const first = buildReview(story);
+    const bare = first.rows[2];
+    const flag = bare.flags.find(item => item.key.startsWith('map-ambiguous'));
+    const merge = flag.choices.find(choice => choice.kind === 'same' && choice.keys[0] === choice.keys[1]);
+
+    assert.ok(merge);
+    const writes = planEdits(first.rows, [{ id: bare.id, levels: merge.levels }]);
+    assert.equal(writes.length, 1);
+    assert.ok(writes[0].after.includes(`location="${merge.levels.join(' | ')}"`));
+
+    // The rewritten story needs no verdict to stay quiet - the tag itself now
+    // says which kitchen it is, and it survives any reload.
+    const merged = buildReview([story[0], story[1], { mes: writes[0].after }]);
+    assert.ok(merged.rows.every(row => row.flags.length === 0 && !row.hard));
 });
 
 test('a saved same-place verdict clears the similar-place flag in the review', () => {
