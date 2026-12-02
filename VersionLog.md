@@ -1,5 +1,15 @@
 # Meziverse — version log
 
+## 2.12.1 - 2026-12-02
+
+The background style grows a wardrobe: one dropdown, ten named styles, one string still yours to edit.
+
+### Style presets
+- The Style field in **Prompts** gains a dropdown: **Default** (the current style, "Anime visual novel background art, soft cinematic lighting") plus nine authored looks - **Linework**, **Watercolor slice-of-life**, **Painterly anime**, **Noir ink wash**, **Retro 90s anime cel**, **Gothic oil**, **Neon cyberpunk**, **Storybook gouache** and **Ukiyo-e woodblock**. Each preset is a prefix that opens the prompt ("Empty visual novel background, no people. … Scene:") and the watcher's description follows it.
+- Picking a style fills the editable field; edit the text and the dropdown reads **Custom**. The field stays the one stored setting - the dropdown just lenses it - so nothing to migrate and hand-tuned strings survive.
+- A style rides in at draw time, so a switch shapes new draws only; backgrounds already painted stay as they are. The default style still joins on a comma; the `Scene:` prefixes follow with a space.
+- `manifest.json` and the top-bar version both read 2.12.1; the synthetic suite stands at 415 tests.
+
 ## 2.12.0 - 2026-11-30
 
 The weather grows up: light that adds light, clear skies that do something, real heat and cold on the tag, a sun and moon that follow the clock - and condensation on the window glass. Built on the designer's weather-v2 package, then tested live against real chats and tuned.

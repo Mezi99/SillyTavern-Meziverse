@@ -1618,11 +1618,31 @@ export function buildWatcherRequest({ store, messages, tagged = true, count = BG
 }
 
 /**
- * The final image prompt: the watcher's description under our style suffix.
+ * The style presets the settings dropdown offers: the current free-text style
+ * as "Default", then the named prefixes. A named preset is a PREFIX - it ends
+ * in "Scene:" and the watcher's description follows it - while Default rides
+ * the classic comma join. The style rides in at draw time (records keep the
+ * bare description), so picking one shapes new draws only.
+ */
+export const BG_STYLE_PRESETS = [
+    { id: 'default', name: 'Default', text: 'Anime visual novel background art, soft cinematic lighting' },
+    { id: 'linework', name: 'Linework', text: 'Empty visual novel background, no people. Gritty seinen manga ink style: sketchy black linework, cross-hatched shadows, rough paper grain. Desaturated charcoal-grey palette, flat tonal shading, dim overcast light, melancholic mood. Not glossy, not photorealistic. Scene:' },
+    { id: 'watercolor', name: 'Watercolor slice-of-life', text: 'Empty visual novel background, no people. Soft watercolor illustration: loose wet-edge washes, pale pencil underdrawing, gentle color bleeds, white paper showing through. Warm pastel palette, hazy afternoon light, calm nostalgic mood. Scene:' },
+    { id: 'painterly', name: 'Painterly anime', text: 'Empty visual novel background, no people. Lush hand-painted anime background art: detailed gouache-like brushwork, soft cumulus skies, rich greens and warm sunlight, crisp edges on architecture. Vibrant but natural colors, peaceful mood. Scene:' },
+    { id: 'noir', name: 'Noir ink wash', text: 'Empty visual novel background, no people. Black-and-white ink wash noir: bold brush strokes, deep pooled blacks, harsh single light source, long hard shadows, rain-slick surfaces. High contrast, tense mood. Scene:' },
+    { id: 'retro90s', name: 'Retro 90s anime cel', text: 'Empty visual novel background, no people. 1990s anime cel background: hand-painted poster-color look, slightly grainy film texture, flat clean shapes, muted teal and dusky orange palette. Subtle chromatic softness, wistful mood. Scene:' },
+    { id: 'gothic', name: 'Gothic oil', text: 'Empty visual novel background, no people. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro, deep crimson, umber and gold palette, crackled varnish texture. Ornate, brooding, decadent mood. Scene:' },
+    { id: 'cyberpunk', name: 'Neon cyberpunk', text: 'Empty visual novel background, no people. Cyberpunk digital painting: dense cluttered city detail, wet reflective streets, magenta and cyan neon glow against dark blue shadows, light haze and fog. Moody nighttime atmosphere. Scene:' },
+    { id: 'storybook', name: 'Storybook gouache', text: "Empty visual novel background, no people. Children's storybook gouache illustration: chunky simplified shapes, matte opaque paint, visible brush texture, cozy warm palette of ochre, sage and brick red. Whimsical, inviting mood. Scene:" },
+    { id: 'ukiyoe', name: 'Ukiyo-e woodblock', text: 'Empty visual novel background, no people. Japanese woodblock print: flat color areas, bold carved outlines, visible wood grain and paper fibers, indigo, vermilion and pale ochre palette, stylized clouds and waves. Scene:' },
+];
+
+/**
+ * The final image prompt: the watcher's description under our style prefix.
  * SillyTavern's Image Generation adds its own quality prefix on top.
  *
  * @param {string} description what the watcher wrote
- * @param {string} style the user's style suffix (settings.bgStyle)
+ * @param {string} style the user's style (settings.bgStyle)
  * @returns {string}
  */
 export function compileBgPrompt(description, style = '') {
@@ -1631,7 +1651,12 @@ export function compileBgPrompt(description, style = '') {
     // The style rides in on the description already when the watcher echoes
     // what the known-backgrounds menu showed it: never stack it twice.
     if (prefix && desc.toLowerCase().startsWith(prefix.toLowerCase())) return desc;
-    return [prefix, desc].filter(Boolean).join(', ');
+    if (!prefix) return desc;
+    if (!desc) return prefix;
+    // A prefix ending in a colon ("... mood. Scene:") introduces the
+    // description as its answer - a space, never a comma splice. The classic
+    // style fragment joins on a comma, as it always did.
+    return /:$/.test(prefix) ? `${prefix} ${desc}` : `${prefix}, ${desc}`;
 }
 
 /**

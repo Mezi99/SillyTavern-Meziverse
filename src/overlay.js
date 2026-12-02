@@ -18,7 +18,7 @@ import {
     uiClosed,
     uiOpened,
 } from './bgchain.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, sceneUrl, isNoPicture } from './backgrounds.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, sceneUrl, isNoPicture } from './backgrounds.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
 import { mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
@@ -43,7 +43,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.12.0';
+const VERSION = '2.12.1';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -413,6 +413,7 @@ const FRAME_HTML = `
                     <div class="mz-adv-inner">
                         <div class="mz-adv-field">
                             <div class="mz-adv-label"><span>Style</span></div>
+                            <select class="mz-select" data-mz="bg-style-preset" aria-label="Background style preset">${BG_STYLE_PRESETS.map(item => `<option value="${item.id}">${item.name}</option>`).join('')}<option value="custom">Custom</option></select>
                             <input class="mz-select" data-mz="bg-style" aria-label="Background style suffix">
                         </div>
                         <div class="mz-adv-field">
@@ -689,6 +690,7 @@ export function mount() {
         bgBrushButton: root.querySelector('[data-mz-action="bg-generate"]'),
         bgEveryValue: root.querySelector('[data-mz="bg-every-value"]'),
         bgStyle: root.querySelector('[data-mz="bg-style"]'),
+        bgStylePreset: root.querySelector('[data-mz="bg-style-preset"]'),
         bgNegative: root.querySelector('[data-mz="bg-negative"]'),
         bgPromptOn: root.querySelector('[data-mz="bg-prompt-on"]'),
         bgPromptOff: root.querySelector('[data-mz="bg-prompt-off"]'),
@@ -1026,10 +1028,20 @@ function applyBgImages() {
     });
 }
 
+/**
+ * Which preset the stored style string is - a preset id when the field holds
+ * that preset's text verbatim, 'custom' once the user made it their own.
+ */
+function presetIdFor(value) {
+    const text = String(value ?? '').trim();
+    return BG_STYLE_PRESETS.find(item => item.text.trim() === text)?.id ?? 'custom';
+}
+
 /** Syncs the background settings rows with the settings they edit. */
 function applyBgControls() {
     if (els.bgEveryValue) els.bgEveryValue.textContent = replyCount(Math.max(1, Number(settings().bgEveryN) || 1));
     if (els.bgStyle) els.bgStyle.value = settings().bgStyle ?? '';
+    if (els.bgStylePreset) els.bgStylePreset.value = presetIdFor(settings().bgStyle);
     if (els.bgNegative) els.bgNegative.value = settings().bgNegative ?? '';
     if (els.bgPromptOn) els.bgPromptOn.value = settings().bgPromptOn ?? DEFAULT_BG_PROMPT_ON;
     if (els.bgPromptOff) els.bgPromptOff.value = settings().bgPromptOff ?? DEFAULT_BG_PROMPT_OFF;
@@ -3180,6 +3192,18 @@ function wireActions() {
 
     els.bgStyle?.addEventListener('change', () => {
         settings().bgStyle = els.bgStyle.value.trim();
+        if (els.bgStylePreset) els.bgStylePreset.value = presetIdFor(settings().bgStyle);
+        saveSettings();
+    });
+
+    // The dropdown is a lens on the one stored string: picking a preset fills
+    // the field (the field stays the single truth), "Custom" only marks the
+    // field as hand-made and changes nothing.
+    els.bgStylePreset?.addEventListener('change', () => {
+        const pick = BG_STYLE_PRESETS.find(item => item.id === els.bgStylePreset.value);
+        if (!pick) return;
+        settings().bgStyle = pick.text;
+        if (els.bgStyle) els.bgStyle.value = pick.text;
         saveSettings();
     });
 

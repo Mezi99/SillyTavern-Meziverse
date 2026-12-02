@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
     BG_STORE_VERSION,
     BG_STORY_REPLIES,
+    BG_STYLE_PRESETS,
     WATCHER_SCHEMA,
     aliasLocation,
     brushTargetIndex,
@@ -637,6 +638,33 @@ test('compileBgPrompt layers the style over the watcher description', () => {
     assert.equal(compileBgPrompt('', 'anime style'), 'anime style');
     assert.equal(compileBgPrompt('anime style, a pier at dusk', 'anime style'), 'anime style, a pier at dusk', 'the style is never stacked on its own echo');
     assert.equal(compileBgPrompt('Anime Style, a pier', 'anime style'), 'Anime Style, a pier', 'echo matching is case-blind');
+
+    // A "Scene:" prefix introduces the description as its answer - a space,
+    // never a comma splice - and the echo guard still stands.
+    const linework = BG_STYLE_PRESETS.find(item => item.id === 'linework').text;
+    assert.equal(
+        compileBgPrompt('a pier at dusk', linework),
+        `${linework} a pier at dusk`,
+    );
+    assert.ok(compileBgPrompt('a pier at dusk', linework).endsWith('melancholic mood. Not glossy, not photorealistic. Scene: a pier at dusk'));
+    assert.equal(compileBgPrompt(`${linework} a pier at dusk`, linework), `${linework} a pier at dusk`, 'the prefix is never stacked on its own echo');
+});
+
+test('the style presets: Default first, nine named prefixes, every text whole', () => {
+    assert.equal(BG_STYLE_PRESETS[0].id, 'default');
+    assert.equal(BG_STYLE_PRESETS[0].text, 'Anime visual novel background art, soft cinematic lighting', 'Default is the current free-text style');
+
+    assert.equal(BG_STYLE_PRESETS.length, 10);
+    const ids = new Set(BG_STYLE_PRESETS.map(item => item.id));
+    const names = new Set(BG_STYLE_PRESETS.map(item => item.name));
+    assert.equal(ids.size, BG_STYLE_PRESETS.length, 'ids are unique');
+    assert.equal(names.size, BG_STYLE_PRESETS.length, 'names are unique');
+
+    for (const item of BG_STYLE_PRESETS.slice(1)) {
+        assert.ok(item.text.startsWith('Empty visual novel background, no people.'), `${item.name} opens with the empty-scene rule`);
+        assert.ok(item.text.endsWith('Scene:'), `${item.name} is a prefix: it ends in Scene:`);
+        assert.ok(!item.text.includes('\n'), `${item.name} is one line`);
+    }
 });
 
 test('cleanPlaceText and placeShortName read the location chain', () => {
