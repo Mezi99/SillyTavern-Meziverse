@@ -1781,8 +1781,9 @@ body.mz-open .popup { z-index: 9500 !important; }
     letter-spacing: .01em;
 }
 
-/* A group: a quiet title line (icon, name, optional master switch) over one
-   card of rows. Ordinary groups never fold - the whole card is always there. */
+/* A group: a fold button on the title line (icon, name, chevron; a master
+   switch sits beside it and never folds) over one card of rows. The sheet is
+   an accordion: sections start folded and one at a time stands open. */
 .mz-set-group { display: grid; gap: 8px; }
 
 .mz-set-title {
@@ -1792,12 +1793,34 @@ body.mz-open .popup { z-index: 9500 !important; }
     min-height: 24px;
     padding: 0 2px;
 }
+.mz-set-fold {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    min-height: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    text-align: left;
+}
 .mz-set-title .ico {
     width: 15px;
     height: 15px;
     color: var(--mz-accent);
     flex: none;
 }
+.mz-set-fold .ico:last-of-type {
+    width: 12px;
+    height: 12px;
+    margin-left: auto;
+    color: var(--mz-text-muted);
+    transition: transform var(--mz-dur) var(--mz-ease);
+}
+.mz-set-group.is-open .mz-set-fold .ico:last-of-type { transform: rotate(180deg); }
+.mz-set-fold:hover h3 { color: var(--mz-text); }
 .mz-set-title h3 {
     margin: 0;
     font-size: var(--mz-text-xs);
@@ -1815,6 +1838,7 @@ body.mz-open .popup { z-index: 9500 !important; }
     background: var(--mz-surface-2);
     transition: opacity var(--mz-dur);
 }
+.mz-set-group:not(.is-open) .mz-set-card { display: none; }
 
 .mz-set-row {
     display: flex;
@@ -2139,6 +2163,10 @@ body.mz-open .popup { z-index: 9500 !important; }
 .mz-adv.is-open .mz-adv-inner { display: grid; }
 
 .mz-adv-field { display: grid; gap: 6px; min-width: 0; }
+
+/* The developer block: the watcher prompts and their last request, behind
+   the DEV_EXTRAS build flag - a release never renders them at all. */
+.mz-adv-debug { display: grid; gap: 14px; }
 .mz-adv-label {
     display: flex;
     justify-content: space-between;

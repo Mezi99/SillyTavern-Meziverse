@@ -43,7 +43,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.12.1';
+const VERSION = '2.12.2';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -234,7 +234,7 @@ const FRAME_HTML = `
 
         <div class="mz-set-scroll">
         <div class="mz-set-group" data-mz-pane="general" data-mz-section="look">
-            <div class="mz-set-title">${svg('palette')}<h3>Look</h3></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('palette')}<h3>Look</h3>${svg('chevdown')}</button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Theme</b></span>
@@ -253,7 +253,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="general" data-mz-section="reading-pane">
-            <div class="mz-set-title">${svg('type')}<h3>Reading pane</h3></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('type')}<h3>Reading pane</h3>${svg('chevdown')}</button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Transparency</b></span>
@@ -322,7 +322,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="general" data-mz-section="interface">
-            <div class="mz-set-title">${svg('sliders')}<h3>Interface</h3></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('sliders')}<h3>Interface</h3>${svg('chevdown')}</button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Scale</b></span>
@@ -340,7 +340,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="image" data-mz-section="stage">
-            <div class="mz-set-title">${svg('spark')}<h3>Stage</h3></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('spark')}<h3>Stage</h3>${svg('chevdown')}</button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Avatars</b></span>
@@ -387,7 +387,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="image" data-mz-section="backgrounds">
-            <div class="mz-set-title">${svg('image')}<h3>Backgrounds</h3><span class="mz-set-sp"></span><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Background images" data-mz-action="bg-images" data-mz-bg-master><i></i></button></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('image')}<h3>Backgrounds</h3>${svg('chevdown')}</button><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Background images" data-mz-action="bg-images" data-mz-bg-master><i></i></button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Follow the story</b><button type="button" class="mz-hint" data-tip="A new picture when the place changes." aria-label="A new picture when the place changes.">i</button></span>
@@ -419,23 +419,25 @@ const FRAME_HTML = `
                         <div class="mz-adv-field">
                             <div class="mz-adv-label"><span>Negative</span></div>
                             <input class="mz-select" data-mz="bg-negative" aria-label="Background negative prompt">
-                        </div>
-                        <div class="mz-adv-field">
-                            <div class="mz-adv-label"><span>Scene-tag prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-prompt-on-reset">Restore default</button></div>
-                            <textarea class="mz-textarea" rows="5" data-mz="bg-prompt-on" aria-label="Watcher prompt, scene tags"></textarea>
-                        </div>
-                        <div class="mz-adv-field">
-                            <div class="mz-adv-label"><span>Transport-interior prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-prompt-transport-reset">Restore default</button></div>
-                            <textarea class="mz-textarea" rows="5" data-mz="bg-prompt-transport" aria-label="Watcher prompt, transport interior"></textarea>
-                        </div>
-                        <div class="mz-adv-field">
-                            <div class="mz-adv-label"><span>Plain-prose prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-prompt-off-reset">Restore default</button></div>
-                            <textarea class="mz-textarea" rows="5" data-mz="bg-prompt-off" aria-label="Watcher prompt, plain prose"></textarea>
-                        </div>
-                        <div class="mz-adv-field">
-                            <div class="mz-adv-label"><span>Last request</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-show-request">Show</button></div>
-                            <pre class="mz-bg-request" data-mz="bg-request" hidden></pre>
-                        </div>
+                        </div>${DEV_EXTRAS ? `
+                        <div class="mz-adv-debug">
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Scene-tag prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-prompt-on-reset">Restore default</button></div>
+                                <textarea class="mz-textarea" rows="5" data-mz="bg-prompt-on" aria-label="Watcher prompt, scene tags"></textarea>
+                            </div>
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Transport-interior prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-prompt-transport-reset">Restore default</button></div>
+                                <textarea class="mz-textarea" rows="5" data-mz="bg-prompt-transport" aria-label="Watcher prompt, transport interior"></textarea>
+                            </div>
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Plain-prose prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-prompt-off-reset">Restore default</button></div>
+                                <textarea class="mz-textarea" rows="5" data-mz="bg-prompt-off" aria-label="Watcher prompt, plain prose"></textarea>
+                            </div>
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Last request</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="bg-show-request">Show</button></div>
+                                <pre class="mz-bg-request" data-mz="bg-request" hidden></pre>
+                            </div>
+                        </div>` : ''}
                     </div>
                 </div>
                 <div class="mz-set-foot">
@@ -445,7 +447,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="image" data-mz-section="music">
-            <div class="mz-set-title">${svg('music')}<h3>Music</h3><span class="mz-set-sp"></span><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Music player" data-mz-action="music" data-mz-music-master><i></i></button></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('music')}<h3>Music</h3>${svg('chevdown')}</button><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Music player" data-mz-action="music" data-mz-music-master><i></i></button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Story requests</b><button type="button" class="mz-hint" data-tip="A &lt;music&gt; tag in a reply starts playback." aria-label="A music tag in a reply starts playback.">i</button></span>
@@ -496,7 +498,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="image" data-mz-section="map">
-            <div class="mz-set-title">${svg('map')}<h3>Map</h3><span class="mz-set-sp"></span><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Map" data-mz-action="map" data-mz-map-master><i></i></button></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('map')}<h3>Map</h3>${svg('chevdown')}</button><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Map" data-mz-action="map" data-mz-map-master><i></i></button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Minimap</b><button type="button" class="mz-hint" data-tip="Off leaves a small map button." aria-label="Off leaves a small map button.">i</button></span>
@@ -549,7 +551,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="mode" data-mz-section="mode-main">
-            <div class="mz-set-title">${svg('layers')}<h3>Meziverse mode</h3><span class="mz-set-sp"></span><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Meziverse mode" data-mz-action="mode"><i></i></button></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('layers')}<h3>Meziverse mode</h3>${svg('chevdown')}</button><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Meziverse mode" data-mz-action="mode"><i></i></button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Ledger, cues, mindscape, thought bubbles</b></span>
@@ -559,7 +561,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="mode" data-mz-section="entries">
-            <div class="mz-set-title">${svg('sliders')}<h3>Tracker</h3></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('sliders')}<h3>Tracker</h3>${svg('chevdown')}</button></div>
             <div class="mz-set-card">
                 <div class="mz-set-tiles">
                     <div class="mz-set-tile"><span class="mz-set-label"><b>Standing</b></span><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Standing" data-mz-entry="standing"><i></i></button></div>
@@ -575,7 +577,7 @@ const FRAME_HTML = `
         </div>
 
         <div class="mz-set-group" data-mz-pane="mode" data-mz-section="cues">
-            <div class="mz-set-title">${svg('bolt')}<h3>Cues</h3></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('bolt')}<h3>Cues</h3>${svg('chevdown')}</button></div>
             <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Popovers</b></span>
@@ -1667,6 +1669,32 @@ function setSettingsTab(name) {
     }
 }
 
+/**
+ * The settings sheet is an accordion: every section starts folded and
+ * opening one folds every other (the sheet shows one tab's groups at a
+ * time, so this reads as one open section per tab). The master switches
+ * live on the title line but outside the fold button - they never fold.
+ */
+function toggleSetGroup(group) {
+    if (!group) return;
+    const open = !group.classList.contains('is-open');
+    for (const other of root.querySelectorAll('.mz-set-group.is-open')) {
+        if (other === group) continue;
+        other.classList.remove('is-open');
+        other.querySelector('[data-mz-setfold]')?.setAttribute('aria-expanded', 'false');
+    }
+    group.classList.toggle('is-open', open);
+    group.querySelector('[data-mz-setfold]')?.setAttribute('aria-expanded', String(open));
+}
+
+/** Every section folded - the state the sheet opens in, every time. */
+function collapseSetGroups() {
+    for (const group of root.querySelectorAll('.mz-set-group')) {
+        group.classList.remove('is-open');
+        group.querySelector('[data-mz-setfold]')?.setAttribute('aria-expanded', 'false');
+    }
+}
+
 /** Syncs the tracker entry switches with their switches in `settings().entries`. */
 function applyEntries() {
     for (const button of root.querySelectorAll('[data-mz-entry]')) {
@@ -2669,6 +2697,7 @@ function wireComposer() {
 function openSettings() {
     closeCard();
     transcript.closeLog(false);
+    collapseSetGroups();
     frame.classList.add('is-settings-open');
     els.sheet.setAttribute('aria-hidden', 'false');
     applyBackground(undefined, true);
@@ -2842,6 +2871,12 @@ function wireActions() {
         const tab = event.target.closest('[data-mz-tab]');
         if (tab) {
             setSettingsTab(tab.dataset.mzTab);
+            return;
+        }
+
+        const setfold = event.target.closest('[data-mz-setfold]');
+        if (setfold) {
+            toggleSetGroup(setfold.closest('.mz-set-group'));
             return;
         }
 

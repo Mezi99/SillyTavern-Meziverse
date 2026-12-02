@@ -182,7 +182,7 @@ const svg = name => `<svg class="ico" aria-hidden="true"><use href="#mz-i-${name
 function connectionSection({ id, label, icon }) {
     return `
         <div class="mz-set-group" data-mz-pane="connections" data-mz-conn="${id}" data-mz-section="conn-${id}">
-            <div class="mz-set-title">${svg(icon)}<h3>${label}</h3></div>
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg(icon)}<h3>${label}</h3>${svg('chevdown')}</button></div>
             <div class="mz-set-card">
                 <div class="mz-conn-fields">
                     <div class="mz-seg mz-seg--full" role="group" aria-label="Connection source">

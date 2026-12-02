@@ -1,5 +1,17 @@
 # Meziverse — version log
 
+## 2.12.2 - 2026-12-02
+
+The settings sheet folds up, and the developer's knobs move behind the build flag.
+
+### Settings as an accordion
+- Every section in Settings - Look, Reading pane, Interface, Stage, Backgrounds, Music, Map, the two Connections cards, Meziverse mode, Tracker, Cues - is folded shut until its title line is clicked, and only one section stands open at a time: opening one folds the rest. Closing and reopening the sheet starts every section folded again.
+- The master switches (Backgrounds, Music, Map, Meziverse mode) stay on the title line beside the new fold toggle and keep working - clicking a switch never folds its section. The quiet inner folds (Prompts, Key & prompt) are unchanged.
+
+### The developer's prompts behind `DEV_EXTRAS`
+- The three watcher prompts (Scene-tag, Transport-interior, Plain-prose) and the Backgrounds **Last request** view now live in a debug block that only a dev build renders (`DEV_EXTRAS`): a release shows the Prompts fold with Style and Negative alone. The music side joins the block later.
+- `manifest.json` and the top-bar version both read 2.12.2; the synthetic suite stands at 415 tests.
+
 ## 2.12.1 - 2026-12-02
 
 The background style grows a wardrobe: one dropdown, ten named styles, one string still yours to edit.
