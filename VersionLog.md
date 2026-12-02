@@ -10,7 +10,7 @@ The settings sheet folds up, and the developer's knobs move behind the build fla
 
 ### The developer's prompts behind `DEV_EXTRAS`
 - The three watcher prompts (Scene-tag, Transport-interior, Plain-prose) and the Backgrounds **Last request** view now live in a debug block that only a dev build renders (`DEV_EXTRAS`): a release shows the Prompts fold with Style and Negative alone. The music side joins the block later.
-- `manifest.json` and the top-bar version both read 2.12.2; the synthetic suite stands at 415 tests.
+- `manifest.json` and the top-bar version both read 2.12.2; the synthetic suite stands at 415 tests. Landed on `main` from `Background_Module`.
 
 ## 2.12.1 - 2026-12-02
 
@@ -20,7 +20,7 @@ The background style grows a wardrobe: one dropdown, ten named styles, one strin
 - The Style field in **Prompts** gains a dropdown: **Default** (the current style, "Anime visual novel background art, soft cinematic lighting") plus nine authored looks - **Linework**, **Watercolor slice-of-life**, **Painterly anime**, **Noir ink wash**, **Retro 90s anime cel**, **Gothic oil**, **Neon cyberpunk**, **Storybook gouache** and **Ukiyo-e woodblock**. Each preset is a prefix that opens the prompt ("Empty visual novel background, no people. … Scene:") and the watcher's description follows it.
 - Picking a style fills the editable field; edit the text and the dropdown reads **Custom**. The field stays the one stored setting - the dropdown just lenses it - so nothing to migrate and hand-tuned strings survive.
 - A style rides in at draw time, so a switch shapes new draws only; backgrounds already painted stay as they are. The default style still joins on a comma; the `Scene:` prefixes follow with a space.
-- `manifest.json` and the top-bar version both read 2.12.1; the synthetic suite stands at 415 tests.
+- `manifest.json` and the top-bar version both read 2.12.1; the synthetic suite stands at 415 tests. Landed on `main` from `Background_Module`.
 
 ## 2.12.0 - 2026-11-30
 
