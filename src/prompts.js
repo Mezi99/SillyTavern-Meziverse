@@ -1,0 +1,213 @@
+/**
+ * The words we send to models: every prompt core the extension ships, the
+ * answer contracts appended around them, and the pure stitchers that build a
+ * system prompt or a final image prompt out of them.
+ *
+ * This is the one home for prompt text. The background watcher's cores live
+ * here now; prompts used elsewhere (the Music DJ, ...) move in as they are
+ * picked up. The editable copies the settings sheet shows are stored in
+ * settings (`bgPromptOn` / `bgPromptOff` / `bgPromptTransport`); what lives
+ * here is the defaults those fall back to.
+ *
+ * Pure like backgrounds.js: no DOM, no network, no SillyTavern - strings in,
+ * strings out. The watcher's question is assembled from the store and the
+ * messages in backgrounds.js; asking it happens in bgchain.js.
+ */
+
+/**
+ * The shape the watcher answers in. The plain-text protocol - a first line of
+ * SAME, KNOWN <id> or NEW, then the prompt - is accepted too, because
+ * structured output is not available on every connection.
+ */
+export const WATCHER_SCHEMA = Object.freeze({
+    type: 'object',
+    properties: {
+        state: { type: 'string', enum: ['same', 'known', 'new'] },
+        knownId: { type: ['string', 'number', 'null'] },
+        place: { type: 'string' },
+        prompt: { type: 'string' },
+    },
+    required: ['state', 'knownId', 'place', 'prompt'],
+    additionalProperties: false,
+});
+
+/**
+ * The creative cores of the watcher's question, one per hand. These are the
+ * parts meant to be tuned: the settings sheet edits copies of them, and the
+ * answer format below is appended by code so parsing survives any edit.
+ *
+ * The scene-tagged hand sees the story grouped by scene blocks and leans on
+ * that structure; the plain-prose hand gets raw text, where the location may
+ * change inside a single paragraph or hold for many messages.
+ */
+export const DEFAULT_BG_PROMPT_ON = `You are a background-art assistant for a visual-novel style roleplay. You receive <currentBackground> (the place name and image description shown now), <knownBackgrounds> (the image library this chat has drawn, each entry with an id), a <recentPlaces> timeline, and <latestStory> grouped by scene blocks - each block's header names the place, time and weather its narration happens in. The LAST block is where the story is now.
+
+Every place arrives as "short name [World location: chain]", for example Bedroom [World location: S. Korea | Seoul | Downtown District | Fifth Street | Flat 4B | Bedroom]. The short name is the specific place to paint; the chain is the world it lives in. The short name decides WHAT to paint, the chain decides HOW it looks: architecture, materials, vegetation, cultural details, era and climate follow the world named first. A suburb of Las Vegas, a street in Pyongyang and a village in a high-fantasy realm must never share the same buildings. Invented worlds take their visual identity from the names and the story's own words.
+
+Decide in this order and stop at the first match:
+1. "same": the place in the last scene block is the same place as <currentBackground>. Place names are free text written by another model ("Pier No9", "Pier 9" and "the ninth pier" can be one place), so judge by meaning, not by spelling.
+2. "known": it is a different place from <currentBackground>, but clearly the same place as one of the <knownBackgrounds>. Give that entry's id.
+3. "new": anything else. Write the description below.
+
+The description (state "new" only):
+- One paragraph of 2 to 4 plain sentences, 55 to 90 words, describing only the place in the last scene block as an establishing shot, for a text-to-image model.
+- Open with the place and one exact camera position (for example "eye-level wide view from the doorway"). Then name 4 to 5 concrete physical objects, spread across the foreground, the middle distance and the far end, with their materials and colours. Close with the light: its source, direction and colour.
+- Light and sky follow the block's time of day and weather when stated.
+- Style follows the chain's world: buildings, materials, colours, vegetation, signage shapes.
+- Use concrete nouns and plain facts. No mood or vague words (detailed, beautiful, cozy, atmospheric, moody, stunning).
+- The place is empty and unoccupied: no characters, people, silhouettes, names, actions, emotions or sounds.
+- Never quote or spell out any sign, label or writing; say "a hanging shop sign", not what it says.
+- The description is only what a camera sees. It is never a location chain, a list of place names, or any text you received verbatim. Never mention "background" or prompts. Style and quality words are appended for you.`;
+
+export const DEFAULT_BG_PROMPT_OFF = `You are a background-art assistant for a visual-novel style roleplay. You receive <currentBackground> (the place name and image description shown now), <knownBackgrounds> (the image library this chat has drawn, each entry with an id), a <recentPlaces> timeline, and <latestStory> as plain story text. There are no scene markers here: the location may change abruptly inside a paragraph or stay put for many messages. Read the whole excerpt for where the characters are at its END.
+
+Every place arrives as "short name [World location: chain]", for example Bedroom [World location: S. Korea | Seoul | Downtown District | Fifth Street | Flat 4B | Bedroom]. The short name is the specific place to paint; the chain is the world it lives in. The short name decides WHAT to paint, the chain decides HOW it looks: architecture, materials, vegetation, cultural details, era and climate follow the world named first. A suburb of Las Vegas, a street in Pyongyang and a village in a high-fantasy realm must never share the same buildings. Invented worlds take their visual identity from the names and the story's own words.
+
+Decide in this order and stop at the first match:
+1. "same": the place in the last scene block is the same place as <currentBackground>. Place names are free text written by another model ("Pier No9", "Pier 9" and "the ninth pier" can be one place), so judge by meaning, not by spelling.
+2. "known": it is a different place from <currentBackground>, but clearly the same place as one of the <knownBackgrounds>. Give that entry's id.
+3. "new": anything else. Write the description below.
+
+The description (state "new" only):
+- One paragraph of 2 to 4 plain sentences, 55 to 90 words, describing only the place in the last scene block as an establishing shot, for a text-to-image model.
+- Open with the place and one exact camera position (for example "eye-level wide view from the doorway"). Then name 4 to 5 concrete physical objects, spread across the foreground, the middle distance and the far end, with their materials and colours. Close with the light: its source, direction and colour.
+- Light and sky follow the story's time of day and weather when stated.
+- Style follows the chain's world: buildings, materials, colours, vegetation, signage shapes.
+- Use concrete nouns and plain facts. No mood or vague words (detailed, beautiful, cozy, atmospheric, moody, stunning).
+- The place is empty and unoccupied: no characters, people, silhouettes, names, actions, emotions or sounds.
+- Never quote or spell out any sign, label or writing; say "a hanging shop sign", not what it says.
+- The description is only what a camera sees. It is never a location chain, a list of place names, or any text you received verbatim. Never mention "background" or prompts. Style and quality words are appended for you.`;
+
+/**
+ * The transport hand's core: the scene is INSIDE a vehicle - one named space
+ * of it when the chain says so. The creative part is tunable like the others;
+ * the interior rule below it is protocol and appended by code - it must never
+ * be edited away, or the same shuttle gets a different cabin in every town it
+ * passes.
+ */
+export const DEFAULT_BG_TRANSPORT_PROMPT = `You are a background-art assistant for a visual-novel style roleplay. The scene happens inside a transport medium - a vehicle or moving space named at the end of the location chain ("... | En Route | CV-7742 Shuttle"), sometimes with one named space aboard it ("... | En Route | CV-7742 Shuttle | Bunk Room"). You receive <transportInterior> (the ride to paint), <parkingLot> (the transport interiors this chat has already drawn, each with an id), and <latestStory> grouped by scene blocks.
+
+Decide in this order:
+1. "known": the interior to paint is one of the parked vehicles or spaces. Names are free text written by another model, so judge by meaning, not by spelling. Give that entry's id.
+2. "new": anything else. Write the description below.
+
+The description (state "new" only):
+- One paragraph of 2 to 4 plain sentences, 55 to 90 words, describing only the interior asked for (the vehicle's interior, or that one space's interior when a space is named) as an establishing shot, for a text-to-image model.
+- Open with the interior and one exact camera position. Then name 4 to 5 concrete fittings (seats, panels, instruments, windows without a view, luggage racks and so on) with materials and colours, spread from the nearest to the far end. Close with the light source inside it.
+- Anchor lighting on the block's time of day when stated; anchor the vehicle's style on the world named first in its location chain.
+- Concrete nouns and plain facts. No mood or vague words (detailed, beautiful, cozy, atmospheric).
+- The interior is empty and unoccupied: no characters, people, silhouettes, names, actions, emotions or sounds. Never quote any writing.
+- Never a location chain, a list of place names, or any text you received verbatim. Never mention "background" or prompts. Style and quality words are appended for you.`;
+
+const WATCHER_FORMAT = `Answer with one JSON object and nothing else, with all four keys.
+- same:  {"state":"same","knownId":null,"place":"<short name of the current place>","prompt":""}
+- known: {"state":"known","knownId":"<id from <knownBackgrounds>, copied exactly, e.g. bg_1>","place":"<short name>","prompt":""}
+- new:   {"state":"new","knownId":null,"place":"<short name>","prompt":"<the description>"}
+"known" requires knownId; "same" and "new" use null. "prompt" is empty unless the state is "new", and it is always a picture description, never the place name or the location chain.`;
+
+const WATCHER_FORCE = 'The user asked for a fresh image of the place the story is at now: answer "new" with a fresh description even when the place matches a known background.';
+
+// The stronger protocol: the model copies an id, the code decides the state.
+// It is appended by code so an edited core can never edit the rule away.
+const WATCHER_ID_RULE = 'The current background is printed with its id in <currentBackground> and marked "(on screen)" in <knownBackgrounds>. Copy that id when the story is still in that place; copy another id when it is a different known place; use null only for a genuinely new place. The code decides the state from the id, not from your state word.';
+
+/**
+ * The watcher's system prompt: the editable core for the hand (or the
+ * default core when none is set), with the answer format and the id rule
+ * always appended. With `force` (the brush button) it must draw something
+ * even when nothing changed, so matching is switched off.
+ *
+ * @param {{tagged?:boolean, force?:boolean, core?:string}} [options]
+ * @returns {string}
+ */
+export function watcherSystemPrompt({ tagged = true, force = false, core = '' } = {}) {
+    const base = String(core ?? '').trim() || (tagged ? DEFAULT_BG_PROMPT_ON : DEFAULT_BG_PROMPT_OFF);
+    const tail = `${WATCHER_FORMAT}\n\n${WATCHER_ID_RULE}`;
+    return force
+        ? `${base}\n\n${tail}\n\n${WATCHER_FORCE}`
+        : `${base}\n\n${tail}`;
+}
+
+const WATCHER_TRANSPORT_FORMAT = `Answer with one JSON object and nothing else, with all four keys.
+- known: {"state":"known","knownId":"<id from <parkingLot>, copied exactly, e.g. bg_1>","place":"<vehicle or space name>","prompt":""}
+- new:   {"state":"new","knownId":null,"place":"<vehicle or space name>","prompt":"<the interior description>"}
+"known" requires knownId; "new" uses null. "prompt" is empty unless the state is "new", and it is always an interior description, never the place name or the location chain.`;
+
+// Same id-first protocol for the ride: the parking lot is the only menu, and
+// this hand never answers "same" - a reply boarding from a place must never
+// inherit the picture it left.
+const WATCHER_TRANSPORT_ID_RULE = 'The parking lot prints every interior with its id. Copy the matching id, or null for a genuinely new interior. The code decides "known" or "new" from the id; this hand never answers "same".';
+
+/**
+ * The interior rule, appended by code and never editable: with a named space
+ * aboard, the SPACE is the subject - and it must hold still wherever the
+ * vehicle goes.
+ */
+function transportInteriorRule(space) {
+    const room = String(space ?? '').trim();
+    const identity = 'Vehicle identity is decided by meaning: "CV 7742", "CV-7742" and "CV-7742 Shuttle" may all be one vehicle.';
+    return room
+        ? `This scene takes place INSIDE one named space of a transport medium - the vehicle's ${room} - whatever the vehicle is doing (moving, parked or docked). The description must be that ${room}'s INTERIOR and nothing else: it must never change wherever the vehicle travels, never show the outside, the scenery, or any location. ${identity} Space identity too: two genuinely different spaces ("Cockpit", "Bunk Room") are different interiors, but a spelling drift ("Bridge", "the bridge") is one.`
+        : `This scene takes place INSIDE a transport medium - the interior is all there is. The description must be the vehicle's INTERIOR and nothing else: it must never change wherever the vehicle travels, never show the outside, the scenery, or any location. ${identity}`;
+}
+
+const WATCHER_TRANSPORT_FORCE = 'The user asked for a fresh image of this interior: answer "new" with a fresh interior description even when it matches a parked vehicle or space.';
+
+/**
+ * The transport hand's system prompt: the editable core with the interior
+ * rule and the answer format appended by code. `force` (the brush) switches
+ * matching off - the retry must paint.
+ *
+ * @param {{force?:boolean, core?:string, space?:string}} [options]
+ * @returns {string}
+ */
+export function watcherTransportSystemPrompt({ force = false, core = '', space = '' } = {}) {
+    const base = String(core ?? '').trim() || DEFAULT_BG_TRANSPORT_PROMPT;
+    const rule = transportInteriorRule(space);
+    const tail = `${rule}\n\n${WATCHER_TRANSPORT_FORMAT}\n\n${WATCHER_TRANSPORT_ID_RULE}`;
+    return force
+        ? `${base}\n\n${tail}\n\n${WATCHER_TRANSPORT_FORCE}`
+        : `${base}\n\n${tail}`;
+}
+
+/**
+ * The style presets the settings dropdown offers: the current free-text style
+ * as "Default", then the named prefixes. A named preset is a PREFIX - it ends
+ * in "Scene:" and the watcher's description follows it - while Default rides
+ * the classic comma join. The style rides in at draw time (records keep the
+ * bare description), so picking one shapes new draws only.
+ */
+export const BG_STYLE_PRESETS = [
+    { id: 'default', name: 'Default', text: 'Anime visual novel background art, soft cinematic lighting' },
+    { id: 'linework', name: 'Linework', text: 'Empty visual novel background, no people. Gritty seinen manga ink style: sketchy black linework, cross-hatched shadows, rough paper grain. Desaturated charcoal-grey palette, flat tonal shading, dim overcast light, melancholic mood. Not glossy, not photorealistic. Scene:' },
+    { id: 'watercolor', name: 'Watercolor slice-of-life', text: 'Empty visual novel background, no people. Soft watercolor illustration: loose wet-edge washes, pale pencil underdrawing, gentle color bleeds, white paper showing through. Warm pastel palette, hazy afternoon light, calm nostalgic mood. Scene:' },
+    { id: 'painterly', name: 'Painterly anime', text: 'Empty visual novel background, no people. Lush hand-painted anime background art: detailed gouache-like brushwork, soft cumulus skies, rich greens and warm sunlight, crisp edges on architecture. Vibrant but natural colors, peaceful mood. Scene:' },
+    { id: 'noir', name: 'Noir ink wash', text: 'Empty visual novel background, no people. Black-and-white ink wash noir: bold brush strokes, deep pooled blacks, harsh single light source, long hard shadows, rain-slick surfaces. High contrast, tense mood. Scene:' },
+    { id: 'retro90s', name: 'Retro 90s anime cel', text: 'Empty visual novel background, no people. 1990s anime cel background: hand-painted poster-color look, slightly grainy film texture, flat clean shapes, muted teal and dusky orange palette. Subtle chromatic softness, wistful mood. Scene:' },
+    { id: 'gothic', name: 'Gothic oil', text: 'Empty visual novel background, no people. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro, deep crimson, umber and gold palette, crackled varnish texture. Ornate, brooding, decadent mood. Scene:' },
+    { id: 'cyberpunk', name: 'Neon cyberpunk', text: 'Empty visual novel background, no people. Cyberpunk digital painting: dense cluttered city detail, wet reflective streets, magenta and cyan neon glow against dark blue shadows, light haze and fog. Moody nighttime atmosphere. Scene:' },
+    { id: 'storybook', name: 'Storybook gouache', text: "Empty visual novel background, no people. Children's storybook gouache illustration: chunky simplified shapes, matte opaque paint, visible brush texture, cozy warm palette of ochre, sage and brick red. Whimsical, inviting mood. Scene:" },
+    { id: 'ukiyoe', name: 'Ukiyo-e woodblock', text: 'Empty visual novel background, no people. Japanese woodblock print: flat color areas, bold carved outlines, visible wood grain and paper fibers, indigo, vermilion and pale ochre palette, stylized clouds and waves. Scene:' },
+];
+
+/**
+ * The final image prompt: the watcher's description under our style prefix.
+ * SillyTavern's Image Generation adds its own quality prefix on top.
+ *
+ * @param {string} description what the watcher wrote
+ * @param {string} style the user's style (settings.bgStyle)
+ * @returns {string}
+ */
+export function compileBgPrompt(description, style = '') {
+    const desc = String(description ?? '').trim().replace(/[.,;]+$/, '');
+    const prefix = String(style ?? '').trim().replace(/^[,;\s]+|[,;\s]+$/g, '');
+    // The style rides in on the description already when the watcher echoes
+    // what the known-backgrounds menu showed it: never stack it twice.
+    if (prefix && desc.toLowerCase().startsWith(prefix.toLowerCase())) return desc;
+    if (!prefix) return desc;
+    if (!desc) return prefix;
+    // A prefix ending in a colon ("... mood. Scene:") introduces the
+    // description as its answer - a space, never a comma splice. The classic
+    // style fragment joins on a comma, as it always did.
+    return /:$/.test(prefix) ? `${prefix} ${desc}` : `${prefix}, ${desc}`;
+}

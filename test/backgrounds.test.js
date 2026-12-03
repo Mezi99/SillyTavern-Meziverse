@@ -4,15 +4,12 @@ import assert from 'node:assert/strict';
 import {
     BG_STORE_VERSION,
     BG_STORY_REPLIES,
-    BG_STYLE_PRESETS,
-    WATCHER_SCHEMA,
     aliasLocation,
     brushTargetIndex,
     buildTransportRequest,
     buildWatcherRequest,
     cleanPlaceText,
     collapseTransports,
-    compileBgPrompt,
     currentRecord,
     decide,
     decideTransport,
@@ -51,9 +48,14 @@ import {
     storeRecord,
     toCssBgUrl,
     transportOf,
+} from '../src/backgrounds.js';
+import {
+    BG_STYLE_PRESETS,
+    WATCHER_SCHEMA,
+    compileBgPrompt,
     watcherSystemPrompt,
     watcherTransportSystemPrompt,
-} from '../src/backgrounds.js';
+} from '../src/prompts.js';
 
 test('locationKey folds spelling drift to one key', () => {
     assert.equal(locationKey('The city |  Docks | Pier 9 '), 'the city | docks | pier 9');

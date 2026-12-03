@@ -18,7 +18,8 @@ import {
     uiClosed,
     uiOpened,
 } from './bgchain.js';
-import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, sceneUrl, isNoPicture } from './backgrounds.js';
+import { sceneUrl, isNoPicture } from './backgrounds.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT } from './prompts.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
 import { mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
@@ -43,7 +44,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.12.2';
+const VERSION = '2.12.3';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;

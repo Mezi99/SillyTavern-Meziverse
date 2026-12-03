@@ -29,7 +29,6 @@ import {
     buildTransportRequest,
     buildWatcherRequest,
     collapseTransports,
-    compileBgPrompt,
     decide,
     decideTransport,
     fallbackLocationPrompt,
@@ -56,6 +55,7 @@ import {
     transportOf,
     LANDSCAPE_SIZE,
 } from './backgrounds.js';
+import { compileBgPrompt } from './prompts.js';
 import {
     bgStore,
     chatMessages,

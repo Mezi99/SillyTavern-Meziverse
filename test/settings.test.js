@@ -5,11 +5,8 @@ import {
     DEFAULT_BG_PROMPT_OFF,
     DEFAULT_BG_PROMPT_ON,
     DEFAULT_BG_TRANSPORT_PROMPT,
-    PRE_PROSE_DEFAULT_BG_PROMPT_OFF,
-    PRE_PROSE_DEFAULT_BG_PROMPT_ON,
-    PRE_PROSE_DEFAULT_BG_TRANSPORT_PROMPT,
-} from '../src/backgrounds.js';
-import { DEFAULT_DJ_PROMPT, PRIOR_DEFAULT_DJ_PROMPT } from '../src/musicdj.js';
+} from '../src/prompts.js';
+import { DEFAULT_DJ_PROMPT } from '../src/musicdj.js';
 import { dialogueFaceMode, settings } from '../src/settings.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
@@ -48,20 +45,7 @@ test('an unknown wardrobe falls back to simple; avatars off says off whatever it
     });
 });
 
-test('untouched background defaults follow the prose-first refresh; edits stay theirs', () => {
-    withStore({
-        bgPromptOn: PRE_PROSE_DEFAULT_BG_PROMPT_ON,
-        bgPromptOff: PRE_PROSE_DEFAULT_BG_PROMPT_OFF,
-        bgPromptTransport: PRE_PROSE_DEFAULT_BG_TRANSPORT_PROMPT,
-        bgStyle: 'anime style, visual novel background art, detailed environment, cinematic lighting',
-    }, meziverse => {
-        assert.equal(settings().bgPromptOn, DEFAULT_BG_PROMPT_ON);
-        assert.equal(settings().bgPromptOff, DEFAULT_BG_PROMPT_OFF);
-        assert.equal(settings().bgPromptTransport, DEFAULT_BG_TRANSPORT_PROMPT);
-        assert.equal(settings().bgStyle, 'Anime visual novel background art, soft cinematic lighting');
-        assert.equal(meziverse.bgPromptOn, DEFAULT_BG_PROMPT_ON, 'the migration rewrites the store, not just the read');
-    });
-
+test('hand-edited background cores and style stay theirs; the defaults ride when unset', () => {
     withStore({ bgPromptOn: 'My own rules.', bgStyle: 'my own style' }, meziverse => {
         assert.equal(settings().bgPromptOn, 'My own rules.');
         assert.equal(settings().bgStyle, 'my own style');
@@ -69,23 +53,22 @@ test('untouched background defaults follow the prose-first refresh; edits stay t
     });
 
     withStore({}, () => {
+        assert.equal(settings().bgPromptOn, DEFAULT_BG_PROMPT_ON, 'an unset core falls back to the shipped default');
+        assert.equal(settings().bgPromptOff, DEFAULT_BG_PROMPT_OFF);
+        assert.equal(settings().bgPromptTransport, DEFAULT_BG_TRANSPORT_PROMPT);
         assert.ok(settings().bgNegative.includes('silhouette'), 'the default negative also rules out figures');
         assert.ok(settings().bgNegative.includes('figure'));
     });
 });
 
-test('an unedited music DJ core follows the supervisor default; a real edit stays', () => {
-    withStore({ musicDjPrompt: PRIOR_DEFAULT_DJ_PROMPT }, meziverse => {
-        assert.equal(settings().musicDjPrompt, DEFAULT_DJ_PROMPT);
-        assert.equal(meziverse.musicDjPrompt, DEFAULT_DJ_PROMPT, 'the migration rewrites the store');
-    });
-
+test('a hand-edited music DJ core stays; the default rides when unset', () => {
     withStore({ musicDjPrompt: 'My own supervisor rules.' }, meziverse => {
         assert.equal(settings().musicDjPrompt, 'My own supervisor rules.');
         assert.equal(meziverse.musicDjPrompt, 'My own supervisor rules.');
     });
 
     withStore({}, () => {
+        assert.equal(settings().musicDjPrompt, DEFAULT_DJ_PROMPT);
         assert.equal(settings().musicBlocked.length, 0);
         assert.equal(settings().musicRegion, null);
     });

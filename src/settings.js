@@ -6,8 +6,8 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, LEGACY_DEFAULT_BG_PROMPT_ON, LEGACY_DEFAULT_BG_PROMPT_OFF, PRIOR_DEFAULT_BG_PROMPT_ON, PRIOR_DEFAULT_BG_PROMPT_OFF, PRIOR_DEFAULT_BG_TRANSPORT_PROMPT, PRE_PROSE_DEFAULT_BG_PROMPT_ON, PRE_PROSE_DEFAULT_BG_PROMPT_OFF, PRE_PROSE_DEFAULT_BG_TRANSPORT_PROMPT } from './backgrounds.js';
-import { DEFAULT_DJ_PROMPT, LEGACY_DEFAULT_DJ_PROMPT, PRIOR_DEFAULT_DJ_PROMPT } from './musicdj.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT } from './prompts.js';
+import { DEFAULT_DJ_PROMPT } from './musicdj.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -196,25 +196,6 @@ const DEFAULTS = {
     library: {},
 };
 
-/**
- * Saved prompt cores that still equal a superseded default, paired with the
- * current one - see `settings()` for why they follow the default (either
- * way the default moves).
- */
-const PROMPT_DEFAULT_REFRESH = [
-    ['musicDjPrompt', LEGACY_DEFAULT_DJ_PROMPT, DEFAULT_DJ_PROMPT],
-    ['musicDjPrompt', PRIOR_DEFAULT_DJ_PROMPT, DEFAULT_DJ_PROMPT],
-    ['bgPromptOn', LEGACY_DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_ON],
-    ['bgPromptOn', PRIOR_DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_ON],
-    ['bgPromptOn', PRE_PROSE_DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_ON],
-    ['bgPromptOff', LEGACY_DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_PROMPT_OFF],
-    ['bgPromptOff', PRIOR_DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_PROMPT_OFF],
-    ['bgPromptOff', PRE_PROSE_DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_PROMPT_OFF],
-    ['bgPromptTransport', PRIOR_DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_BG_TRANSPORT_PROMPT],
-    ['bgPromptTransport', PRE_PROSE_DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_BG_TRANSPORT_PROMPT],
-    ['bgStyle', 'anime style, visual novel background art, detailed environment, cinematic lighting', DEFAULTS.bgStyle],
-];
-
 /** The live settings object, with defaults filled in on first use. */
 export function settings() {
     const store = ctx()?.extensionSettings;
@@ -226,13 +207,6 @@ export function settings() {
 
     for (const [key, value] of Object.entries(DEFAULTS)) {
         if (store.meziverse[key] === undefined) store.meziverse[key] = value;
-    }
-
-    // A saved prompt core still holding an older default is not a user's
-    // text - it followed the default once and keeps following it. An edited
-    // core is the user's own and is never touched.
-    for (const [key, legacy, fresh] of PROMPT_DEFAULT_REFRESH) {
-        if (store.meziverse[key] === legacy) store.meziverse[key] = fresh;
     }
 
     // The old single immersive band became two layouts; the full-width

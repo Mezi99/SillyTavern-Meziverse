@@ -1,5 +1,17 @@
 # Meziverse — version log
 
+## 2.12.3 - 2026-12-03
+
+The prompt words move into their own file, and the old prompt generations are buried. Structure only: nothing a user sees changes.
+
+### `src/prompts.js`
+- Every word the background watcher is asked now lives in `prompts.js`: the three cores (Scene-tag, Plain-prose, Transport-interior), the answer contracts appended around them (format, id rule, force), `WATCHER_SCHEMA`, the style presets, and the pure stitchers that assemble a system prompt or the final image prompt (`watcherSystemPrompt`, `watcherTransportSystemPrompt`, `compileBgPrompt`). `backgrounds.js` keeps the store and the assembly of the question from it; `bgchain.js` still does the asking. The Music DJ's prompts move in later. The texts are byte-identical to what shipped.
+- The imports follow: `settings.js` reads its defaults from `prompts.js`, `overlay.js` its style presets, `bgchain.js` its prompt stitcher.
+
+### The old defaults are gone
+- The superseded prompt generations - the watcher's `LEGACY_*`, `PRIOR_*` and `PRE_PROSE_*` cores (three generations of two hands plus the transport twins) and the DJ's `LEGACY_DEFAULT_DJ_PROMPT` / `PRIOR_DEFAULT_DJ_PROMPT` - are deleted, along with the `PROMPT_DEFAULT_REFRESH` migration table in `settings.js` that was their only reason to exist. The extension has no users in the wild, so no saved copy needs to follow a default forward; hand-edited cores are the user's own and still never touched.
+- `manifest.json` and the top-bar version both read 2.12.3; the synthetic suite stands at 414 tests (one migration test retired with the migration). Landed on `Background_Module`.
+
 ## 2.12.2 - 2026-12-02
 
 The settings sheet folds up, and the developer's knobs move behind the build flag.

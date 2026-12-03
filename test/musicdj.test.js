@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 
 import {
     DEFAULT_DJ_PROMPT,
-    LEGACY_DEFAULT_DJ_PROMPT,
-    PRIOR_DEFAULT_DJ_PROMPT,
     PICK_MODES,
     djMessages,
     djSystemPrompt,
@@ -54,14 +52,6 @@ test('songs is the pick style it names; anything else falls back to orchestra', 
 test('an empty or missing core falls back to the default', () => {
     assert.equal(djSystemPrompt({ core: '   ' }), djSystemPrompt());
     assert.equal(djSystemPrompt(), djSystemPrompt({ core: DEFAULT_DJ_PROMPT }));
-});
-
-test('old defaults are preserved so untouched saved copies follow the default', () => {
-    assert.notEqual(LEGACY_DEFAULT_DJ_PROMPT, DEFAULT_DJ_PROMPT);
-    assert.match(LEGACY_DEFAULT_DJ_PROMPT, /Favor instrumental/);
-    assert.notEqual(PRIOR_DEFAULT_DJ_PROMPT, DEFAULT_DJ_PROMPT);
-    assert.match(PRIOR_DEFAULT_DJ_PROMPT, /You are the scene's music DJ/);
-    assert.match(PRIOR_DEFAULT_DJ_PROMPT, /plays the top result/);
 });
 
 /* ---------- djMessages ---------- */
