@@ -18,16 +18,24 @@
     /* how hard the weather reads - the free-text tone words tune these */
     --mz-wx-speed: 1;
     --mz-wx-alpha: .85;
+    /* and how full each depth of the curtain runs: every drop is always
+       there, only its opacity tier moves - a swell, never a pop */
+    --mz-wx-drop-far: .8;
+    --mz-wx-drop-near: .45;
 }
 
 .mz-frame[data-mz-wx-int="light"] .mz-weather {
     --mz-wx-speed: 1.45;
     --mz-wx-alpha: .55;
+    --mz-wx-drop-far: .5;
+    --mz-wx-drop-near: 0;
 }
 
 .mz-frame[data-mz-wx-int="heavy"] .mz-weather {
     --mz-wx-speed: .68;
     --mz-wx-alpha: 1;
+    --mz-wx-drop-far: 1;
+    --mz-wx-drop-near: .8;
 }
 
 /* each effect sleeps at zero and wakes for its state - a cross-fade, no
@@ -50,36 +58,26 @@
     opacity: var(--mz-wx-alpha);
 }
 
-/* a storm reads hard whatever the tone words say: the downpour reserves wake,
-   the streaks run longer, and nothing slows them */
+/* a storm reads hard whatever the tone words say: both depths run full, the
+   streaks run longer, and nothing slows them - and so does a blizzard */
 .mz-frame[data-mz-wx="storm"] .mz-weather {
     --mz-wx-speed: .72;
     --mz-wx-alpha: 1;
     --mz-wx-len: 1.35;
+    --mz-wx-drop-far: 1;
+    --mz-wx-drop-near: 1;
 }
 
-/* the downpour reserves: the second batch of drops and flakes sleeps until a
-   storm or a blizzard wakes it */
-.mz-wx-rain i:nth-child(n+35),
-.mz-wx-snow i:nth-child(n+37) {
-    display: none;
-}
-
-/* light weather carries fewer particles */
-.mz-frame[data-mz-wx-int="light"] .mz-wx-rain i:nth-child(n+18),
-.mz-frame[data-mz-wx-int="light"] .mz-wx-snow i:nth-child(n+14) {
-    display: none;
-}
-
-.mz-frame[data-mz-wx="storm"] .mz-wx-rain i:nth-child(n+35),
-.mz-frame[data-mz-wx="blizzard"] .mz-wx-snow i:nth-child(n+37) {
-    display: block;
+.mz-frame[data-mz-wx="blizzard"] .mz-weather {
+    --mz-wx-drop-far: 1;
+    --mz-wx-drop-near: 1;
 }
 
 /* ---------- rain ---------- */
-/* the whole curtain leans, so every streak falls along the slant */
+/* the whole curtain leans, so every streak falls along the slant - and the
+   wind's words lean it further (the extra rotation rides in from the frame) */
 .mz-wx-rain {
-    transform: rotate(11deg) scale(1.3);
+    transform: rotate(calc(11deg + var(--mz-wx-lean, 0deg))) scale(1.3);
 }
 
 .mz-wx-rain i {
@@ -89,8 +87,15 @@
     height: calc(var(--len, 48px) * var(--mz-wx-len, 1));
     border-radius: 0 0 2px 2px;
     background: linear-gradient(to bottom, rgba(174, 194, 224, 0), rgba(174, 194, 224, .75));
+    opacity: calc(var(--o, .6) * var(--mz-wx-drop-far, .8));
+    transition: opacity 700ms var(--mz-ease);
     animation: mz-rain-fall calc(var(--dur, 1.4s) * var(--mz-wx-speed, 1)) linear infinite;
     animation-delay: var(--delay, 0s);
+}
+
+/* the near drops run on the near tier */
+.mz-wx-rain.mz-wx-near i {
+    opacity: calc(var(--o, .6) * var(--mz-wx-drop-near, .45));
 }
 
 @keyframes mz-rain-fall {
@@ -99,7 +104,12 @@
 }
 
 /* ---------- snow ---------- */
-/* flakes drift on sway waypoints and turn slowly as they come down */
+/* flakes drift on sway waypoints and turn slowly as they come down; the wind
+   leans the whole drift like the rain's curtain */
+.mz-wx-snow {
+    transform: rotate(var(--mz-wx-lean, 0deg)) scale(1.2);
+}
+
 .mz-wx-snow i {
     position: absolute;
     top: -8%;
@@ -107,18 +117,23 @@
     height: var(--size, 5px);
     border-radius: 50%;
     background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, .95), rgba(235, 242, 255, .55) 62%, rgba(235, 242, 255, 0) 100%);
+    opacity: calc(var(--o, .6) * var(--mz-wx-drop-far, .8));
+    transition: opacity 700ms var(--mz-ease);
     animation: mz-snow-fall calc(var(--dur, 9s) * var(--mz-wx-speed, 1)) linear infinite;
     animation-delay: var(--delay, 0s);
 }
 
+/* the near flakes run on the near tier */
+.mz-wx-snow.mz-wx-near i {
+    opacity: calc(var(--o, .6) * var(--mz-wx-drop-near, .45));
+}
+
 @keyframes mz-snow-fall {
-    from { transform: translate(0, -4vh) rotate(0deg); opacity: 0; }
-    8% { opacity: 1; }
+    from { transform: translate(0, -4vh) rotate(0deg); }
     25% { transform: translate(16px, 24vh) rotate(45deg); }
     50% { transform: translate(-10px, 52vh) rotate(90deg); }
     75% { transform: translate(14px, 80vh) rotate(135deg); }
-    92% { opacity: 1; }
-    to { transform: translate(-4px, 112vh) rotate(180deg); opacity: 0; }
+    to { transform: translate(-4px, 112vh) rotate(180deg); }
 }
 
 /* ---------- storm's lightning ---------- */

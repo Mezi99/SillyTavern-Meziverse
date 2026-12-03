@@ -44,7 +44,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.12.3';
+const VERSION = '2.12.4';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -1082,25 +1082,41 @@ function buildWeather() {
         target.appendChild(wrap);
     };
 
-    // rain: a leaning curtain of streaks at mixed depths - the second half
-    // sleeps until a storm wakes it
-    effect('mz-wx-rain', 60, particle => {
+    // rain: a leaning curtain of streaks in two depths - a far pass of thin
+    // slow drops behind a near pass of thick fast ones, so the fall reads
+    // deep. Intensity swells each pass in and out (see the css tiers)
+    effect('mz-wx-rain mz-wx-far', 60, particle => {
         particle.style.left = `${wxRand(-4, 104).toFixed(1)}%`;
-        particle.style.setProperty('--w', `${wxRand(1.2, 2.6).toFixed(1)}px`);
-        particle.style.setProperty('--len', `${wxRand(34, 72).toFixed(0)}px`);
-        particle.style.setProperty('--dur', `${wxRand(1, 2.1).toFixed(2)}s`);
+        particle.style.setProperty('--w', `${wxRand(1.1, 1.9).toFixed(1)}px`);
+        particle.style.setProperty('--len', `${wxRand(30, 60).toFixed(0)}px`);
+        particle.style.setProperty('--dur', `${wxRand(1.4, 2.4).toFixed(2)}s`);
         particle.style.setProperty('--delay', `-${wxRand(0, 2.4).toFixed(2)}s`);
-        particle.style.opacity = wxRand(0.3, 0.7).toFixed(2);
+        particle.style.setProperty('--o', wxRand(0.3, 0.55).toFixed(2));
+    });
+    effect('mz-wx-rain mz-wx-near', 40, particle => {
+        particle.style.left = `${wxRand(-4, 104).toFixed(1)}%`;
+        particle.style.setProperty('--w', `${wxRand(1.8, 3).toFixed(1)}px`);
+        particle.style.setProperty('--len', `${wxRand(55, 100).toFixed(0)}px`);
+        particle.style.setProperty('--dur', `${wxRand(0.85, 1.5).toFixed(2)}s`);
+        particle.style.setProperty('--delay', `-${wxRand(0, 2).toFixed(2)}s`);
+        particle.style.setProperty('--o', wxRand(0.45, 0.8).toFixed(2));
     });
 
-    // snow: flakes in three sizes, each on its own sway - the second batch
-    // sleeps until a blizzard wakes it
-    effect('mz-wx-snow', 36, particle => {
+    // snow: flakes in two depths, each on its own sway - big slow flakes
+    // near the eye, small ones drifting far behind
+    effect('mz-wx-snow mz-wx-far', 30, particle => {
         particle.style.left = `${wxRand(-2, 102).toFixed(1)}%`;
-        particle.style.setProperty('--size', `${wxRand(3, 7).toFixed(1)}px`);
-        particle.style.setProperty('--dur', `${wxRand(7, 15).toFixed(1)}s`);
-        particle.style.setProperty('--delay', `-${wxRand(0, 12).toFixed(1)}s`);
-        particle.style.opacity = wxRand(0.35, 0.85).toFixed(2);
+        particle.style.setProperty('--size', `${wxRand(2, 3.5).toFixed(1)}px`);
+        particle.style.setProperty('--dur', `${wxRand(11, 18).toFixed(1)}s`);
+        particle.style.setProperty('--delay', `-${wxRand(0, 14).toFixed(1)}s`);
+        particle.style.setProperty('--o', wxRand(0.3, 0.6).toFixed(2));
+    });
+    effect('mz-wx-snow mz-wx-near', 24, particle => {
+        particle.style.left = `${wxRand(-2, 102).toFixed(1)}%`;
+        particle.style.setProperty('--size', `${wxRand(4.5, 7).toFixed(1)}px`);
+        particle.style.setProperty('--dur', `${wxRand(7, 11).toFixed(1)}s`);
+        particle.style.setProperty('--delay', `-${wxRand(0, 10).toFixed(1)}s`);
+        particle.style.setProperty('--o', wxRand(0.4, 0.8).toFixed(2));
     });
 
     // storm: two lightning sheets, their beat shaped in css
@@ -1271,14 +1287,7 @@ function buildWeatherV2(layer, lights) {
     };
     const many = (n, dress) => Array.from({ length: n }, () => dress(document.createElement('i')));
 
-    // rain: 60 -> 100 drops, splashes where it lands
-    const rain = layer.querySelector('.mz-wx-rain');
-    for (let i = rain ? rain.childElementCount : 100; i < 100; i += 1) {
-        const p = document.createElement('i');
-        p.style.left = `${R(-4, 104).toFixed(1)}%`;
-        p.style.opacity = R(.45, .9).toFixed(2);
-        rain.appendChild(set(p, { w: `${R(1.4, 3).toFixed(1)}px`, len: `${R(40, 95).toFixed(0)}px`, dur: `${R(.9, 1.9).toFixed(2)}s`, delay: `-${R(0, 2.4).toFixed(2)}s` }));
-    }
+    // splashes where the rain lands
     layer.appendChild(el('mz-wx mz-wx-splash', many(12, i => set(i, { x: `${R(4, 96).toFixed(1)}%`, y: `${R(76, 96).toFixed(1)}%`, w: `${R(18, 44).toFixed(0)}px`, dur: `${R(.8, 1.4).toFixed(2)}s`, delay: `-${R(0, 1.4).toFixed(2)}s` }))));
 
     // clear sky: stars and a horizon glow
@@ -1586,6 +1595,11 @@ function applyWeather(record) {
     if (hour !== null) frame.dataset.mzPart = daypart(hour);
     else delete frame.dataset.mzPart;
 
+    // the wind's lean on the fall: extra curtain rotation, in the curtain's
+    // own terms (positive leans the fall further down-left)
+    if (plan && plan.lean) frame.style.setProperty('--mz-wx-lean', `${plan.lean.toFixed(1)}deg`);
+    else frame.style.removeProperty('--mz-wx-lean');
+
     // heat and freeze: climate, so they compose with any weather - felt in a
     // room at 55% (data-mz-clim-room), blasted outdoors
     const clim = weatherFxOn() ? climatePlan(scene, loc) : null;
@@ -1599,8 +1613,9 @@ function applyWeather(record) {
     if (clim?.room) frame.dataset.mzClimRoom = '1';
     else delete frame.dataset.mzClimRoom;
 
-    // the weather outside is still the weather - drops running on the glass
-    const win = indoorFxOn() ? windowWeather(sky, loc) : '';
+    // the weather outside is still the weather - drops running on the glass.
+    // A buried room has no glass: no pane ever shows there
+    const win = indoorFxOn() ? windowWeather(sky, loc, scene?.placeFull || scene?.place) : '';
     if (win) frame.dataset.mzWin = win;
     else delete frame.dataset.mzWin;
 

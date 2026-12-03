@@ -19,6 +19,7 @@ import {
     indoorPlan,
     indoorSide,
     initials,
+    isBuriedPlace,
     isExpressionLabel,
     isUsableScene,
     locationTagValue,
@@ -40,6 +41,7 @@ import {
     weatherIntensity,
     weatherPlan,
     weatherTagValue,
+    windLean,
     windowWeather,
 } from '../src/scene.js';
 
@@ -285,13 +287,45 @@ test('weatherIntensity scales from the free-text weather', () => {
 
 test('weatherPlan gathers state, intensity and the hour of the light', () => {
     const scene = describeScene(tag('<scene date="Friday" time="19:12" weather="heavy rain" weatherTag="Storm" locationTag="Outdoor" />'));
-    assert.deepEqual(weatherPlan(scene), { state: 'storm', intensity: 'heavy', hour: 19 });
+    assert.deepEqual(weatherPlan(scene), { state: 'storm', intensity: 'heavy', hour: 19, lean: 0 });
 
     const sun = describeScene(tag('<scene date="Friday" time="9:00" weather="clear skies" weatherTag="Sunny" locationTag="Outdoor" />'));
-    assert.deepEqual(weatherPlan(sun), { state: 'sunny', intensity: 'med', hour: 9 });
+    assert.deepEqual(weatherPlan(sun), { state: 'sunny', intensity: 'med', hour: 9, lean: 0 });
 
     const indoors = describeScene(tag('<scene date="Friday" time="19:12" weather="heavy rain" weatherTag="Storm" locationTag="Indoor" />'));
     assert.equal(weatherPlan(indoors), null);
+
+    // and the wind's words lean the fall along with the plan
+    const gale = describeScene(tag('<scene date="Friday" time="9:00" weather="rain, from the west" weatherTag="Rain" locationTag="Outdoor" />'));
+    assert.ok(weatherPlan(gale).lean < 0, 'a west wind pushes the fall rightward');
+});
+
+test('windLean reads the wind words and leans the fall', () => {
+    // no wind words, no lean
+    assert.equal(windLean(''), 0);
+    assert.equal(windLean('Rain, 12\u00b0C'), 0);
+    assert.equal(windLean('Clear skies'), 0);
+
+    // strength words scale it; still air never leans
+    assert.ok(Math.abs(windLean('gusty rain')) >= Math.abs(windLean('breezy rain')));
+    assert.equal(windLean('calm, still air'), 0);
+    assert.equal(windLean('windless snow'), 0);
+
+    // direction speaks through sources and targets alike - and the signs
+    // are opposite (the degrees add to the curtain's own rotation, which
+    // leans the fall down-left)
+    assert.ok(windLean('rain, winds from the west') < 0, 'from the west blows rightward');
+    assert.ok(windLean('rain, winds from the east') > 0, 'from the east blows leftward');
+    assert.ok(windLean('rain blowing toward the east') < 0);
+    assert.ok(windLean('rain, drifting westward') > 0);
+    assert.ok(windLean('rain, westerly gusts') < 0);
+    assert.ok(Math.abs(windLean('strong wind from the northwest')) >= 8);
+    assert.equal(windLean('north wind'), 0, 'a north wind keeps the fall vertical');
+
+    // a blizzard is wind by definition, even with no wind words at all
+    assert.notEqual(windLean('', 'blizzard'), 0);
+    assert.notEqual(windLean('whiteout', 'blizzard'), 0);
+    assert.equal(windLean('', 'rain'), 0);
 });
 
 test('climateOf reads the tag first, then numbers, then words', () => {
@@ -351,6 +385,20 @@ test('windowWeather shows the outside only through an indoor window', () => {
     assert.equal(windowWeather('storm', 'indoor'), 'storm');
     assert.equal(windowWeather('', 'indoor'), '');
     assert.equal(windowWeather('sunny', 'indoor'), '');
+
+    // and a buried room has no glass to run on
+    assert.equal(windowWeather('rain', 'indoor', 'The keep | The Catacombs'), '');
+    assert.equal(windowWeather('rain', 'indoor', 'Flat 4B | Bedroom'), 'rain');
+});
+
+test('isBuriedPlace reads the room out of the name', () => {
+    assert.ok(isBuriedPlace('The keep | The Catacombs'));
+    assert.ok(isBuriedPlace('Crystal Caves'));
+    assert.ok(isBuriedPlace('Dungeon Cell 3'));
+    assert.ok(isBuriedPlace('the abandoned mines'));
+    assert.ok(!isBuriedPlace('Flat 4B | Bedroom'));
+    assert.ok(!isBuriedPlace('The kitchen'));
+    assert.ok(!isBuriedPlace(''));
 });
 
 test('roomEffect draws from the pool the hour allows', () => {

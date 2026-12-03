@@ -228,6 +228,58 @@ export function weatherIntensity(value) {
     return 'med';
 }
 
+/* The free text's wind words: how hard it blows, and from where. Like the
+   tone words above, they tune what already plays - never pick an effect. */
+const WIND_STRONG = ['hurricane', 'violent', 'gale', 'gust', 'strong', 'fierce', 'howling', 'bluster', 'whipping'];
+const WIND_MED = ['steady', 'breez', 'windy', 'crosswind', 'wind', 'blow', 'drift'];
+const WIND_STILL = ['still', 'calm', 'hushed', 'airless', 'windless', 'dead air'];
+
+/**
+ * The lean the falling curtain earns from the free text's wind words, in
+ * degrees to ADD to the rain curtain's rotation. The base look leans 11deg
+ * (the fall drifts down-left), so a wind blowing toward the right of the
+ * screen takes negative degrees and one blowing left takes positive. No wind
+ * words, no lean (0) - except a blizzard, which is wind by definition.
+ *
+ * @param {string} value the free-text weather field
+ * @param {string} [state] the effect state, for the blizzard fallback
+ * @returns {number} degrees, roughly -10..10
+ */
+export function windLean(value, state = '') {
+    const raw = text(value).toLowerCase();
+    if (!raw.trim()) return state === 'blizzard' ? 8 : 0;
+
+    const force = WIND_STRONG.some(word => raw.includes(word)) ? 10
+        : WIND_STILL.some(word => raw.includes(word)) ? 0
+            : WIND_MED.some(word => raw.includes(word)) ? 6 : 0;
+
+    // The drift: a source names where the wind comes FROM (from the west
+    // blows east); a target names where it blows TO (toward the west drifts
+    // left). The captures only take compass/direction words, so "blowing
+    // toward the east" never captures the word "toward". A "-ward" suffix
+    // speaks of the drift, anything else of the source.
+    const fromWord = w => /west/.test(w) ? 1 : /east/.test(w) ? -1 : 0;
+    const toWord = w => /east|right/.test(w) ? 1 : /west|left/.test(w) ? -1 : 0;
+
+    let drift = null;
+    const source = /\b(?:from|out of)\s+(?:the\s+)?([a-z]*(?:west|east|north|south)[a-z]*)\b/.exec(raw);
+    const target = /\b(?:toward|towards|to|blowing)\s+(?:the\s+)?([a-z]*(?:east|west)[a-z]*|left|right)\b/.exec(raw);
+    const tail = raw.replace(/^.*\b(?:from|out of)\s+(?:the\s+)?[a-z]+\b/, '');
+    const facing = /\b([a-z]*(?:west|east|north|south)[a-z]*|(?:left|right)ward)\b/.exec(tail);
+    if (source) drift = fromWord(source[1]);
+    else if (target) drift = toWord(target[1]);
+    else if (facing) drift = /ward$/.test(facing[1]) ? toWord(facing[1]) : fromWord(facing[1]);
+
+    // A named direction is a wind even without a strength word. Still air
+    // stays still whatever else the text says. A named north/south wind
+    // keeps the fall vertical.
+    if (drift !== null) return drift ? -drift * (force || 6) : 0;
+    // wind words but no direction: the wind pushes the fall the way it
+    // already leans (down-left). A blizzard is wind by definition.
+    if (force) return force;
+    return state === 'blizzard' ? 8 : 0;
+}
+
 /* ---------- climate: heat and freeze ----------
    The weatherTag carries four temperature states: Hot / Scorching /
    Freezing / Frigid. They are climate, not sky, so they compose: the
@@ -340,11 +392,11 @@ export function weatherEffect(scene) {
 }
 
 /**
- * The whole weather plan for a scene - what plays, how hard, and the hour
- * the light sits at - or null when nothing plays.
+ * The whole weather plan for a scene - what plays, how hard, the hour the
+ * light sits at and how the wind leans the fall - or null when nothing plays.
  *
  * @param {object|null} scene
- * @returns {{state:string, intensity:'light'|'med'|'heavy', hour:number|null}|null}
+ * @returns {{state:string, intensity:'light'|'med'|'heavy', hour:number|null, lean:number}|null}
  */
 export function weatherPlan(scene) {
     const state = weatherEffect(scene);
@@ -354,6 +406,7 @@ export function weatherPlan(scene) {
         state,
         intensity: weatherIntensity(scene?.weather),
         hour: Number.isFinite(scene?.hour) ? scene.hour : null,
+        lean: windLean(scene?.weather, state),
     };
 }
 
@@ -441,9 +494,28 @@ export const INDOOR_EFFECTS = ['candle', 'fireplace', 'window', 'dust', 'lamp'];
 /* The weather an indoor scene sees through its window. */
 const WINDOW_OF = { rain: 'rain', storm: 'storm', snow: 'snow', blizzard: 'snow', fog: 'fog' };
 
+/* Words that say the room is buried in the earth: no glass anywhere, so no
+   weather ever runs on a pane down here. Tokens, singularised, so "Caves"
+   and "the Catacombs" fold onto the words. */
+const BURIED_WORDS = ['cave', 'cavern', 'grotto', 'dungeon', 'cellar', 'catacomb', 'crypt', 'tunnel', 'sewer', 'mine', 'bunker', 'underground', 'undercroft', 'subway', 'barrow', 'tomb'];
+
+/**
+ * Whether a place name says the room is underground. A buried room has no
+ * window: the glass effects never show there. Only ever removes an effect,
+ * so a false alarm costs one pane of rain.
+ *
+ * @param {string} place
+ * @returns {boolean}
+ */
+export function isBuriedPlace(place) {
+    const tokens = text(place).toLowerCase().split(/[^a-z]+/).filter(Boolean);
+    return tokens.some(t => BURIED_WORDS.includes(t.replace(/s$/, '')));
+}
+
 /** The weather an indoor scene sees through its window, or ''. */
-export function windowWeather(weatherState, locationValue) {
-    return locationValue === 'indoor' ? (WINDOW_OF[weatherState] || '') : '';
+export function windowWeather(weatherState, locationValue, place = '') {
+    if (locationValue !== 'indoor' || isBuriedPlace(place)) return '';
+    return WINDOW_OF[weatherState] || '';
 }
 
 /* The room's mood follows the hour: day pours through the window, night
@@ -505,7 +577,7 @@ export function indoorEffect(scene) {
         indoorLight(scene?.hour),
         {
             cold: climateOf(scene)?.kind === 'freeze',
-            windowWx: !!windowWeather(skyStateOf(scene), 'indoor'),
+            windowWx: !!windowWeather(skyStateOf(scene), 'indoor', place),
         }
     );
 }

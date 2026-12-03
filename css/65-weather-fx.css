@@ -24,6 +24,18 @@
 #mz-root[data-mz-wx-gain="subtle"]      { --mz-wx-gain: .55; }
 #mz-root[data-mz-wx-gain="dramatic"]    { --mz-wx-gain: 1.5; }
 
+/* Registered number channels behind the colour triplets: a custom property
+   cannot transition on its own, but these can - so when the clock crosses a
+   band, the horizon glow and the room's window light SLIDE instead of
+   snapping. (The daypart tone triplets further down are the same idea, still
+   waiting for the outdoor effects to borrow them.) */
+@property --mz-sky-r { syntax: '<number>'; inherits: true; initial-value: 255; }
+@property --mz-sky-g { syntax: '<number>'; inherits: true; initial-value: 200; }
+@property --mz-sky-b { syntax: '<number>'; inherits: true; initial-value: 150; }
+@property --mz-wx-light-r { syntax: '<number>'; inherits: true; initial-value: 255; }
+@property --mz-wx-light-g { syntax: '<number>'; inherits: true; initial-value: 250; }
+@property --mz-wx-light-b { syntax: '<number>'; inherits: true; initial-value: 235; }
+
 /* time of day -> the tone every effect borrows. rgb triplets, so an effect
    can write rgba(var(--mz-wx-tone), a). */
 .mz-weather                              { --mz-wx-tone: 150, 170, 200; --mz-wx-lift: 1; }
@@ -101,15 +113,20 @@
     pointer-events: none;
     mix-blend-mode: screen;
 }
-/* it speaks the same variables as the weather layer */
+/* it speaks the same variables as the weather layer. The window light's
+   colour rides registered channels, so the hour's bands slide it; its alpha
+   multiplies opacities, which already transition where they are used */
 .mz-lights { --mz-wx-speed: 1; --mz-wx-alpha: .85; --mz-wx-side-x: 14%; --mz-wx-side-dir: 1;
-             --mz-wx-light-rgb: 255, 250, 235; --mz-wx-in-alpha: .8; --mz-wx-tone: 150, 170, 200; }
+             --mz-wx-light-r: 255; --mz-wx-light-g: 250; --mz-wx-light-b: 235;
+             --mz-wx-light-rgb: var(--mz-wx-light-r), var(--mz-wx-light-g), var(--mz-wx-light-b);
+             --mz-wx-in-alpha: .8; --mz-wx-tone: 150, 170, 200;
+             transition: --mz-wx-light-r 1600ms var(--mz-ease), --mz-wx-light-g 1600ms var(--mz-ease), --mz-wx-light-b 1600ms var(--mz-ease); }
 .mz-frame[data-mz-wx-int="light"] .mz-lights { --mz-wx-alpha: .55; }
 .mz-frame[data-mz-wx-int="heavy"] .mz-lights { --mz-wx-alpha: 1; }
 .mz-frame[data-mz-wx-side="right"] .mz-lights { --mz-wx-side-x: 86%; --mz-wx-side-dir: -1; }
-.mz-frame[data-mz-wx-light="morning"] .mz-lights { --mz-wx-light-rgb: 214, 231, 255; }
-.mz-frame[data-mz-wx-light="evening"] .mz-lights { --mz-wx-light-rgb: 255, 202, 148; }
-.mz-frame[data-mz-wx-light="night"]   .mz-lights { --mz-wx-light-rgb: 168, 194, 242; }
+.mz-frame[data-mz-wx-light="morning"] .mz-lights { --mz-wx-light-r: 214; --mz-wx-light-g: 231; --mz-wx-light-b: 255; }
+.mz-frame[data-mz-wx-light="evening"] .mz-lights { --mz-wx-light-r: 255; --mz-wx-light-g: 202; --mz-wx-light-b: 148; }
+.mz-frame[data-mz-wx-light="night"]   .mz-lights { --mz-wx-light-r: 168; --mz-wx-light-g: 194; --mz-wx-light-b: 242; }
 .mz-frame[data-mz-wx-light="day"]     .mz-lights { --mz-wx-in-alpha: .55; }
 .mz-frame[data-mz-wx-light="morning"] .mz-lights { --mz-wx-in-alpha: .7; }
 .mz-frame[data-mz-wx-light="evening"] .mz-lights { --mz-wx-in-alpha: .95; }
@@ -135,14 +152,21 @@
 .mz-frame[data-mz-wx-light="night"] .mz-wx-window { opacity: calc(var(--mz-wx-in-alpha, 1) * .6); }
 
 /* ---------- a clear sky: stars at night, a glow at the edges of the day ---------- */
-.mz-wx-sky { --mz-sky-rgb: 255, 200, 150; }
+/* The glow's colour lives on the glow itself (not on some .mz-wx-sky nobody
+   wears - that ghost left the golden-hour glow with no colour at all) and
+   rides registered channels, so dawn -> golden -> dusk slides the hue. */
+.mz-wx-horizon {
+    --mz-sky-r: 255; --mz-sky-g: 200; --mz-sky-b: 150;
+    --mz-sky-rgb: var(--mz-sky-r), var(--mz-sky-g), var(--mz-sky-b);
+    transition: opacity 700ms var(--mz-ease), --mz-sky-r 1600ms var(--mz-ease), --mz-sky-g 1600ms var(--mz-ease), --mz-sky-b 1600ms var(--mz-ease);
+}
 .mz-frame[data-mz-wx="clear"][data-mz-part="night"] .mz-wx-stars,
 .mz-frame[data-mz-wx="clear"][data-mz-part="dusk"] .mz-wx-stars { opacity: calc(var(--mz-wx-gain) * .9); }
 .mz-frame[data-mz-wx="clear"][data-mz-part="dawn"] .mz-wx-horizon,
 .mz-frame[data-mz-wx="clear"][data-mz-part="golden"] .mz-wx-horizon,
 .mz-frame[data-mz-wx="clear"][data-mz-part="dusk"] .mz-wx-horizon { opacity: calc(var(--mz-wx-gain) * .9); }
-.mz-frame[data-mz-part="dawn"]   .mz-wx-horizon { --mz-sky-rgb: 255, 196, 170; }
-.mz-frame[data-mz-part="dusk"]   .mz-wx-horizon { --mz-sky-rgb: 214, 150, 190; }
+.mz-frame[data-mz-part="dawn"]   .mz-wx-horizon { --mz-sky-r: 255; --mz-sky-g: 196; --mz-sky-b: 170; }
+.mz-frame[data-mz-part="dusk"]   .mz-wx-horizon { --mz-sky-r: 214; --mz-sky-g: 150; --mz-sky-b: 190; }
 
 .mz-wx-stars i {
     position: absolute;
@@ -617,3 +641,18 @@
    ====================================================================== */
 .mz-frame[data-mz-wx-light="night"] .mz-wx-window { opacity: 0; }
 .mz-frame[data-mz-wx-light="night"][data-mz-wx="window"] .mz-wx-window { opacity: calc(var(--mz-wx-in-alpha, .8) * .6); }
+
+/* ---------- still weather (echoing 60-weather.css) ----------
+   Reduced motion - the setting or the system - freezes the band colours
+   too: the hour snaps instead of sliding. */
+@media (prefers-reduced-motion: reduce) {
+    .mz-wx-horizon,
+    .mz-lights {
+        transition-duration: 0s;
+    }
+}
+
+#mz-root[data-mz-motion="reduced"] .mz-wx-horizon,
+#mz-root[data-mz-motion="reduced"] .mz-lights {
+    transition-duration: 0s;
+}

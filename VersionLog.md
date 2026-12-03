@@ -1,5 +1,18 @@
 # Meziverse — version log
 
+## 2.12.4 - 2026-12-03
+
+The weather falls in depth now, the wind leans it, and two glitches die. No new tags, no new settings: everything rides the free-text weather and the place names we already read.
+
+### Depth, swell and wind
+- Rain and snow fall in **two depths**: a thin slow far pass behind a thick fast near one. Intensity swells each pass through opacity tiers - every drop is always on stage, so `light` -> `med` -> `heavy` (or a storm arriving) reads as a rise, never a pop of appearing particles. Storm and blizzard still run full, and nothing slows the downpour.
+- The free text's **wind words** lean the fall (`windLean` in `scene.js`): strength words (gust, gale, breezy...) set the lean, direction words its sign ("from the west" pushes the fall rightward, "toward the east" likewise, "westerly" speaks of the source and "westward" of the drift). A named direction counts as wind even with no strength word; a north/south wind keeps the fall vertical; no wind words at all means the curtain keeps its old slant - and a blizzard leans regardless. The lean rides `--mz-wx-lean` and adds to the curtain's own 11deg.
+
+### Two fixes in the same glass
+- **The golden-hour horizon glow never rendered.** Its colour base lived on a `.mz-wx-sky` class no element ever wore, so at golden hour the `var(--mz-sky-rgb)` had no value and the glow fell flat. The colour now lives on the glow itself, and - like the window shaft's light colour - rides registered `@property` number channels, so the clock's bands slide the hue across the hour instead of snapping it. Reduced motion freezes the slide.
+- **A buried room has no glass.** A cave, dungeon, catacomb, tunnel, mine and friends (`isBuriedPlace`, read from the place name's tokens) never shows rain running on a window pane.
+- `manifest.json` and the top-bar version both read 2.12.4; the synthetic suite stands at 416 tests. Landed on `Background_Module`.
+
 ## 2.12.3 - 2026-12-03
 
 The prompt words move into their own file, and the old prompt generations are buried. Structure only: nothing a user sees changes.
