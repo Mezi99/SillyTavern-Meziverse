@@ -10,7 +10,7 @@ The prompt words move into their own file, and the old prompt generations are bu
 
 ### The old defaults are gone
 - The superseded prompt generations - the watcher's `LEGACY_*`, `PRIOR_*` and `PRE_PROSE_*` cores (three generations of two hands plus the transport twins) and the DJ's `LEGACY_DEFAULT_DJ_PROMPT` / `PRIOR_DEFAULT_DJ_PROMPT` - are deleted, along with the `PROMPT_DEFAULT_REFRESH` migration table in `settings.js` that was their only reason to exist. The extension has no users in the wild, so no saved copy needs to follow a default forward; hand-edited cores are the user's own and still never touched.
-- `manifest.json` and the top-bar version both read 2.12.3; the synthetic suite stands at 414 tests (one migration test retired with the migration). Landed on `Background_Module`.
+- `manifest.json` and the top-bar version both read 2.12.3; the synthetic suite stands at 414 tests (one migration test retired with the migration). Landed on `main` from `Background_Module`.
 
 ## 2.12.2 - 2026-12-02
 
