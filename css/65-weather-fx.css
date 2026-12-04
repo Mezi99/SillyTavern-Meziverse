@@ -26,39 +26,46 @@
 
 /* Registered number channels behind the colour triplets: a custom property
    cannot transition on its own, but these can - so when the clock crosses a
-   band, the horizon glow and the room's window light SLIDE instead of
-   snapping. (The daypart tone triplets further down are the same idea, still
-   waiting for the outdoor effects to borrow them.) */
+   band, the horizon glow, the room's window light and the effects' tone
+   SLIDE instead of snapping. */
 @property --mz-sky-r { syntax: '<number>'; inherits: true; initial-value: 255; }
 @property --mz-sky-g { syntax: '<number>'; inherits: true; initial-value: 200; }
 @property --mz-sky-b { syntax: '<number>'; inherits: true; initial-value: 150; }
 @property --mz-wx-light-r { syntax: '<number>'; inherits: true; initial-value: 255; }
 @property --mz-wx-light-g { syntax: '<number>'; inherits: true; initial-value: 250; }
 @property --mz-wx-light-b { syntax: '<number>'; inherits: true; initial-value: 235; }
+@property --mz-tone-r { syntax: '<number>'; inherits: true; initial-value: 150; }
+@property --mz-tone-g { syntax: '<number>'; inherits: true; initial-value: 170; }
+@property --mz-tone-b { syntax: '<number>'; inherits: true; initial-value: 200; }
 
-/* time of day -> the tone every effect borrows. rgb triplets, so an effect
-   can write rgba(var(--mz-wx-tone), a). */
-.mz-weather                              { --mz-wx-tone: 150, 170, 200; --mz-wx-lift: 1; }
-.mz-frame[data-mz-part="dawn"]   .mz-weather { --mz-wx-tone: 196, 168, 190; --mz-wx-lift: .95; }
-.mz-frame[data-mz-part="golden"] .mz-weather { --mz-wx-tone: 214, 176, 140; --mz-wx-lift: .95; }
-.mz-frame[data-mz-part="dusk"]   .mz-weather { --mz-wx-tone: 150, 128, 178; --mz-wx-lift: .8; }
-.mz-frame[data-mz-part="night"]  .mz-weather { --mz-wx-tone: 92, 112, 168;  --mz-wx-lift: .7; }
+/* time of day -> the tone every outdoor effect borrows, now LIVE: the
+   bright-water family (rain, splash, snow, fog, wind motes) wears the hour
+   through it. The channels are registered, so the bands slide the colour
+   across the hour instead of snapping it; --mz-wx-tone stays an rgb triplet
+   (rgba(var(--mz-wx-tone), a)), and --mz-wx-ink is the family's lightened
+   ink (half white) for effects that must stay bright. The lights layer
+   never borrows it - those effects ADD their own light. */
+.mz-weather {
+    --mz-tone-r: 150; --mz-tone-g: 170; --mz-tone-b: 200;
+    --mz-wx-tone: var(--mz-tone-r), var(--mz-tone-g), var(--mz-tone-b);
+    --mz-wx-ink: color-mix(in srgb, rgb(var(--mz-wx-tone)) 50%, white);
+    transition: --mz-tone-r 1600ms var(--mz-ease), --mz-tone-g 1600ms var(--mz-ease), --mz-tone-b 1600ms var(--mz-ease);
+}
+.mz-frame[data-mz-part="dawn"]   .mz-weather { --mz-tone-r: 196; --mz-tone-g: 168; --mz-tone-b: 190; }
+.mz-frame[data-mz-part="golden"] .mz-weather { --mz-tone-r: 214; --mz-tone-g: 176; --mz-tone-b: 140; }
+.mz-frame[data-mz-part="dusk"]   .mz-weather { --mz-tone-r: 150; --mz-tone-g: 128; --mz-tone-b: 178; }
+.mz-frame[data-mz-part="night"]  .mz-weather { --mz-tone-r: 92;  --mz-tone-g: 112; --mz-tone-b: 168; }
 
 /* ---------- rain, louder ---------- */
 .mz-wx-rain i {
-    background: linear-gradient(to bottom, rgba(205, 224, 248, 0), rgba(214, 230, 252, .95));
-    box-shadow: 0 0 3px rgba(190, 215, 250, .35);
+    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--mz-wx-ink) 95%, transparent));
+    box-shadow: 0 0 3px color-mix(in srgb, var(--mz-wx-ink) 35%, transparent);
 }
-/* more drops wake: the reserve now starts at 61, light weather keeps 28 */
-.mz-wx-rain i:nth-child(n+35) { display: block; }
-.mz-wx-rain i:nth-child(n+61) { display: none; }
-.mz-frame[data-mz-wx="storm"] .mz-wx-rain i:nth-child(n+61) { display: block; }
-.mz-frame[data-mz-wx-int="light"] .mz-wx-rain i:nth-child(n+35) { display: none; }
 
-/* snow: bigger, brighter */
+/* snow: bigger, brighter - the glow wears the hour through the family ink */
 .mz-wx-snow i {
-    background: radial-gradient(circle at 40% 40%, #fff, rgba(240, 247, 255, .85) 58%, rgba(240, 247, 255, 0) 100%);
-    box-shadow: 0 0 4px 1px rgba(90, 120, 175, .35);
+    background: radial-gradient(circle at 40% 40%, #fff, color-mix(in srgb, var(--mz-wx-ink) 85%, transparent) 58%, transparent 100%);
+    box-shadow: 0 0 4px 1px color-mix(in srgb, var(--mz-wx-ink) 35%, transparent);
 }
 .mz-wx-snow i { transform-origin: center; }
 
@@ -71,7 +78,7 @@
     height: calc(var(--w, 26px) * .28);
     margin-left: calc(var(--w, 26px) * -.5);
     border-radius: 50%;
-    border: 1px solid rgba(214, 230, 252, .7);
+    border: 1px solid color-mix(in srgb, var(--mz-wx-ink) 70%, transparent);
     opacity: 0;
     animation: mz-splash var(--dur, 1.1s) ease-out infinite;
     animation-delay: var(--delay, 0s);
@@ -92,11 +99,11 @@
         linear-gradient(180deg, rgba(214, 229, 255, .9), rgba(190, 212, 255, .55) 60%, rgba(190, 212, 255, .25));
 }
 
-/* fog: denser */
+/* fog: denser - the family ink again, fog stays bright through it */
 .mz-wx-fog i {
     background:
-        radial-gradient(ellipse 62% 45% at 28% 58%, rgba(226, 233, 244, .75), transparent 70%),
-        radial-gradient(ellipse 52% 38% at 74% 40%, rgba(214, 224, 238, .65), transparent 72%);
+        radial-gradient(ellipse 62% 45% at 28% 58%, color-mix(in srgb, var(--mz-wx-ink) 75%, transparent), transparent 70%),
+        radial-gradient(ellipse 52% 38% at 74% 40%, color-mix(in srgb, var(--mz-wx-ink) 65%, transparent), transparent 72%);
 }
 
 /* ---------- light that adds light ----------
@@ -119,7 +126,7 @@
 .mz-lights { --mz-wx-speed: 1; --mz-wx-alpha: .85; --mz-wx-side-x: 14%; --mz-wx-side-dir: 1;
              --mz-wx-light-r: 255; --mz-wx-light-g: 250; --mz-wx-light-b: 235;
              --mz-wx-light-rgb: var(--mz-wx-light-r), var(--mz-wx-light-g), var(--mz-wx-light-b);
-             --mz-wx-in-alpha: .8; --mz-wx-tone: 150, 170, 200;
+             --mz-wx-in-alpha: .8;
              transition: --mz-wx-light-r 1600ms var(--mz-ease), --mz-wx-light-g 1600ms var(--mz-ease), --mz-wx-light-b 1600ms var(--mz-ease); }
 .mz-frame[data-mz-wx-int="light"] .mz-lights { --mz-wx-alpha: .55; }
 .mz-frame[data-mz-wx-int="heavy"] .mz-lights { --mz-wx-alpha: 1; }
@@ -133,10 +140,6 @@
 .mz-frame[data-mz-wx-light="night"]   .mz-lights { --mz-wx-in-alpha: 1; }
 .mz-frame[data-mz-wx-night="1"] .mz-lights .mz-wx-sun { --mz-wx-sun-rgb: 186, 205, 245; }
 .mz-frame.is-memory .mz-lights { opacity: 0; transition: opacity 500ms var(--mz-ease); }
-.mz-frame[data-mz-part="dawn"]   .mz-lights { --mz-wx-tone: 196, 168, 190; }
-.mz-frame[data-mz-part="golden"] .mz-lights { --mz-wx-tone: 214, 176, 140; }
-.mz-frame[data-mz-part="dusk"]   .mz-lights { --mz-wx-tone: 150, 128, 178; }
-.mz-frame[data-mz-part="night"]  .mz-lights { --mz-wx-tone: 92, 112, 168; }
 .mz-lights i { animation-play-state: inherit; }
 
 .mz-wx-candle i:nth-child(1)  { background: radial-gradient(circle at center, rgba(255, 206, 120, .85), rgba(255, 170, 70, .28) 42%, transparent 70%); }
@@ -646,12 +649,14 @@
    Reduced motion - the setting or the system - freezes the band colours
    too: the hour snaps instead of sliding. */
 @media (prefers-reduced-motion: reduce) {
+    .mz-weather,
     .mz-wx-horizon,
     .mz-lights {
         transition-duration: 0s;
     }
 }
 
+#mz-root[data-mz-motion="reduced"] .mz-weather,
 #mz-root[data-mz-motion="reduced"] .mz-wx-horizon,
 #mz-root[data-mz-motion="reduced"] .mz-lights {
     transition-duration: 0s;

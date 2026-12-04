@@ -1,5 +1,17 @@
 # Meziverse — version log
 
+## 2.12.5 - 2026-12-04
+
+The effects wear the story's light at last. The daypart tone - five band colours that had sat defined-but-unused since the v2 prototype - is wired into the outdoor family, and the one var nobody ever read is gone.
+
+### The tone is live
+- `--mz-wx-tone` now feeds every effect that belongs to the open air: rain streaks (both depths) and their glow, splash marks, snow glints, fog banks, the wind's streaks and motes, and the overcast cloud-shadows (the tone crushed toward black, its lit fringe a half-white ink, `--mz-wx-ink`). Day barely changes; golden hour warms the rain; dusk violet and midnight blue arrive with the clock - and because the channels are registered `@property` numbers, the bands **slide** the colour across the hour instead of snapping it. Verified in a real browser: the recipes resolve and the cross-fade interpolates.
+- The lights layer deliberately never borrows the tone - candlelight, hearth, lamp, sun and stars ADD their own light - so its four dead band copies went with `--mz-wx-lift`, which never had a consumer either.
+- A stale v2-era block that hid rain drops by `nth-child` on intensity changes (defeating the 2.12.4 swell) was found and removed: every drop stays on stage, only opacity tiers move.
+
+### Housekeeping
+- `manifest.json` and the top-bar version both read 2.12.5; the synthetic suite stands at 416 tests (CSS-only change). Landed on `Background_Module`.
+
 ## 2.12.4 - 2026-12-03
 
 The weather falls in depth now, the wind leans it, and two glitches die. No new tags, no new settings: everything rides the free-text weather and the place names we already read.

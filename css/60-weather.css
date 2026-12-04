@@ -86,7 +86,7 @@
     width: var(--w, 2px);
     height: calc(var(--len, 48px) * var(--mz-wx-len, 1));
     border-radius: 0 0 2px 2px;
-    background: linear-gradient(to bottom, rgba(174, 194, 224, 0), rgba(174, 194, 224, .75));
+    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--mz-wx-ink) 75%, transparent));
     opacity: calc(var(--o, .6) * var(--mz-wx-drop-far, .8));
     transition: opacity 700ms var(--mz-ease);
     animation: mz-rain-fall calc(var(--dur, 1.4s) * var(--mz-wx-speed, 1)) linear infinite;
@@ -116,7 +116,7 @@
     width: var(--size, 5px);
     height: var(--size, 5px);
     border-radius: 50%;
-    background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, .95), rgba(235, 242, 255, .55) 62%, rgba(235, 242, 255, 0) 100%);
+    background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, .95), color-mix(in srgb, var(--mz-wx-ink) 55%, transparent) 62%, transparent 100%);
     opacity: calc(var(--o, .6) * var(--mz-wx-drop-far, .8));
     transition: opacity 700ms var(--mz-ease);
     animation: mz-snow-fall calc(var(--dur, 9s) * var(--mz-wx-speed, 1)) linear infinite;
@@ -173,8 +173,8 @@
     position: absolute;
     inset: -25% -20%;
     background:
-        radial-gradient(ellipse 62% 45% at 28% 58%, rgba(222, 230, 242, .5), transparent 70%),
-        radial-gradient(ellipse 52% 38% at 74% 40%, rgba(210, 220, 236, .42), transparent 72%);
+        radial-gradient(ellipse 62% 45% at 28% 58%, color-mix(in srgb, var(--mz-wx-ink) 50%, transparent), transparent 70%),
+        radial-gradient(ellipse 52% 38% at 74% 40%, color-mix(in srgb, var(--mz-wx-ink) 42%, transparent), transparent 72%);
     animation: mz-fog-drift 40s ease-in-out infinite alternate;
 }
 
@@ -320,26 +320,28 @@
 
 /* ---------- overcast ---------- */
 /* cloud you notice, built as SHADOWS: dark masses crossing the scene with
-   only a whisper of lit fringe. A bright day gets visibly grey; a night
-   stays night - the night hours cool the shadows and kill the fringe. */
+   only a whisper of lit fringe - both from the hour's tone now. The cloud
+   is the tone crushed toward black, the fringe the family ink; night
+   crushes both, the fringe nearly dying with the sky. A bright day gets
+   visibly grey; a night stays night. */
 .mz-wx-overcast {
-    --mz-wx-cloud: 26, 32, 46;
-    --mz-wx-fringe: 196, 208, 226;
-    background: linear-gradient(180deg, rgba(var(--mz-wx-cloud), .18), rgba(var(--mz-wx-cloud), .1) 55%, rgba(var(--mz-wx-cloud), .16));
+    --mz-wx-cloud: color-mix(in srgb, rgb(var(--mz-wx-tone)) 16%, black);
+    --mz-wx-fringe: var(--mz-wx-ink);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--mz-wx-cloud) 18%, transparent), color-mix(in srgb, var(--mz-wx-cloud) 10%, transparent) 55%, color-mix(in srgb, var(--mz-wx-cloud) 16%, transparent));
 }
 
 .mz-frame[data-mz-wx-night="1"] .mz-wx-overcast {
-    --mz-wx-cloud: 8, 12, 22;
-    --mz-wx-fringe: 60, 72, 96;
+    --mz-wx-cloud: color-mix(in srgb, rgb(var(--mz-wx-tone)) 8%, black);
+    --mz-wx-fringe: color-mix(in srgb, rgb(var(--mz-wx-tone)) 55%, black);
 }
 
 .mz-wx-overcast i {
     position: absolute;
     inset: -30% -40%;
     background:
-        radial-gradient(ellipse 42% 26% at 22% 34%, rgba(var(--mz-wx-cloud), .38), transparent 70%),
-        radial-gradient(ellipse 36% 22% at 62% 26%, rgba(var(--mz-wx-fringe), .1), transparent 72%),
-        radial-gradient(ellipse 46% 26% at 84% 48%, rgba(var(--mz-wx-cloud), .34), transparent 70%);
+        radial-gradient(ellipse 42% 26% at 22% 34%, color-mix(in srgb, var(--mz-wx-cloud) 38%, transparent), transparent 70%),
+        radial-gradient(ellipse 36% 22% at 62% 26%, color-mix(in srgb, var(--mz-wx-fringe) 10%, transparent), transparent 72%),
+        radial-gradient(ellipse 46% 26% at 84% 48%, color-mix(in srgb, var(--mz-wx-cloud) 34%, transparent), transparent 70%);
     animation: mz-cloud-drift 48s ease-in-out infinite alternate;
 }
 
@@ -375,7 +377,7 @@
     top: var(--y, 30%);
     width: var(--len, 90px);
     height: 1.5px;
-    background: linear-gradient(90deg, transparent, rgba(214, 224, 240, .5), transparent);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--mz-wx-ink) 50%, transparent), transparent);
     transform: skewX(-18deg);
     animation: mz-wind-blow var(--dur, 2.6s) linear infinite;
 }
@@ -415,7 +417,7 @@
     width: var(--size, 3px);
     height: var(--size, 3px);
     border-radius: 50%;
-    background: rgba(224, 216, 198, .55);
+    background: color-mix(in srgb, var(--mz-wx-ink) 55%, transparent);
     animation: mz-mote-blow var(--dur, 5s) linear infinite;
 }
 
