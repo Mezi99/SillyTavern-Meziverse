@@ -11,7 +11,7 @@ import { castImages, castKey, currentChatId, imageSource, removeCastImage, say, 
 import { hueOf, initials } from './scene.js';
 import { icon } from './icons.js';
 import { notify } from './notify.js';
-import { avatarsOn, entryOn, modeOn } from './settings.js';
+import { avatarsOn, castVisibleOn, entryOn, modeOn, setCastVisible } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
 import { chooseLibraryFor, disengageLibraryFor, groupCastLive, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
 import { imageFileName, prepareImage } from './imageprep.js';
@@ -37,6 +37,8 @@ let lastTells = [];
 let busyName = '';
 let busyChat = null;
 let pending = null;
+// Where the strip was scrolled before the mask hid it, for the encore.
+let savedScroll = 0;
 
 // The one thought bubble: its element on the frame, whose thought it
 // carries, and the ledger's thoughts by avatar.
@@ -72,8 +74,18 @@ export function mountCast(element) {
     glyph.setAttribute('aria-label', 'Character Library');
     glyph.append(icon('mz-i-library'));
 
-    host.append(track, glyph, picker);
+    // The theatre mask left of the door: the strip's own visibility. It
+    // hides the avatars and every button riding them and nothing else -
+    // the faces keep working behind the curtain.
+    const mask = document.createElement('button');
+    mask.type = 'button';
+    mask.className = 'mz-cast-mask';
+    mask.dataset.mzCastMask = '';
+    mask.append(icon('mz-i-mask'));
+
+    host.append(track, glyph, mask, picker);
     host.hidden = true;
+    paintMask();
 
     host.addEventListener('click', onClick);
     picker.addEventListener('change', onFileChosen);
@@ -161,7 +173,10 @@ export function renderCast(scene) {
     }
 
     track.replaceChildren(fragment);
-    if (resetScroll) track.scrollLeft = 0;
+    if (resetScroll) {
+        track.scrollLeft = 0;
+        savedScroll = 0;
+    }
 
     applyThoughts();
     applyTells();
@@ -468,6 +483,43 @@ export function refreshCastSizing() {
     host.classList.toggle('is-scroll', track.scrollWidth > track.clientWidth + 1);
 }
 
+/* ---------- the strip's visibility (the mask) ---------- */
+
+/**
+ * The mask's press: the avatars and every button riding them step out of
+ * sight - the chooser and the thought bubble shut with them - while the
+ * door and the mask stay. Nothing underneath is switched off: the faces
+ * keep working, and the track's scroll spot is kept for the encore.
+ */
+function applyCastVisibility() {
+    if (!host || !track) return;
+
+    const hidden = !castVisibleOn();
+    if (hidden && !host.classList.contains('is-cast-hidden')) {
+        savedScroll = track.scrollLeft;
+        closeChooser();
+        closeThought();
+    }
+
+    host.classList.toggle('is-cast-hidden', hidden);
+    paintMask();
+
+    if (!hidden && !host.hidden) {
+        track.scrollLeft = savedScroll;
+        refreshCastSizing();
+        requestAnimationFrame(refreshCastSizing);
+    }
+}
+
+/** The mask's face: the one thing its press will do. */
+function paintMask() {
+    const mask = host?.querySelector('[data-mz-cast-mask]');
+    if (!mask) return;
+
+    mask.title = castVisibleOn() ? 'Hide Avatar Strip' : 'Show Avatar Strip';
+    mask.setAttribute('aria-label', mask.title);
+}
+
 /* ---------- building one poster ---------- */
 
 function poster(name, path) {
@@ -772,6 +824,14 @@ function onClick(event) {
     if (glyph) {
         event.preventDefault();
         openLibrary();
+        return;
+    }
+
+    const mask = event.target.closest('[data-mz-cast-mask]');
+    if (mask) {
+        event.preventDefault();
+        setCastVisible(!castVisibleOn());
+        applyCastVisibility();
         return;
     }
 

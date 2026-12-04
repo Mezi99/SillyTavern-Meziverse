@@ -839,6 +839,12 @@
     -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
 }
 
+/* the mask's press: the avatars and their buttons step out - the two
+   corner doors stay put */
+.mz-cast.is-cast-hidden .mz-cast-track {
+    display: none;
+}
+
 .mz-cast .mz-port {
     pointer-events: auto;
     height: var(--mz-port-h);
