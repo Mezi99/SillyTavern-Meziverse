@@ -10,7 +10,7 @@ The effects wear the story's light at last. The daypart tone - five band colours
 - A stale v2-era block that hid rain drops by `nth-child` on intensity changes (defeating the 2.12.4 swell) was found and removed: every drop stays on stage, only opacity tiers move.
 
 ### Housekeeping
-- `manifest.json` and the top-bar version both read 2.12.5; the synthetic suite stands at 416 tests (CSS-only change). Landed on `Background_Module`.
+- `manifest.json` and the top-bar version both read 2.12.5; the synthetic suite stands at 416 tests (CSS-only change). Landed on `main` from `Background_Module`.
 
 ## 2.12.4 - 2026-12-03
 
