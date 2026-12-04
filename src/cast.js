@@ -11,7 +11,7 @@ import { castImages, castKey, currentChatId, imageSource, removeCastImage, say, 
 import { hueOf, initials } from './scene.js';
 import { icon } from './icons.js';
 import { notify } from './notify.js';
-import { avatarsOn, castVisibleOn, entryOn, modeOn, setCastVisible } from './settings.js';
+import { avatarsOn, castVisibleOn, entryOn, modeOn, setCastVisible, settings } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
 import { chooseLibraryFor, closeLibrary, disengageLibraryFor, groupCastLive, isLibraryOpen, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
 import { imageFileName, prepareImage } from './imageprep.js';
@@ -83,7 +83,25 @@ export function mountCast(element) {
     mask.dataset.mzCastMask = '';
     mask.append(icon('mz-i-mask'));
 
-    host.append(track, glyph, mask, picker);
+    // Two arrows walk the strip when the row runs past the screen -
+    // shown only then, and never while the avatars are behind the mask.
+    const prev = document.createElement('button');
+    prev.type = 'button';
+    prev.className = 'mz-cast-arrow is-prev';
+    prev.dataset.mzCastArrow = '-1';
+    prev.title = 'Scroll avatars left';
+    prev.setAttribute('aria-label', 'Scroll avatars left');
+    prev.append(icon('mz-i-prev'));
+
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'mz-cast-arrow is-next';
+    next.dataset.mzCastArrow = '1';
+    next.title = 'Scroll avatars right';
+    next.setAttribute('aria-label', 'Scroll avatars right');
+    next.append(icon('mz-i-next'));
+
+    host.append(track, prev, next, glyph, mask, picker);
     host.hidden = true;
     paintMask();
 
@@ -111,7 +129,10 @@ export function mountCast(element) {
     (host.closest('.mz-frame') || host.parentElement).append(thoughtPop);
     registerFloat(closeThought);
 
-    track.addEventListener('scroll', () => closeThought(), { passive: true });
+    track.addEventListener('scroll', () => {
+        closeThought();
+        paintArrows();
+    }, { passive: true });
 
     // The library window owns the stage elsewhere; a library change just
     // redraws the strip, so posters pick up their portraits and buttons.
@@ -478,9 +499,12 @@ export function refreshCastSizing() {
         : ceiling;
 
     const height = Math.max(floor, Math.min(ceiling, fromHeight, fromWidth));
-    track.style.setProperty('--mz-port-h', `${Math.round(height)}px`);
+    // On the host, not the track: the arrows read it too, to stand at the
+    // posters' eye line.
+    host.style.setProperty('--mz-port-h', `${Math.round(height)}px`);
 
     host.classList.toggle('is-scroll', track.scrollWidth > track.clientWidth + 1);
+    paintArrows();
 }
 
 /* ---------- the strip's visibility (the mask) ---------- */
@@ -518,6 +542,43 @@ function paintMask() {
 
     mask.title = castVisibleOn() ? 'Hide Avatar Strip' : 'Show Avatar Strip';
     mask.setAttribute('aria-label', mask.title);
+}
+
+/* ---------- the strip's walk (the arrows) ---------- */
+
+/**
+ * The arrows' state: the CSS shows them only while the row overflows
+ * (is-scroll), and each one dims out at the end it would walk into.
+ */
+function paintArrows() {
+    if (!host || !track) return;
+
+    const end = Math.max(0, track.scrollWidth - track.clientWidth);
+    const prev = host.querySelector('.mz-cast-arrow.is-prev');
+    const next = host.querySelector('.mz-cast-arrow.is-next');
+
+    if (prev) {
+        const atStart = track.scrollLeft <= 1;
+        prev.disabled = atStart;
+        prev.classList.toggle('is-off', atStart);
+    }
+    if (next) {
+        const atEnd = track.scrollLeft >= end - 1;
+        next.disabled = atEnd;
+        next.classList.toggle('is-off', atEnd);
+    }
+}
+
+/** Walks the strip one poster at a time, the arrow saying which way. */
+function walkCast(direction) {
+    if (!track || !direction) return;
+
+    const gap = number(getComputedStyle(track).columnGap) || 20;
+    const width = track.querySelector('.mz-port')?.getBoundingClientRect().width || track.clientWidth * 0.5;
+    track.scrollBy({
+        left: Math.sign(direction) * (width + gap),
+        behavior: settings().reducedMotion ? 'auto' : 'smooth',
+    });
 }
 
 /* ---------- building one poster ---------- */
@@ -835,6 +896,13 @@ function onClick(event) {
         event.preventDefault();
         setCastVisible(!castVisibleOn());
         applyCastVisibility();
+        return;
+    }
+
+    const arrow = event.target.closest('[data-mz-cast-arrow]');
+    if (arrow) {
+        event.preventDefault();
+        walkCast(Number(arrow.dataset.mzCastArrow) || 0);
         return;
     }
 

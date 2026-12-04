@@ -839,9 +839,49 @@
     -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
 }
 
+/* the walk: arrows at both ends while the row overflows - each one dims
+   out at the end it has reached */
+.mz-cast-arrow {
+    position: absolute;
+    z-index: 3;
+    bottom: calc(var(--mz-pane-h) + var(--mz-gutter) + var(--mz-port-h, 180px) / 2 - 15px);
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, .22);
+    border-radius: var(--mz-r-pill);
+    background: color-mix(in srgb, var(--mz-scrim-ink) 48%, transparent);
+    color: rgba(255, 255, 255, .82);
+    cursor: pointer;
+    pointer-events: auto;
+    opacity: 0;
+    transition: opacity var(--mz-dur) var(--mz-ease), background var(--mz-dur-fast), color var(--mz-dur-fast);
+}
+
+.mz-cast-arrow .ico { width: 14px; height: 14px; }
+.mz-cast-arrow.is-prev { left: 12px; }
+.mz-cast-arrow.is-next { right: 12px; }
+
+.mz-cast.is-scroll .mz-cast-arrow { opacity: .55; }
+.mz-cast.is-scroll .mz-cast-arrow.is-off { opacity: .18; cursor: default; }
+
+.mz-cast-arrow:hover:not(:disabled),
+.mz-cast-arrow:focus-visible {
+    opacity: 1;
+    background: color-mix(in srgb, var(--mz-scrim-ink) 72%, transparent);
+    color: #fff;
+}
+
+@media (hover: none) {
+    .mz-cast.is-scroll .mz-cast-arrow { opacity: .75; }
+}
+
 /* the mask's press: the avatars and their buttons step out - the two
-   corner doors stay put */
-.mz-cast.is-cast-hidden .mz-cast-track {
+   corner doors and the walk's arrows stay or go with them */
+.mz-cast.is-cast-hidden .mz-cast-track,
+.mz-cast.is-cast-hidden .mz-cast-arrow {
     display: none;
 }
 
