@@ -11,7 +11,7 @@ The weather falls in depth now, the wind leans it, and two glitches die. No new 
 ### Two fixes in the same glass
 - **The golden-hour horizon glow never rendered.** Its colour base lived on a `.mz-wx-sky` class no element ever wore, so at golden hour the `var(--mz-sky-rgb)` had no value and the glow fell flat. The colour now lives on the glow itself, and - like the window shaft's light colour - rides registered `@property` number channels, so the clock's bands slide the hue across the hour instead of snapping it. Reduced motion freezes the slide.
 - **A buried room has no glass.** A cave, dungeon, catacomb, tunnel, mine and friends (`isBuriedPlace`, read from the place name's tokens) never shows rain running on a window pane.
-- `manifest.json` and the top-bar version both read 2.12.4; the synthetic suite stands at 416 tests. Landed on `Background_Module`.
+- `manifest.json` and the top-bar version both read 2.12.4; the synthetic suite stands at 416 tests. Landed on `main` from `Background_Module`.
 
 ## 2.12.3 - 2026-12-03
 
