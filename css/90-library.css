@@ -5,12 +5,13 @@
    every colour rides semantics.
    ========================================================================== */
 
-/* ---------- the strip's door ---------- */
+/* ---------- the strip's door and mask ---------- */
 
 /* Over the character avatars - contained within the poster strip, never
    floating above it - anchored just above the pane line where the
    posters stand. */
-.mz-cast-lib {
+.mz-cast-lib,
+.mz-cast-mask {
     position: absolute;
     z-index: 3;
     right: 12px;
@@ -30,17 +31,23 @@
     transition: opacity var(--mz-dur) var(--mz-ease), background var(--mz-dur-fast), color var(--mz-dur-fast);
 }
 
+/* the mask stands left of the door */
+.mz-cast-mask { right: 44px; }
+
 .mz-cast-lib:hover,
-.mz-cast-lib:focus-visible {
+.mz-cast-lib:focus-visible,
+.mz-cast-mask:hover,
+.mz-cast-mask:focus-visible {
     opacity: 1;
     background: color-mix(in srgb, var(--mz-scrim-ink) 72%, transparent);
     color: #fff;
 }
 
-.mz-cast-lib .ico { width: 13px; height: 13px; }
+.mz-cast-lib .ico,
+.mz-cast-mask .ico { width: 13px; height: 13px; }
 
 @media (hover: none) {
-    .mz-cast-lib { opacity: 1; }
+    .mz-cast-lib, .mz-cast-mask { opacity: 1; }
 }
 
 /* the poster's library button: lit while the character is saved, dim

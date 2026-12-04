@@ -11,9 +11,9 @@ import { castImages, castKey, currentChatId, imageSource, removeCastImage, say, 
 import { hueOf, initials } from './scene.js';
 import { icon } from './icons.js';
 import { notify } from './notify.js';
-import { avatarsOn, entryOn, modeOn } from './settings.js';
+import { avatarsOn, castVisibleOn, entryOn, modeOn, setCastVisible, settings } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
-import { chooseLibraryFor, disengageLibraryFor, groupCastLive, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
+import { chooseLibraryFor, closeLibrary, disengageLibraryFor, groupCastLive, isLibraryOpen, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
 import { imageFileName, prepareImage } from './imageprep.js';
 
 const FALLBACK_FLOOR = 180;
@@ -37,6 +37,8 @@ let lastTells = [];
 let busyName = '';
 let busyChat = null;
 let pending = null;
+// Where the strip was scrolled before the mask hid it, for the encore.
+let savedScroll = 0;
 
 // The one thought bubble: its element on the frame, whose thought it
 // carries, and the ledger's thoughts by avatar.
@@ -72,8 +74,36 @@ export function mountCast(element) {
     glyph.setAttribute('aria-label', 'Character Library');
     glyph.append(icon('mz-i-library'));
 
-    host.append(track, glyph, picker);
+    // The theatre mask left of the door: the strip's own visibility. It
+    // hides the avatars and every button riding them and nothing else -
+    // the faces keep working behind the curtain.
+    const mask = document.createElement('button');
+    mask.type = 'button';
+    mask.className = 'mz-cast-mask';
+    mask.dataset.mzCastMask = '';
+    mask.append(icon('mz-i-mask'));
+
+    // Two arrows walk the strip when the row runs past the screen -
+    // shown only then, and never while the avatars are behind the mask.
+    const prev = document.createElement('button');
+    prev.type = 'button';
+    prev.className = 'mz-cast-arrow is-prev';
+    prev.dataset.mzCastArrow = '-1';
+    prev.title = 'Scroll avatars left';
+    prev.setAttribute('aria-label', 'Scroll avatars left');
+    prev.append(icon('mz-i-prev'));
+
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'mz-cast-arrow is-next';
+    next.dataset.mzCastArrow = '1';
+    next.title = 'Scroll avatars right';
+    next.setAttribute('aria-label', 'Scroll avatars right');
+    next.append(icon('mz-i-next'));
+
+    host.append(track, prev, next, glyph, mask, picker);
     host.hidden = true;
+    paintMask();
 
     host.addEventListener('click', onClick);
     picker.addEventListener('change', onFileChosen);
@@ -99,7 +129,10 @@ export function mountCast(element) {
     (host.closest('.mz-frame') || host.parentElement).append(thoughtPop);
     registerFloat(closeThought);
 
-    track.addEventListener('scroll', () => closeThought(), { passive: true });
+    track.addEventListener('scroll', () => {
+        closeThought();
+        paintArrows();
+    }, { passive: true });
 
     // The library window owns the stage elsewhere; a library change just
     // redraws the strip, so posters pick up their portraits and buttons.
@@ -161,7 +194,10 @@ export function renderCast(scene) {
     }
 
     track.replaceChildren(fragment);
-    if (resetScroll) track.scrollLeft = 0;
+    if (resetScroll) {
+        track.scrollLeft = 0;
+        savedScroll = 0;
+    }
 
     applyThoughts();
     applyTells();
@@ -463,9 +499,86 @@ export function refreshCastSizing() {
         : ceiling;
 
     const height = Math.max(floor, Math.min(ceiling, fromHeight, fromWidth));
-    track.style.setProperty('--mz-port-h', `${Math.round(height)}px`);
+    // On the host, not the track: the arrows read it too, to stand at the
+    // posters' eye line.
+    host.style.setProperty('--mz-port-h', `${Math.round(height)}px`);
 
     host.classList.toggle('is-scroll', track.scrollWidth > track.clientWidth + 1);
+    paintArrows();
+}
+
+/* ---------- the strip's visibility (the mask) ---------- */
+
+/**
+ * The mask's press: the avatars and every button riding them step out of
+ * sight - the chooser and the thought bubble shut with them - while the
+ * door and the mask stay. Nothing underneath is switched off: the faces
+ * keep working, and the track's scroll spot is kept for the encore.
+ */
+function applyCastVisibility() {
+    if (!host || !track) return;
+
+    const hidden = !castVisibleOn();
+    if (hidden && !host.classList.contains('is-cast-hidden')) {
+        savedScroll = track.scrollLeft;
+        closeChooser();
+        closeThought();
+    }
+
+    host.classList.toggle('is-cast-hidden', hidden);
+    paintMask();
+
+    if (!hidden && !host.hidden) {
+        track.scrollLeft = savedScroll;
+        refreshCastSizing();
+        requestAnimationFrame(refreshCastSizing);
+    }
+}
+
+/** The mask's face: the one thing its press will do. */
+function paintMask() {
+    const mask = host?.querySelector('[data-mz-cast-mask]');
+    if (!mask) return;
+
+    mask.title = castVisibleOn() ? 'Hide Avatar Strip' : 'Show Avatar Strip';
+    mask.setAttribute('aria-label', mask.title);
+}
+
+/* ---------- the strip's walk (the arrows) ---------- */
+
+/**
+ * The arrows' state: the CSS shows them only while the row overflows
+ * (is-scroll), and each one dims out at the end it would walk into.
+ */
+function paintArrows() {
+    if (!host || !track) return;
+
+    const end = Math.max(0, track.scrollWidth - track.clientWidth);
+    const prev = host.querySelector('.mz-cast-arrow.is-prev');
+    const next = host.querySelector('.mz-cast-arrow.is-next');
+
+    if (prev) {
+        const atStart = track.scrollLeft <= 1;
+        prev.disabled = atStart;
+        prev.classList.toggle('is-off', atStart);
+    }
+    if (next) {
+        const atEnd = track.scrollLeft >= end - 1;
+        next.disabled = atEnd;
+        next.classList.toggle('is-off', atEnd);
+    }
+}
+
+/** Walks the strip one poster at a time, the arrow saying which way. */
+function walkCast(direction) {
+    if (!track || !direction) return;
+
+    const gap = number(getComputedStyle(track).columnGap) || 20;
+    const width = track.querySelector('.mz-port')?.getBoundingClientRect().width || track.clientWidth * 0.5;
+    track.scrollBy({
+        left: Math.sign(direction) * (width + gap),
+        behavior: settings().reducedMotion ? 'auto' : 'smooth',
+    });
 }
 
 /* ---------- building one poster ---------- */
@@ -771,7 +884,25 @@ function onClick(event) {
     const glyph = event.target.closest('[data-mz-cast-library]');
     if (glyph) {
         event.preventDefault();
-        openLibrary();
+        // The door toggles like the top-bar pill used to: the window's own
+        // press-outside close leaves the door to open and shut it.
+        if (isLibraryOpen()) closeLibrary();
+        else openLibrary();
+        return;
+    }
+
+    const mask = event.target.closest('[data-mz-cast-mask]');
+    if (mask) {
+        event.preventDefault();
+        setCastVisible(!castVisibleOn());
+        applyCastVisibility();
+        return;
+    }
+
+    const arrow = event.target.closest('[data-mz-cast-arrow]');
+    if (arrow) {
+        event.preventDefault();
+        walkCast(Number(arrow.dataset.mzCastArrow) || 0);
         return;
     }
 

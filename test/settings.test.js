@@ -7,7 +7,7 @@ import {
     DEFAULT_BG_TRANSPORT_PROMPT,
 } from '../src/prompts.js';
 import { DEFAULT_DJ_PROMPT } from '../src/musicdj.js';
-import { dialogueFaceMode, settings } from '../src/settings.js';
+import { castVisibleOn, dialogueFaceMode, setCastVisible, settings } from '../src/settings.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
 function withStore(meziverse, fn) {
@@ -71,5 +71,22 @@ test('a hand-edited music DJ core stays; the default rides when unset', () => {
         assert.equal(settings().musicDjPrompt, DEFAULT_DJ_PROMPT);
         assert.equal(settings().musicBlocked.length, 0);
         assert.equal(settings().musicRegion, null);
+    });
+});
+
+test('the avatar strip wears a mask: hidden by hand, remembered for good', () => {
+    withStore({}, meziverse => {
+        assert.equal(castVisibleOn(), true, 'the faces start on screen');
+
+        setCastVisible(false);
+        assert.equal(castVisibleOn(), false, 'the mask hides the strip');
+        assert.equal(meziverse.castVisible, false, 'and the store remembers');
+
+        setCastVisible(true);
+        assert.equal(castVisibleOn(), true, 'the encore puts the faces back');
+    });
+
+    withStore({ castVisible: false }, () => {
+        assert.equal(castVisibleOn(), false, 'a stored hidden reads hidden');
     });
 });

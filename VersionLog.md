@@ -1,5 +1,21 @@
 # Meziverse — version log
 
+## 2.12.6 - 2026-12-04
+
+The avatar strip learns two manners of its own - a mask to hide it and arrows to walk it - and the top bar gives its library pill up to the strip.
+
+### The theatre mask - Hide/Show Avatar Strip
+- A new button on the strip, left of the Character Library door at its bottom-right. Its press hides the avatars and every button riding them - camera, library, trash, "Add portrait", the two-Mikes dropdown (shut if it was open) and the thought bubble - and a second press puts them all back, where they were scrolled. Only the faces leave: nothing underneath is switched off (matching, portraits and the narration bubbles keep working), and the door and the mask stay put as long as the Avatars master switch is on. The choice is saved (`castVisible`) - hidden once, hidden across reloads and every chat.
+
+### The strip's walk - arrows at both ends
+- When the row runs past the screen (eight-ish posters at a normal window), two arrows flank the strip. Each press walks one poster + gap - smooth, unless reduced motion - and the arrow at the end you have reached dims out and disables. The arrows appear only while the row actually overflows, whatever the count or the window, and they hide with the avatars behind the mask.
+
+### The top bar bows
+- The quick-toggles row is **Backgrounds / Music / Map**: the Character Library pill is gone - the strip's door is the way in. And the door keeps the pill's manners: repeated presses toggle the window open and shut.
+
+### Housekeeping
+- `manifest.json` and the top-bar version both read 2.12.6; the synthetic suite stands at 417 tests. Built on `Avatar_Module`, merged to `main`.
+
 ## 2.12.5 - 2026-12-04
 
 The effects wear the story's light at last. The daypart tone - five band colours that had sat defined-but-unused since the v2 prototype - is wired into the outdoor family, and the one var nobody ever read is gone.
