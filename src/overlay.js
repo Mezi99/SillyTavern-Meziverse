@@ -32,7 +32,7 @@ import { closeFloats } from './floats.js';
 import { mountMusic, musicUiClosed, musicUiOpened, refreshMusic } from './music.js';
 import { mountConnections } from './connections.js';
 import { mountMap, mapUiClosed, mapUiOpened, refreshMap, isMapWinOpen, openMapWin, closeMapWin, terrainRecordView, writeTerrainRecord, reseedTerrainRecord, rederiveTerrainRecord } from './map.js';
-import { closeLibrary, isLibraryOpen, libraryUiClosed, mountLibrary, openLibrary, primeSprites, refreshLibrary } from './library.js';
+import { closeLibrary, isLibraryOpen, libraryUiClosed, mountLibrary, primeSprites, refreshLibrary } from './library.js';
 import {
     closeSceneReview,
     isSceneReviewOpen,
@@ -100,7 +100,7 @@ const FRAME_HTML = `
     <div class="mz-scrim" aria-hidden="true"></div>
 
     <header class="mz-header">
-        <div class="mz-brand"><b>Meziverse</b><small class="mz-version">v${VERSION}</small><span class="mz-hair mz-quick-hair" aria-hidden="true"></span><div class="mz-autoquick" role="group" aria-label="Quick toggles"><button class="mz-qpill mz-bgauto" type="button" role="switch" aria-checked="false" title="Backgrounds follow the story" aria-label="Backgrounds follow the story" data-mz-action="bg-auto">${svg('image')}</button><button class="mz-qpill mz-musicdj" type="button" role="switch" aria-checked="false" title="Music DJ on/off" aria-label="Music DJ on/off" data-mz-action="music-dj">${svg('music')}</button><button class="mz-qpill" type="button" role="switch" aria-checked="true" title="Map on or off" aria-label="Map" data-mz-action="map">${svg('map')}</button><button class="mz-qpill" type="button" title="Character Library" aria-label="Character Library" data-mz-action="library-open">${svg('library')}</button></div><button class="mz-scenetop" type="button" title="Scene review" aria-label="Scene review" data-mz-action="scenes-open">${svg('scenes')}<span>Scenes</span><span class="mz-scenebadge" data-mz="scene-count" hidden></span></button></div>
+        <div class="mz-brand"><b>Meziverse</b><small class="mz-version">v${VERSION}</small><span class="mz-hair mz-quick-hair" aria-hidden="true"></span><div class="mz-autoquick" role="group" aria-label="Quick toggles"><button class="mz-qpill mz-bgauto" type="button" role="switch" aria-checked="false" title="Backgrounds follow the story" aria-label="Backgrounds follow the story" data-mz-action="bg-auto">${svg('image')}</button><button class="mz-qpill mz-musicdj" type="button" role="switch" aria-checked="false" title="Music DJ on/off" aria-label="Music DJ on/off" data-mz-action="music-dj">${svg('music')}</button><button class="mz-qpill" type="button" role="switch" aria-checked="true" title="Map on or off" aria-label="Map" data-mz-action="map">${svg('map')}</button></div><button class="mz-scenetop" type="button" title="Scene review" aria-label="Scene review" data-mz-action="scenes-open">${svg('scenes')}<span>Scenes</span><span class="mz-scenebadge" data-mz="scene-count" hidden></span></button></div>
         <div class="mz-chatname" data-mz="chatname"><b class="is-empty">No chat open</b></div>
         <div class="mz-header-tools">
             <div class="mz-music-slot" data-mz="music-slot"></div>
@@ -3120,12 +3120,6 @@ function wireActions() {
                 settings().mapMini = !settings().mapMini;
                 applyMap();
                 saveSettings();
-                break;
-            case 'library-open':
-                // The pill is a toggle: the window's own press-outside
-                // close leaves the pill to open and shut it.
-                if (isLibraryOpen()) closeLibrary();
-                else openLibrary();
                 break;
             case 'scenes-open':
                 // The top-bar Scenes pill works the same way as Library's.

@@ -13,7 +13,7 @@ import { icon } from './icons.js';
 import { notify } from './notify.js';
 import { avatarsOn, castVisibleOn, entryOn, modeOn, setCastVisible } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
-import { chooseLibraryFor, disengageLibraryFor, groupCastLive, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
+import { chooseLibraryFor, closeLibrary, disengageLibraryFor, groupCastLive, isLibraryOpen, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
 import { imageFileName, prepareImage } from './imageprep.js';
 
 const FALLBACK_FLOOR = 180;
@@ -823,7 +823,10 @@ function onClick(event) {
     const glyph = event.target.closest('[data-mz-cast-library]');
     if (glyph) {
         event.preventDefault();
-        openLibrary();
+        // The door toggles like the top-bar pill used to: the window's own
+        // press-outside close leaves the door to open and shut it.
+        if (isLibraryOpen()) closeLibrary();
+        else openLibrary();
         return;
     }
 

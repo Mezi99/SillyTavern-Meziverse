@@ -988,11 +988,11 @@ export function mountLibrary({ frame, presentNames: getPresent = null } = {}) {
     });
 
     // A press outside the window closes it - the library is a panel, not a
-    // page. The pill that opens it toggles instead of piling on.
+    // page. The strip's door that opens it toggles instead of piling on.
     document.addEventListener('pointerdown', event => {
         if (!win || win.hidden) return;
         if (win.contains(event.target)) return;
-        if (event.target.closest?.('[data-mz-action="library-open"]')) return;
+        if (event.target.closest?.('[data-mz-cast-library]')) return;
         closeLibrary();
     }, true);
 
