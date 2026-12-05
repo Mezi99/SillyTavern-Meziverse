@@ -146,7 +146,7 @@ const FRAME_HTML = `
             <button class="mz-ibtn mz-reasonbtn" type="button" title="Hide reasoning from the pane" aria-label="Hide reasoning from the pane" aria-pressed="true" data-mz-action="toggle-reasoning">${svg('thought')}</button>
             <span class="mz-dlg-who">
                 <span class="mz-speaker" data-mz="speaker"></span>
-                <button class="mz-ibtn mz-aperture" type="button" title="Redraw this place through the scene chain" aria-label="Redraw this place through the scene chain" data-mz-action="bg-generate">${svg('aperture')}</button><button class="mz-ibtn mz-brush" type="button" title="Repaint this place from its saved prompt" aria-label="Repaint this place from its saved prompt" data-mz-action="bg-repaint">${faHtml('fa-solid fa-paintbrush')}</button>
+                <button class="mz-ibtn mz-aperture" type="button" title="Re-envision this place" aria-label="Re-envision this place" data-mz-action="bg-generate">${svg('aperture')}</button><button class="mz-ibtn mz-brush" type="button" title="Re-paint this place" aria-label="Re-paint this place" data-mz-action="bg-repaint">${faHtml('fa-solid fa-paintbrush')}</button>
             </span>
             <span class="mz-dlg-nav">
                 <button class="mz-ibtn" type="button" title="Previous turn" aria-label="Previous turn" data-mz-action="prev">${svg('prev')}</button>
@@ -1746,14 +1746,14 @@ function applyBrush() {
 
     els.bgChainButton?.classList.toggle('is-off', !ready.ok);
     if (els.bgChainButton) {
-        els.bgChainButton.title = ready.ok ? 'Redraw this place through the scene chain' : ready.text;
+        els.bgChainButton.title = ready.ok ? 'Re-envision this place' : ready.text;
     }
 
     els.bgBrushButton?.classList.toggle('is-off', !ready.ok || !candidate);
     if (els.bgBrushButton) {
         els.bgBrushButton.title = !ready.ok
             ? ready.text
-            : candidate ? 'Repaint this place from its saved prompt' : 'No saved prompt for this place yet';
+            : candidate ? 'Re-paint this place' : 'No saved prompt for this place yet';
     }
 }
 
