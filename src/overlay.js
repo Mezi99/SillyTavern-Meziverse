@@ -1325,6 +1325,7 @@ function buildWeatherV2(layer, lights) {
 
     // weather through the window (indoors): static condensation beads on the
     // glass - tiny micro droplets, no animation (calibrated in the design file)
+    // - and, in a storm only, rivulets running down the glass (see the css)
     lights.appendChild(el('mz-wx mz-wx-pane', [el('mz-wx-pane-flash')]));
     layer.appendChild(el('mz-wx mz-wx-pane', [
         el('mz-wx-pane-drops', many(140, i => {
@@ -1336,6 +1337,15 @@ function buildWeatherV2(layer, lights) {
             i.style.opacity = R(.55, .95).toFixed(2);
             return i;
         })),
+        el('mz-wx-pane-rivulets', many(7, i => set(i, {
+            x: `${R(3, 97).toFixed(1)}%`,
+            w: `${R(1.5, 3).toFixed(1)}px`,
+            len: `${R(90, 210).toFixed(0)}px`,
+            dur: `${R(16, 34).toFixed(1)}s`,
+            delay: `-${R(0, 30).toFixed(1)}s`,
+            o: R(.2, .45).toFixed(2),
+            sway: `${R(-18, 18).toFixed(0)}px`,
+        }))),
     ]));
 
     // sun / moon / haze: one set of parts, shown by data-mz-body
