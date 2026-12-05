@@ -359,11 +359,10 @@
 .mz-frame[data-mz-win="rain"] .mz-wx-pane-drops i:nth-child(-n+90),
 .mz-frame[data-mz-win="storm"] .mz-wx-pane-drops i { display: block; }
 
-/* storm only: rivulets running down the glass. Each is one streak - a faint
-   trail with a bright head at its lower end - creeping, stalling and
-   slipping like real water on glass. Plain rain keeps its beads still.
-   Tuned to read over a painted background: the head stays bright and the
-   center fade only thins them through the middle of the view. */
+/* storm only: water drops running down the glass. Each drop is a teardrop
+   head - glint top-left, bright bottom refraction rim, dark top shade and a
+   dark contact shadow - dragging a hairline wet trail that grows behind it
+   as it slides. Plain rain keeps its beads still. */
 .mz-wx-pane-rivulets {
     position: absolute;
     inset: 0;
@@ -376,30 +375,55 @@
 
 .mz-wx-pane-rivulets i {
     position: absolute;
-    top: -14%;
+    top: -20px;
     left: var(--x, 50%);
-    width: var(--w, 3px);
-    height: var(--len, 150px);
-    border-radius: 0 0 3px 3px;
-    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--mz-wx-ink) 25%, transparent) 45%, color-mix(in srgb, var(--mz-wx-ink) 75%, transparent));
-    box-shadow: 0 1px 3px color-mix(in srgb, var(--mz-wx-ink) 40%, transparent);
-    animation: mz-rivulet var(--dur, 22s) linear infinite;
-    animation-delay: var(--delay, 0s);
+    width: var(--w, 5px);
+    height: calc(var(--w, 5px) * 1.35);
+    border-radius: 50% 50% 48% 52% / 65% 65% 35% 35%;
+    background:
+        radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .98) 0%, rgba(255, 255, 255, .3) 25%, transparent 45%),
+        rgba(255, 255, 255, .15);
+    box-shadow:
+        1px 2px 3px rgba(0, 0, 0, .75),
+        inset 0 -1px 1.5px rgba(255, 255, 255, .85),
+        inset 0 1px 1px rgba(0, 0, 0, .5);
+    animation: mz-drop-fall var(--dur, 16s) cubic-bezier(.45, .05, .85, .65) var(--delay, 0s) infinite;
 }
 
-/* stick-slip: the rivulet creeps, stalls, then slips - water on glass
-   never falls at one speed */
-@keyframes mz-rivulet {
-    0%   { transform: translate(0, -14vh); opacity: 0; }
-    4%   { opacity: var(--o, .3); }
-    22%  { transform: translate(var(--sway, 8px), 10vh); }
-    26%  { transform: translate(var(--sway, 8px), 38vh); }
-    48%  { transform: translate(calc(var(--sway, 8px) * -.5), 45vh); }
-    52%  { transform: translate(calc(var(--sway, 8px) * -.5), 70vh); }
-    82%  { transform: translate(calc(var(--sway, 8px) * .2), 78vh); }
-    86%  { transform: translate(calc(var(--sway, 8px) * .2), 104vh); }
-    94%  { opacity: var(--o, .3); }
-    100% { transform: translate(calc(var(--sway, 8px) * .2), 128vh); opacity: 0; }
+/* the hairline wet trail above the drop: it grows as the drop slides */
+.mz-wx-pane-rivulets i::before {
+    content: "";
+    position: absolute;
+    bottom: 70%;
+    left: 50%;
+    width: 40%;
+    max-width: 2px;
+    height: 150px;
+    border-radius: 2px 2px 0 0;
+    transform-origin: bottom;
+    transform: translateX(-50%) scaleY(.03);
+    background: linear-gradient(
+        to top,
+        color-mix(in srgb, var(--mz-wx-ink) 65%, rgba(255, 255, 255, .45)) 0%,
+        color-mix(in srgb, var(--mz-wx-ink) 25%, rgba(255, 255, 255, .15)) 50%,
+        transparent 100%
+    );
+    animation: mz-drop-trail var(--dur, 16s) cubic-bezier(.45, .05, .85, .65) var(--delay, 0s) infinite;
+}
+
+@keyframes mz-drop-fall {
+    0%   { transform: translate3d(0, 0, 0); opacity: 0; }
+    6%   { opacity: var(--o, .95); }
+    40%  { transform: translate3d(var(--sway, 2px), 35vh, 0); }
+    75%  { transform: translate3d(calc(var(--sway, 2px) * -1), 72vh, 0); }
+    94%  { opacity: var(--o, .95); }
+    100% { transform: translate3d(calc(var(--sway, 2px) * .5), 108vh, 0); opacity: 0; }
+}
+
+@keyframes mz-drop-trail {
+    0%   { transform: translateX(-50%) scaleY(.03); opacity: 0; }
+    12%  { opacity: .8; }
+    100% { transform: translateX(-50%) scaleY(1); opacity: .25; }
 }
 
 /* the condensation haze under the beads: a faint glass blur, behind the

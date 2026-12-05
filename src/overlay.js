@@ -1325,7 +1325,7 @@ function buildWeatherV2(layer, lights) {
 
     // weather through the window (indoors): static condensation beads on the
     // glass - tiny micro droplets, no animation (calibrated in the design file)
-    // - and, in a storm only, rivulets running down the glass (see the css).
+    // - and, in a storm only, water drops running down the glass (see the css).
     // A storm's glass runs denser than rain's: all the beads show there, with
     // a handful of big stuck drops among them; rain keeps the lighter set
     lights.appendChild(el('mz-wx mz-wx-pane', [el('mz-wx-pane-flash')]));
@@ -1341,14 +1341,13 @@ function buildWeatherV2(layer, lights) {
             i.style.opacity = R(.55, .95).toFixed(2);
             return i;
         })),
-        el('mz-wx-pane-rivulets', many(28, i => set(i, {
-            x: `${R(3, 97).toFixed(1)}%`,
-            w: `${R(2, 4).toFixed(1)}px`,
-            len: `${R(60, 260).toFixed(0)}px`,
-            dur: `${R(10, 40).toFixed(1)}s`,
-            delay: `-${R(0, 36).toFixed(1)}s`,
-            o: R(.35, .65).toFixed(2),
-            sway: `${R(-18, 18).toFixed(0)}px`,
+        el('mz-wx-pane-rivulets', many(10, i => set(i, {
+            x: `${R(6, 94).toFixed(1)}%`,
+            w: `${R(4, 7).toFixed(1)}px`,
+            dur: `${R(12, 22).toFixed(1)}s`,
+            delay: `-${R(0, 14).toFixed(1)}s`,
+            sway: `${R(-3, 3).toFixed(1)}px`,
+            o: R(.85, .98).toFixed(2),
         }))),
     ]));
 
