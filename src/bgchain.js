@@ -42,6 +42,7 @@ import {
     planResolution,
     pruneStore,
     recoverCurrentKey,
+    repaintRecord,
     resolveRecordId,
     resolveWatcherClaim,
     resolveStampId,
@@ -320,6 +321,72 @@ export async function forceBackground(at = null) {
     const index = brushTargetIndex(messages, Number.isInteger(at) ? at : shownTarget());
     const swipeId = Number(messages[index]?.swipe_id ?? 0);
     return requestBackground({ index, swipeId, force: true });
+}
+
+/**
+ * The record the repaint would repaint: the picture in effect for the shown
+ * turn - its own stamp first, the carried one otherwise - falling back to the
+ * governing place's own record. Null when nothing was ever drawn there, and
+ * then there is no saved prompt to paint from.
+ *
+ * @param {number|null} [at] the shown turn's index, straight from the pane
+ * @returns {object|null}
+ */
+export function repaintCandidate(at = null) {
+    const messages = chatMessages();
+    if (!currentChatId() || !messages.length) return null;
+
+    const store = bgStore();
+    const index = brushTargetIndex(messages, Number.isInteger(at) ? at : shownTarget());
+    const record = resolveStampRecord(store, messages, index)
+        || lookupRecord(store, resolveScene(messages, index, { persona: personaName() })?.scene?.placeFull || '');
+    return record?.prompt ? record : null;
+}
+
+/**
+ * The brush button: a fresh picture for the shown turn's place, painted from
+ * the prompt the library already saved - no watcher, no prompt ask, just the
+ * image API with the CURRENT style and negatives. The record is repainted in
+ * place (id, keys and stamps untouched), so the pointer never moves and every
+ * turn wearing this place repaints together. The shown turn arrives from the
+ * pane at click time - never the chat's end behind the reader's back.
+ *
+ * @param {number|null} [at] the shown turn's index, straight from the pane
+ * @returns {Promise<{status:string, record?:object, error?:string}>}
+ */
+export async function repaintBackground(at = null) {
+    const record = repaintCandidate(at);
+    if (!record) return { status: 'unavailable', error: 'This place has no saved prompt yet.' };
+
+    const ready = imageGenerationStatus();
+    if (!ready.ok) return { status: 'unavailable', error: ready.text };
+
+    const { bgStyle, bgNegative, bgSize } = settings();
+    const prompt = compileBgPrompt(record.prompt, bgStyle);
+    const size = bgSize === 'landscape' ? LANDSCAPE_SIZE : null;
+
+    console.debug(`${LOG} repainting`, { place: record.place, prompt });
+    const painting = stage(`Painting ${placeShortName(record.place)}\u2026`);
+    let result;
+    try {
+        result = await imagine({ prompt, negative: bgNegative, width: size?.width, height: size?.height });
+    } finally {
+        painting();
+    }
+
+    if (!result.ok) return { status: result.aborted ? 'cancelled' : 'error', error: result.error };
+
+    const fresh = repaintRecord(bgStore(), record.id, { path: result.path });
+    if (!fresh) return { status: 'error', error: 'The background could not be remembered.' };
+
+    // No stamp moves: the repaint replaces the picture under the pointer the
+    // turns already wear. The chat saves and the shown turn shows the fresh one.
+    saveChatMetadata();
+    void syncShownBackground();
+    console.debug(`${LOG} repainted`, { place: record.place, path: result.path });
+    globalThis.toastr?.success?.(`Background set: ${placeShortName(record.place)}`);
+
+    return { status: 'generated', record: fresh };
 }
 
 /**

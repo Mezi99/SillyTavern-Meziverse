@@ -285,6 +285,31 @@ export function storeRecord(store, {
 }
 
 /**
+ * The repaint's side of the books: the brush's image-only cousin swaps the
+ * picture UNDER a record and touches nothing else - not the id, not the keys,
+ * not a single stamp. The one-place-one-pointer rule does the rest: every
+ * folded name and every turn wearing this record shows the fresh picture
+ * together. The prompt stays as the library saved it - bare, style-free - so
+ * the next repaint rebuilds it with whatever style is current then.
+ *
+ * @param {object} store
+ * @param {string|number} recordId the record to repaint
+ * @param {{path:string, url?:string}} patch
+ * @returns {object|null} the repainted record, or null for a missing record or path
+ */
+export function repaintRecord(store, recordId, { path, url } = {}) {
+    const ensured = normalizeStore(store);
+    const id = resolveRecordId(ensured, recordId);
+    const record = id ? ensured.records[id] : null;
+    const cleanPath = String(path ?? '').trim();
+    if (!record || !cleanPath) return null;
+
+    record.path = cleanPath;
+    record.url = url ? String(url).trim() : toCssBgUrl(cleanPath);
+    return record;
+}
+
+/**
  * Re-derives `currentKey` from SillyTavern's `chat_metadata.custom_background`
  * when a chat loads. The background on screen is the truth, not our memory of
  * the last reply; when no stored record matches, there is no current place.

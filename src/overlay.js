@@ -13,6 +13,8 @@ import {
     forceBackground,
     getLastWatcherRequest,
     pruneBranch,
+    repaintBackground,
+    repaintCandidate,
     setShownTurn,
     syncShownBackground,
     uiClosed,
@@ -44,7 +46,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.12.9';
+const VERSION = '2.13.0';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -144,7 +146,7 @@ const FRAME_HTML = `
             <button class="mz-ibtn mz-reasonbtn" type="button" title="Hide reasoning from the pane" aria-label="Hide reasoning from the pane" aria-pressed="true" data-mz-action="toggle-reasoning">${svg('thought')}</button>
             <span class="mz-dlg-who">
                 <span class="mz-speaker" data-mz="speaker"></span>
-                <button class="mz-ibtn mz-brush" type="button" title="Draw a background for this place" aria-label="Draw a background for this place" data-mz-action="bg-generate">${faHtml('fa-solid fa-paintbrush')}</button>
+                <button class="mz-ibtn mz-aperture" type="button" title="Redraw this place through the scene chain" aria-label="Redraw this place through the scene chain" data-mz-action="bg-generate">${svg('aperture')}</button><button class="mz-ibtn mz-brush" type="button" title="Repaint this place from its saved prompt" aria-label="Repaint this place from its saved prompt" data-mz-action="bg-repaint">${faHtml('fa-solid fa-paintbrush')}</button>
             </span>
             <span class="mz-dlg-nav">
                 <button class="mz-ibtn" type="button" title="Previous turn" aria-label="Previous turn" data-mz-action="prev">${svg('prev')}</button>
@@ -692,7 +694,8 @@ export function mount() {
     els = {
         chatName: root.querySelector('[data-mz="chatname"]'),
         chatNameText: root.querySelector('[data-mz="chatname"] b'),
-        bgBrushButton: root.querySelector('[data-mz-action="bg-generate"]'),
+        bgChainButton: root.querySelector('[data-mz-action="bg-generate"]'),
+        bgBrushButton: root.querySelector('[data-mz-action="bg-repaint"]'),
         bgEveryValue: root.querySelector('[data-mz="bg-every-value"]'),
         bgStyle: root.querySelector('[data-mz="bg-style"]'),
         bgStylePreset: root.querySelector('[data-mz="bg-style-preset"]'),
@@ -806,6 +809,7 @@ export function mount() {
             applyScene(scene);
             applyLedger(entry);
             applyTells(entry);
+            applyBrush();
         },
         onBranched: () => pruneBranch(),
     });
@@ -1735,23 +1739,38 @@ function applyEntries() {
     }
 }
 
-/** The brush stands aside - with the reason in its title - when Image Generation cannot draw. */
+/** The two draw buttons stand aside - with the reason in their titles - when Image Generation cannot draw, and the brush also when this place has no saved prompt to paint from. */
 function applyBrush() {
     const ready = imageGenerationStatus();
-    els.bgBrushButton?.classList.toggle('is-off', !ready.ok);
+    const candidate = ready.ok ? repaintCandidate(transcript?.shownIndex?.() ?? null) : null;
+
+    els.bgChainButton?.classList.toggle('is-off', !ready.ok);
+    if (els.bgChainButton) {
+        els.bgChainButton.title = ready.ok ? 'Redraw this place through the scene chain' : ready.text;
+    }
+
+    els.bgBrushButton?.classList.toggle('is-off', !ready.ok || !candidate);
     if (els.bgBrushButton) {
-        els.bgBrushButton.title = ready.ok ? 'Draw a background for this place' : ready.text;
+        els.bgBrushButton.title = !ready.ok
+            ? ready.text
+            : candidate ? 'Repaint this place from its saved prompt' : 'No saved prompt for this place yet';
     }
 }
 
+/** One image at a time: both buttons paint together or neither does. */
+function setPainting(on) {
+    els.bgChainButton?.classList.toggle('is-busy', on);
+    els.bgBrushButton?.classList.toggle('is-busy', on);
+}
+
 /**
- * The brush and the settings test button: one fresh background for the place
- * the shown turn carries, whatever the watcher thinks of it - and the reply
- * keeps it, replacing the picture it had. Silent when it works - the
+ * The aperture and the settings test button: one fresh background for the
+ * place the shown turn carries, whatever the watcher thinks of it - and the
+ * reply keeps it, replacing the picture it had. Silent when it works - the
  * background changing is the notice - and honest when it cannot.
  */
 async function drawBackgroundNow() {
-    if (els.bgBrushButton?.classList.contains('is-busy')) return;
+    if (els.bgChainButton?.classList.contains('is-busy')) return;
 
     const ready = imageGenerationStatus();
     if (!ready.ok) {
@@ -1760,9 +1779,9 @@ async function drawBackgroundNow() {
         return;
     }
 
-    els.bgBrushButton?.classList.add('is-busy');
+    setPainting(true);
     try {
-        // The pane says which turn is on screen AT THE CLICK - the brush
+        // The pane says which turn is on screen AT THE CLICK - the chain
         // redraws the response it was clicked on, never the chat's end.
         const result = await forceBackground(transcript?.shownIndex?.() ?? null);
         if (result.status === 'error' || result.status === 'unavailable') {
@@ -1771,7 +1790,38 @@ async function drawBackgroundNow() {
     } catch (error) {
         globalThis.toastr?.error?.(`The background could not be drawn: ${errorText(error)}`);
     } finally {
-        els.bgBrushButton?.classList.remove('is-busy');
+        setPainting(false);
+        applyBrush();
+    }
+}
+
+/**
+ * The brush: one fresh picture painted from the prompt the library already
+ * saved for this place - the image API alone, no watcher and no prompt ask,
+ * rebuilt with the CURRENT style and negatives. Silent when it works and
+ * honest when it cannot.
+ */
+async function repaintBackgroundNow() {
+    if (els.bgChainButton?.classList.contains('is-busy')) return;
+
+    const ready = imageGenerationStatus();
+    if (!ready.ok) {
+        globalThis.toastr?.error?.(ready.text);
+        applyBrush();
+        return;
+    }
+
+    setPainting(true);
+    try {
+        const result = await repaintBackground(transcript?.shownIndex?.() ?? null);
+        if (result.status === 'error' || result.status === 'unavailable') {
+            globalThis.toastr?.error?.(result.error || 'The background could not be painted.');
+        }
+    } catch (error) {
+        globalThis.toastr?.error?.(`The background could not be painted: ${errorText(error)}`);
+    } finally {
+        setPainting(false);
+        applyBrush();
     }
 }
 
@@ -3184,6 +3234,9 @@ function wireActions() {
             case 'bg-generate':
             case 'bg-test':
                 drawBackgroundNow();
+                break;
+            case 'bg-repaint':
+                repaintBackgroundNow();
                 break;
             case 'bg-prompt-on-reset':
                 settings().bgPromptOn = DEFAULT_BG_PROMPT_ON;

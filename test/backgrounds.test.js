@@ -36,6 +36,7 @@ import {
     pruneStore,
     recoverCurrentKey,
     recordSrc,
+    repaintRecord,
     resolveRecordId,
     resolveStampId,
     restorePlan,
@@ -259,6 +260,29 @@ test('storeRecord replaces a place\u2019s record in place - folds included', () 
     assert.equal(fresh.id, first.id, 'a shared record is repainted in place - the pointer never moves');
     assert.equal(store.records.bg_1.path, '/three.png');
     assert.equal(store.keys[locationKey('B')], first.id, 'the folded name wears the fresh picture too');
+});
+
+test('repaintRecord swaps the picture under a record and touches nothing else', () => {
+    const store = normalizeStore();
+    const record = storeRecord(store, { key: 'A', place: 'A', prompt: 'a pier at dusk', path: '/one.png' });
+    aliasLocation(store, 'B', record.id);
+
+    const fresh = repaintRecord(store, 'bg_1', { path: '/two.png' });
+    assert.equal(fresh, record);
+    assert.equal(record.path, '/two.png');
+    assert.equal(record.url, 'url("/two.png")');
+    assert.equal(record.prompt, 'a pier at dusk', 'the prompt stays as the library saved it - bare, style-free');
+    assert.equal(store.records.bg_1, record, 'the id never moves');
+    assert.equal(store.keys[locationKey('A')], 'bg_1', 'the key is untouched');
+    assert.equal(store.keys[locationKey('B')], 'bg_1', 'the folded name too');
+    assert.equal(store.nextId, 2, 'no record is minted');
+
+    const ride = parkTransport(store, { vehicle: 'CV-7742 Shuttle', place: 'Outer Rim | En Route | CV-7742 Shuttle', prompt: 'interior', path: '/in.png' });
+    assert.equal(repaintRecord(store, ride.id, { path: '/in2.png' }).path, '/in2.png', 'a ride interior repaints the same way');
+    assert.equal(lookupTransport(store, 'CV-7742 Shuttle')?.id, ride.id, 'the parking lot still points at it');
+
+    assert.equal(repaintRecord(store, 'bg_999', { path: '/x.png' }), null, 'an unknown record is refused');
+    assert.equal(repaintRecord(store, 'bg_1', { path: '  ' }), null, 'a missing path is refused');
 });
 
 test('resolveRecordId tolerates every way the watcher writes an id', () => {
