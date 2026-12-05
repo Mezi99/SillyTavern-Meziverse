@@ -210,40 +210,37 @@ export function aliasLocation(store, placeOrKey, targetId) {
 }
 
 /**
- * The location edit's side of the books: a reply whose place was re-spelled
- * (the scene editor rewrites the tag) keeps its picture and the record is
- * renamed and re-keyed to match, so the tag and the library never drift
- * apart. The old key is dropped when it belongs to this record - the edit
- * says it was never that place's name.
+ * The location edit's side of the books: an edit naming a place the library
+ * already knows BY STRING - a "same as" fold the user chose in the review, or
+ * a rename onto an existing place - hands the reply that place's picture.
+ * The rule is arithmetic, never judgement: only an identical location string
+ * (as `locationKey` sees it) takes a pointer. A different name is a place of
+ * its own - "Living room balcony" is never "Living room" - and goes to the
+ * watcher, which judges same/known/new as always.
  *
  * @param {object} store
- * @param {string} recordId the record the edited reply points at
  * @param {string} place the location as the edit spelled it
- * @returns {object|null} the renamed record, or null for a missing record or place
+ * @param {string|null|undefined} ownId the record the edited reply wears now
+ * @returns {string|null} the id the reply should take, or null when nothing changes
  */
-export function reconcileRecordPlace(store, recordId, place) {
+export function editPointerTake(store, place, ownId) {
     const ensured = normalizeStore(store);
-    const record = ensured.records?.[String(recordId ?? '').trim()];
-    if (!record) return null;
-
     const normKey = locationKey(place);
     if (!normKey) return null;
 
-    const oldKey = locationKey(record.place);
-    if (normKey === oldKey) return record;
-
-    record.place = String(place ?? '').trim() || normKey;
-    ensured.keys[normKey] = record.id;
-    if (oldKey && ensured.keys[oldKey] === record.id) delete ensured.keys[oldKey];
-    if (ensured.currentKey === oldKey) ensured.currentKey = normKey;
-    return record;
+    const id = ensured.keys[normKey];
+    if (!id || !ensured.records[id] || id === String(ownId ?? '').trim()) return null;
+    return id;
 }
 
 /**
  * Stores a freshly generated background and marks its place current. With
  * `overwrite` the existing record for that place is replaced in place (the
- * brush button's "give me a new one"); without it every call adds a record,
- * even for a place seen before.
+ * brush button's "give me a new one") - folds included: a record shared by
+ * several names is one place wearing several spellings, the user's own
+ * folds, so the fresh picture serves every one of them and the pointer never
+ * moves. Without `overwrite` every call adds a record, even for a place seen
+ * before.
  *
  * @param {object} store
  * @param {{key?:string, place:string, prompt:string, path:string, url?:string, overwrite?:boolean, createdAt?:number}} entry
@@ -265,14 +262,10 @@ export function storeRecord(store, {
     if (!normKey || !cleanPath) return null;
 
     const existingId = ensured.keys[normKey];
-    // "Replace it" only holds when the record IS this place's picture. A
-    // record shared by several keys is a fold from the careless-matching
-    // days: overwriting it in place would repaint every folded place at
-    // once, so the fresh picture takes this key alone and the others keep
-    // the record they knew.
-    const shared = existingId
-        && Object.values(ensured.keys).filter(id => id === existingId).length > 1;
-    const reuse = overwrite && existingId && !shared && ensured.records[existingId] ? existingId : null;
+    // "Replace it" holds for the brush in every case: the pointer never
+    // moves, the picture is replaced under it - folds included, since a
+    // record shared by several names is one place in several spellings.
+    const reuse = overwrite && existingId && ensured.records[existingId] ? existingId : null;
     const id = reuse || `bg_${ensured.nextId}`;
     if (!reuse) ensured.nextId += 1;
 
@@ -597,19 +590,21 @@ export function placeNamesLikelySame(a, b) {
  * answer "known" instead of inventing a near-duplicate place. `kind` splits
  * the menu the way the two hands read it: 'place' for the location library,
  * 'transport' for the parking lot - the pools never see each other, so a
- * docking bay can never fold onto a shuttle interior.
+ * docking bay can never fold onto a shuttle interior. The menu is never
+ * capped - the watcher sees every picture this chat has, or it cannot name
+ * one - only the no-tag place trail asks for a few.
  *
  * @param {object} store
  * @param {{limit?:number, kind?:'place'|'transport'}} [options]
  * @returns {Array<{id:string, place:string, prompt:string}>}
  */
-export function knownBackgroundsList(store, { limit = 12, kind = '' } = {}) {
+export function knownBackgroundsList(store, { limit = 0, kind = '' } = {}) {
     if (!store || typeof store !== 'object') return [];
     const records = Object.values(store.records || {})
         .filter(record => record && typeof record === 'object')
         .filter(record => (kind === 'transport' ? !!record.vehicle : kind === 'place' ? !record.vehicle : true));
     records.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
-    return records.slice(0, Math.max(0, limit)).map(record => ({
+    return records.slice(0, limit > 0 ? limit : undefined).map(record => ({
         id: record.id,
         place: record.place || '',
         prompt: record.prompt || '',
@@ -1187,7 +1182,7 @@ export function buildTransportRequest({ store, messages, at, persona = '', vehic
 
     blocks.push(`<transportInterior>\n${placeLabel(place || vehicle)} - paint its ${space ? `${space} ` : ''}INTERIOR\n</transportInterior>`);
 
-    const known = knownBackgroundsList(store, { limit: 12, kind: 'transport' });
+    const known = knownBackgroundsList(store, { kind: 'transport' });
     blocks.push(`<parkingLot>\nPARKING LOT (TRANSPORT INTERIORS)\n${known.length
         ? known.map(entry => `- ${entry.id}: ${entry.vehicle || placeLabel(entry.place)}${entry.space ? ` \u00b7 ${entry.space}` : ''}, Description: ${entry.prompt}`).join('\n')
         : 'none'}\n</parkingLot>`);
@@ -1346,7 +1341,7 @@ export function buildWatcherRequest({ store, messages, tagged = true, count = BG
     const shown = current !== undefined ? current : currentRecord(store);
     blocks.push(`<currentBackground>\n${shown ? `id: ${shown.id}, ${placeLabel(shown.place)}, Description: ${shown.prompt}` : 'none yet'}\n</currentBackground>`);
 
-    const known = knownBackgroundsList(store, { limit: 12, kind: 'place' });
+    const known = knownBackgroundsList(store, { kind: 'place' });
     blocks.push(`<knownBackgrounds>\nKNOWN BACKGROUNDS (IMAGE LIBRARY)\n${known.length
         ? known.map(entry => `- ${entry.id}: ${placeLabel(entry.place)}, Description: ${entry.prompt}${shown && entry.id === shown.id ? ' (on screen)' : ''}`).join('\n')
         : 'none'}\n</knownBackgrounds>`);

@@ -13,6 +13,7 @@ import {
     currentRecord,
     decide,
     decideTransport,
+    editPointerTake,
     extractRecentPlaces,
     fallbackLocationPrompt,
     fallbackTransportPrompt,
@@ -34,7 +35,6 @@ import {
     planResolution,
     pruneStore,
     recoverCurrentKey,
-    reconcileRecordPlace,
     recordSrc,
     resolveRecordId,
     resolveStampId,
@@ -213,45 +213,52 @@ test('aliasLocation folds a spelling drift onto the matched record', () => {
     assert.equal(aliasLocation(store, 'Elsewhere', 'bg_404'), null, 'an unknown id is refused');
 });
 
-test('reconcileRecordPlace renames and re-keys the record an edit re-spelled', () => {
+test('editPointerTake hands an edit the picture of the place it named', () => {
     const store = normalizeStore();
-    const record = storeRecord(store, {
-        key: "Corporate Space | Mara's Rest | Transit Hub | Kaffe Station",
-        place: "Corporate Space | Mara's Rest | Transit Hub | Kaffe Station",
-        prompt: 'a space cafe',
-        path: '/images/kaffe.png',
+    storeRecord(store, {
+        key: "USA | Brooklyn | Tyler's house | Living room",
+        place: "USA | Brooklyn | Tyler's house | Living room",
+        prompt: 'one',
+        path: '/one.png',
+    });
+    storeRecord(store, {
+        key: "USA | Brooklyn | Tyler's house | Living room balcony",
+        place: "USA | Brooklyn | Tyler's house | Living room balcony",
+        prompt: 'two',
+        path: '/two.png',
     });
 
-    // The edit dropped a level and re-spelled the leaf: same spot, new name.
-    const renamed = reconcileRecordPlace(store, 'bg_1', "Corporate Space | Transit Hub | Kaffe-Station");
-    assert.equal(renamed, record);
-    assert.equal(record.place, "Corporate Space | Transit Hub | Kaffe-Station");
-    assert.equal(store.keys[locationKey("Corporate Space | Transit Hub | Kaffe-Station")], 'bg_1');
-    assert.equal(store.keys[locationKey("Corporate Space | Mara's Rest | Transit Hub | Kaffe Station")], undefined, 'the old name is dropped - the edit says it was never that place');
+    // The review folds the living room into the balcony: the edit names the
+    // balcony's string and the reply takes that pointer - and the other
+    // direction takes the living room's. Whichever name survives, its
+    // picture wins.
+    assert.equal(editPointerTake(store, "USA | Brooklyn | Tyler's house | Living room balcony", 'bg_1'), 'bg_2');
+    assert.equal(editPointerTake(store, "USA | BROOKLYN | tyler's house | living room", 'bg_2'), 'bg_1', 'the identical string takes it, case and all');
 
-    assert.equal(reconcileRecordPlace(store, 'bg_1', record.place), record, 'an unchanged location is a no-op');
-    assert.equal(reconcileRecordPlace(store, 'bg_999', 'Somewhere'), null, 'a missing record is refused');
-    assert.equal(reconcileRecordPlace(store, 'bg_1', ''), null, 'a missing place is refused');
+    assert.equal(editPointerTake(store, "USA | Brooklyn | Tyler's house | Living room", 'bg_1'), null, 'already wearing its own place\u2019s picture');
+    assert.equal(editPointerTake(store, "USA | Brooklyn | Tyler's house | Living room balcony 2", 'bg_1'), null, 'a different name is its own place - the watcher judges');
+    assert.equal(editPointerTake(store, "USA | Brooklyn | Tyler's house | Kitchen", 'bg_1'), null, 'a place never drawn has no pointer to take');
+    assert.equal(editPointerTake(store, '', 'bg_1'), null, 'a missing place takes nothing');
 });
 
-test('storeRecord replaces a place\u2019s own record in place but never a fold', () => {
+test('storeRecord replaces a place\u2019s record in place - folds included', () => {
     const store = normalizeStore();
     const first = storeRecord(store, { key: 'A', place: 'A', prompt: 'one', path: '/one.png' });
 
     // The brush on the place: its own record is replaced in place, so every
-    // reply at that place repaints together.
+    // reply at that place repaints together and the pointer never moves.
     const again = storeRecord(store, { key: 'A', place: 'A', prompt: 'two', path: '/two.png', overwrite: true });
     assert.equal(again.id, first.id, 'the place keeps its record and the picture is replaced');
     assert.equal(again.path, '/two.png');
 
-    // A fold: one record registered under two places. Overwriting it in
-    // place would repaint both places at once - the fresh picture takes the
-    // brushed key alone and the other place keeps the record it knew.
+    // A fold: one record registered under two names - the user's own "same
+    // as" decision. The brush repaints it in place all the same: one place in
+    // two spellings gets one fresh picture, every folded name wearing it.
     aliasLocation(store, 'B', first.id);
     const fresh = storeRecord(store, { key: 'A', place: 'A', prompt: 'three', path: '/three.png', overwrite: true });
-    assert.notEqual(fresh.id, first.id, 'a shared record is never overwritten in place');
-    assert.equal(store.keys[locationKey('A')], fresh.id);
-    assert.equal(store.keys[locationKey('B')], first.id, 'the other place keeps the record it knew');
+    assert.equal(fresh.id, first.id, 'a shared record is repainted in place - the pointer never moves');
+    assert.equal(store.records.bg_1.path, '/three.png');
+    assert.equal(store.keys[locationKey('B')], first.id, 'the folded name wears the fresh picture too');
 });
 
 test('resolveRecordId tolerates every way the watcher writes an id', () => {
@@ -338,7 +345,7 @@ test('sceneUrl with a base speaks absolute urls only', () => {
     assert.equal(sceneUrl(42), null);
 });
 
-test('knownBackgroundsList serves the newest places first, capped', () => {
+test('knownBackgroundsList serves the newest places first, and all of them by default', () => {
     const store = normalizeStore();
     storeRecord(store, { key: 'A', place: 'A', prompt: 'pa', path: '/a.png', createdAt: 1 });
     storeRecord(store, { key: 'B', place: 'B', prompt: 'pb', path: '/b.png', createdAt: 3 });
@@ -347,6 +354,26 @@ test('knownBackgroundsList serves the newest places first, capped', () => {
     const list = knownBackgroundsList(store, { limit: 2 });
     assert.deepEqual(list.map(entry => entry.place), ['B', 'C']);
     assert.deepEqual(Object.keys(list[0]), ['id', 'place', 'prompt', 'vehicle', 'space']);
+    assert.deepEqual(knownBackgroundsList(store).map(entry => entry.place), ['B', 'C', 'A'], 'the default menu is never capped');
+});
+
+test('pruneStore retires the fold loser the moment nothing wears it', () => {
+    const store = normalizeStore();
+    storeRecord(store, { key: 'Living room', place: 'Living room', prompt: 'one', path: '/one.png' });
+    storeRecord(store, { key: 'Living room balcony', place: 'Living room balcony', prompt: 'two', path: '/two.png' });
+
+    const reply = { mes: 'x', extra: {} };
+    setStamp(reply, 0, 'bg_1');
+
+    // The user folds the living room into the balcony: the reply takes the
+    // balcony's pointer and the loser leaves the library at once - its name
+    // with it, ids never recycled.
+    setStamp(reply, 0, 'bg_2');
+    assert.equal(pruneStore(store, [reply]), true);
+    assert.equal(store.records.bg_1, undefined, 'the loser is retired');
+    assert.equal(store.keys[locationKey('Living room')], undefined, 'and its name with it');
+    assert.equal(store.records.bg_2.prompt, 'two', 'the survivor keeps its picture');
+    assert.equal(pruneStore(store, [reply]), false, 'nothing left to prune');
 });
 
 test('decide turns a resolved place into none, apply, or watch', () => {
@@ -426,6 +453,18 @@ test('buildWatcherRequest serves the store and the story, and knows force', () =
     assert.ok(full.prompt.includes('- bg_1: A [World location: A], Description: a pier at dusk (on screen)'), 'the on-screen entry is marked so the model can copy its id');
 
     assert.ok(watcherSystemPrompt({ force: true }).includes('fresh image'), 'force switches matching off');
+});
+
+test('the watcher menu lists the whole library, never a newest few', () => {
+    const store = normalizeStore();
+    for (let i = 1; i <= 15; i += 1) {
+        storeRecord(store, { key: `Place ${i}`, place: `Place ${i}`, prompt: `p${i}`, path: `/${i}.png`, createdAt: i });
+    }
+
+    const request = buildWatcherRequest({ store, messages: [msg('<scene location="Place 15" /> x')], tagged: true });
+    for (let i = 1; i <= 15; i += 1) {
+        assert.ok(request.prompt.includes(`- bg_${i}: Place ${i} `), `bg_${i} is on the menu - a judge that cannot see a picture cannot name it`);
+    }
 });
 
 test('watcherSystemPrompt keeps the answer format while the core stays tunable', () => {

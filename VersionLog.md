@@ -1,5 +1,20 @@
 # Meziverse — version log
 
+## 2.12.8 - 2026-12-05
+
+The background rules untangled: one place, one picture, and only the user's word folds two places into one.
+
+### An edit names the place, and the place owns the picture
+- A location edit - the narration ribbon's pencil, or the review's **Same as …** merge - is the user's word on where the reply happens. When the edited name is one the library knows **by string**, the reply simply takes that place's picture (`editPointerTake`): arithmetic, never judgement, and it works both ways - folding "Living room" into "Living room balcony" hands those turns `bg_2`, the other direction hands them `bg_1`. The survivor is the record owning the name you folded into; the fold's loser leaves the library the moment nothing wears it (`pruneStore`, every swipe variant counted).
+- Any other name is a place of its own - **"Living room balcony" is never "Living room"** - and goes to the watcher, which judges same/known/new as always. The old rename path (`reconcileRecordPlace`) is gone: it folded substring-similar names behind the user's back (the balcony case) and stole keys from the surviving record.
+
+### The brush repaints in place - folds included
+- A manual re-draw now always replaces the record's image under the same pointer, even when the record is shared by several names: a fold means "these are one place", so one fresh picture serves every folded name. `retargetStamps` and its "folds die one brush at a time" split are retired - un-merging is a curation act in the review, never a brush side effect.
+
+### The watcher sees the whole library
+- `<knownBackgrounds>` and `<parkingLot>` list **every** picture the chat has - the 12-entry cap is gone (only the no-tag place trail still asks for a few). A judge that cannot see a picture cannot name it, so old places were invisible and got re-drawn as "new".
+- `manifest.json` and the top-bar version both read 2.12.8; the synthetic suite stands at 419 tests. Landed on `Background_Module`.
+
 ## 2.12.7 - 2026-12-04
 
 Two tidy things in one: the Music DJ's words join their watcher siblings in `prompts.js` (and the DJ prompt joins the dev-only block), and a storm behind glass finally runs water down the pane.

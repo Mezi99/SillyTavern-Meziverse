@@ -31,18 +31,17 @@ import {
     collapseTransports,
     decide,
     decideTransport,
+    editPointerTake,
     fallbackLocationPrompt,
     fallbackTransportPrompt,
     knownVehicles,
-    locationKey,
+    lookupRecord,
     noteBaseline,
     parseWatcherReply,
-    placeNamesLikelySame,
     placeShortName,
     planResolution,
     pruneStore,
     recoverCurrentKey,
-    reconcileRecordPlace,
     resolveRecordId,
     resolveWatcherClaim,
     resolveStampId,
@@ -205,23 +204,30 @@ export function initBackgrounds({ isOpen } = {}) {
         if (!uiIsOpen()) return;
         const index = Number(mesId);
 
-        // A re-spelled location keeps its picture: the record the reply
-        // points at is renamed and re-keyed to the edited name, so the scene
-        // tag and the library never drift apart. A reply whose place really
-        // changed (another spot entirely) falls through to the ordinary
-        // re-resolution below - its old picture does not fit the new place.
+        // An edited location is the user's word on where the reply happens.
+        // When the new name is one the library knows by string - a "same as"
+        // fold chosen in the review, or a rename onto an existing place - the
+        // reply takes that place's picture: arithmetic, never judgement. Any
+        // other name is a place of its own and goes to the watcher, which
+        // judges same/known/new as always.
         const messages = chatMessages();
         const message = messages[index];
         if (message && !message.is_user) {
-            const own = stampOf(message, Number(message.swipe_id ?? 0));
+            const store = bgStore();
+            const swipeId = Number(message.swipe_id ?? 0);
+            const own = stampOf(message, swipeId);
             const place = resolveScene(messages, index, { persona: personaName() })?.scene?.placeFull || '';
-            const record = own ? bgStore().records?.[own] : null;
-            if (record && place && placeNamesLikelySame(place, record.place)) {
-                reconcileRecordPlace(bgStore(), own, place);
+            const take = editPointerTake(store, place, own);
+            if (take) {
+                setStamp(message, swipeId, take);
+                // The fold's loser leaves the library the moment nothing
+                // wears it - every swipe variant counted.
+                pruneStore(store, messages);
                 saveChatMetadata();
                 void syncShownBackground();
                 return;
             }
+            if (own && lookupRecord(store, place)?.id === own) return;
         }
 
         requestBackground({ index, refresh: true }).catch?.(error => {
@@ -744,13 +750,13 @@ async function generateBackground({ store, index, swipeId, place, description, f
     if (my !== chainSeq) return { status: 'superseded' };
 
     // `overwrite` is the brush's "replace it" - the place has one canonical
-    // record and the retry redraws it everywhere it recurs, newest wins. The
+    // record and the redraw repaints it everywhere it recurs, folds included:
+    // a record shared by several names is one place in several spellings, so
+    // the fresh picture serves them all and the pointer never moves. The
     // record keeps the description WITHOUT the style suffix: the style rides
-    // in at draw time, so the library reads clean. When the place's old
-    // record was a fold (shared with other places) the fresh picture takes a
-    // record of its own and this place's replies follow it. A ride parks in
-    // the lot instead: one record per vehicle-and-space, replaced IN PLACE,
-    // so every ride wearing that interior repaints together.
+    // in at draw time, so the library reads clean. A ride parks in the lot
+    // instead: one record per vehicle-and-space, replaced IN PLACE, so every
+    // ride wearing that interior repaints together.
     if (ride) {
         const record = parkTransport(store, {
             vehicle: ride.vehicle,
@@ -768,8 +774,6 @@ async function generateBackground({ store, index, swipeId, place, description, f
         return { status: 'generated', record };
     }
 
-    const key = locationKey(place);
-    const priorId = store?.keys?.[key] || null;
     const record = storeRecord(store, {
         key: place,
         place,
@@ -778,36 +782,12 @@ async function generateBackground({ store, index, swipeId, place, description, f
         overwrite: !!force,
     });
     if (!record) return { status: 'error', error: 'The background could not be remembered.' };
-    if (priorId && priorId !== record.id) retargetStamps(priorId, record, key);
 
     stampLanded(index, swipeId, record.id);
     console.debug(`${LOG} background set`, { place, path: result.path });
     globalThis.toastr?.success?.(place ? `Background set: ${placeShortName(place)}` : 'Background set');
 
     return { status: 'generated', record };
-}
-
-/**
- * The fresh picture's half of the fold healing: every reply of THIS place
- * still pointing at the displaced record follows the fresh picture - replies
- * of other places keep the record they knew, folds dying one brush at a time.
- */
-function retargetStamps(priorId, record, key) {
-    const messages = chatMessages();
-    const persona = personaName();
-
-    for (let index = 0; index < messages.length; index += 1) {
-        const message = messages[index];
-        if (!message || message.is_user) continue;
-        if (locationKey(resolveScene(messages, index, { persona })?.scene?.placeFull || '') !== key) continue;
-
-        const variants = Math.max(1, Array.isArray(message.swipe_info) ? message.swipe_info.length : 1);
-        for (let swipeId = 0; swipeId < variants; swipeId += 1) {
-            if (stampOf(message, swipeId) === priorId) setStamp(message, swipeId, record.id);
-        }
-    }
-
-    saveChatMetadata();
 }
 
 /**
