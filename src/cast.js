@@ -176,11 +176,16 @@ export function renderCast(scene) {
     const resetScroll = joined !== lastNames;
     lastNames = joined;
 
-    host.hidden = names.length === 0;
+    // The door and the mask stay put as long as the Avatars master switch is
+    // on: the roster emptying - a scene whose only occupant is the persona,
+    // which splitPresent withholds - hides the posters and nothing else,
+    // exactly what the mask's own press does.
+    host.hidden = false;
     host.setAttribute('aria-label', names.length ? `Cast: ${names.join(', ')}` : 'Cast');
 
     if (!names.length) {
         track.replaceChildren();
+        refreshCastSizing();
         return;
     }
 
