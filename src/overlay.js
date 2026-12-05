@@ -1325,11 +1325,15 @@ function buildWeatherV2(layer, lights) {
 
     // weather through the window (indoors): static condensation beads on the
     // glass - tiny micro droplets, no animation (calibrated in the design file)
-    // - and, in a storm only, rivulets running down the glass (see the css)
+    // - and, in a storm only, rivulets running down the glass (see the css).
+    // A storm's glass runs denser than rain's: all the beads show there, with
+    // a handful of big stuck drops among them; rain keeps the lighter set
     lights.appendChild(el('mz-wx mz-wx-pane', [el('mz-wx-pane-flash')]));
+    let bead = 0;
     layer.appendChild(el('mz-wx mz-wx-pane', [
-        el('mz-wx-pane-drops', many(140, i => {
-            const size = Math.pow(Math.random(), 1.6) * 6.5 + 2;
+        el('mz-wx-pane-drops', many(180, i => {
+            bead += 1;
+            const size = bead > 174 ? R(9, 13) : Math.pow(Math.random(), 1.6) * 6.5 + 2;
             i.style.width = `${size.toFixed(1)}px`;
             i.style.height = `${(size * R(.95, 1.12)).toFixed(1)}px`;
             i.style.left = `${R(.5, 99).toFixed(2)}%`;
@@ -1337,13 +1341,13 @@ function buildWeatherV2(layer, lights) {
             i.style.opacity = R(.55, .95).toFixed(2);
             return i;
         })),
-        el('mz-wx-pane-rivulets', many(7, i => set(i, {
+        el('mz-wx-pane-rivulets', many(28, i => set(i, {
             x: `${R(3, 97).toFixed(1)}%`,
-            w: `${R(1.5, 3).toFixed(1)}px`,
-            len: `${R(90, 210).toFixed(0)}px`,
-            dur: `${R(16, 34).toFixed(1)}s`,
-            delay: `-${R(0, 30).toFixed(1)}s`,
-            o: R(.2, .45).toFixed(2),
+            w: `${R(2, 4).toFixed(1)}px`,
+            len: `${R(60, 260).toFixed(0)}px`,
+            dur: `${R(10, 40).toFixed(1)}s`,
+            delay: `-${R(0, 36).toFixed(1)}s`,
+            o: R(.35, .65).toFixed(2),
             sway: `${R(-18, 18).toFixed(0)}px`,
         }))),
     ]));

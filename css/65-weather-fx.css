@@ -354,21 +354,23 @@
         inset 0 -1px 2px rgba(0, 12, 28, .5);
     display: none;
 }
-.mz-frame[data-mz-win="rain"] .mz-wx-pane-drops i,
+/* rain wears the lighter set (the first 90); a storm shows every bead,
+   the big stuck drops among them */
+.mz-frame[data-mz-win="rain"] .mz-wx-pane-drops i:nth-child(-n+90),
 .mz-frame[data-mz-win="storm"] .mz-wx-pane-drops i { display: block; }
 
 /* storm only: rivulets running down the glass. Each is one streak - a faint
    trail with a bright head at its lower end - creeping, stalling and
    slipping like real water on glass. Plain rain keeps its beads still.
-   The wrap's soft center fade keeps the middle of the view clear, the way
-   window drops thin out toward center. */
+   Tuned to read over a painted background: the head stays bright and the
+   center fade only thins them through the middle of the view. */
 .mz-wx-pane-rivulets {
     position: absolute;
     inset: 0;
     opacity: 0;
     transition: opacity 900ms var(--mz-ease);
-    -webkit-mask-image: radial-gradient(ellipse 70% 62% at 50% 50%, rgba(0, 0, 0, .35), #000 72%);
-    mask-image: radial-gradient(ellipse 70% 62% at 50% 50%, rgba(0, 0, 0, .35), #000 72%);
+    -webkit-mask-image: radial-gradient(ellipse 70% 62% at 50% 50%, rgba(0, 0, 0, .55), #000 72%);
+    mask-image: radial-gradient(ellipse 70% 62% at 50% 50%, rgba(0, 0, 0, .55), #000 72%);
 }
 .mz-frame[data-mz-win="storm"] .mz-wx-pane-rivulets { opacity: calc(.95 * var(--mz-wx-gain)); }
 
@@ -376,11 +378,11 @@
     position: absolute;
     top: -14%;
     left: var(--x, 50%);
-    width: var(--w, 2px);
+    width: var(--w, 3px);
     height: var(--len, 150px);
     border-radius: 0 0 3px 3px;
-    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--mz-wx-ink) 20%, transparent) 55%, color-mix(in srgb, var(--mz-wx-ink) 60%, transparent));
-    box-shadow: 0 1px 3px color-mix(in srgb, var(--mz-wx-ink) 30%, transparent);
+    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--mz-wx-ink) 25%, transparent) 45%, color-mix(in srgb, var(--mz-wx-ink) 75%, transparent));
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--mz-wx-ink) 40%, transparent);
     animation: mz-rivulet var(--dur, 22s) linear infinite;
     animation-delay: var(--delay, 0s);
 }
