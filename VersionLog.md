@@ -11,7 +11,7 @@ Two tidy things in one: the Music DJ's words join their watcher siblings in `pro
 ### Rivulets on the storm glass
 - Indoors during a **storm**, the window now runs real water: **ten teardrop drops** - glint top-left, bright bottom refraction rim, dark top shade and a dark contact shadow - sliding down the glass over 12-22 seconds each, each dragging a **hairline wet trail that grows behind it** (4px to 150px, fading as it goes). That head-plus-growing-trail shape is what makes water read as water on glass instead of slow rain. The trail wears the family ink (`--mz-wx-ink`) so the hour's light still rides the water; the glint and rim stay white, like real highlights.
 - A storm's glass is **denser than rain's**: all 180 condensation beads show there with a handful of big stuck drops among them, while rain keeps the lighter 90-bead set exactly as it was. The storm's pane flash still fires through the running water. The reference design's per-drop backdrop lens was deliberately not ported - it cannot see the picture through the pane's opacity layer - the bead shading carries the look instead.
-- `manifest.json` and the top-bar version both read 2.12.7; the synthetic suite stands at 416 tests (the move is pure structure, the drops pure scenery). Landed on `Background_Module`.
+- `manifest.json` and the top-bar version both read 2.12.7; the synthetic suite stands at 416 tests (the move is pure structure, the drops pure scenery). Landed on `main` from `Background_Module`.
 
 ## 2.12.6 - 2026-12-04
 
