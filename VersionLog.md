@@ -1,6 +1,6 @@
 # Meziverse — version log
 
-## 2.12.8 - 2026-12-05
+## 2.12.9 - 2026-12-05
 
 The background rules untangled: one place, one picture, and only the user's word folds two places into one.
 
@@ -15,7 +15,7 @@ The background rules untangled: one place, one picture, and only the user's word
 - `<knownBackgrounds>` and `<parkingLot>` list **every** picture the chat has - the 12-entry cap is gone (only the no-tag place trail still asks for a few). A judge that cannot see a picture cannot name it, so old places were invisible and got re-drawn as "new".
 ### The strip's door and mask never leave
 - When a scene's only occupant is your own character, the roster empties (`splitPresent` withholds the persona) and used to take the whole strip row with it - **including the library door and the theatre mask**. The mask's own contract says they stay as long as the Avatars master switch is on, and now they do: an empty roster hides the posters and nothing else, exactly like the mask's press. The master switch off still hides the whole row, and the scroll arrows re-lay with the emptier track instead of lingering.
-- `manifest.json` and the top-bar version both read 2.12.8; the synthetic suite stands at 419 tests. Landed on `Background_Module`.
+- `manifest.json` and the top-bar version both read 2.12.9; the synthetic suite stands at 419 tests. Landed on `Background_Module`.
 
 ## 2.12.7 - 2026-12-04
 
