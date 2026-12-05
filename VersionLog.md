@@ -9,7 +9,7 @@ The pane head grows a second hand: the aperture takes over the full scene chain,
 - The repaint rebuilds the prompt from the **saved** one - the library record's bare description, stitched with the CURRENT style and negatives (`compileBgPrompt`) - and paints through ST's `/imagine` exactly like the chain. Records keep the description style-free, so a style change shapes every repaint from then on.
 - The record is repainted **in place**: id, keys and stamps untouched, so the pointer never moves and every turn wearing the place - folded names included, ride interiors too - shows the fresh picture together. The shown turn is read from the pane at click time, never the chat's end.
 - Both buttons share one busy state (one image at a time) and stand aside with the reason in their titles when Image Generation cannot draw; the brush also stands aside when the shown turn's place has **no saved prompt** yet - the aperture is the way to draw one. The settings sheet's "Draw one now" stays the full chain.
-- `manifest.json` and the top-bar version both read 2.13.0; the synthetic suite stands at 420 tests. Landed on `Background_Module`.
+- `manifest.json` and the top-bar version both read 2.13.0; the synthetic suite stands at 420 tests. Landed on `main` from `Background_Module`.
 
 ## 2.12.9 - 2026-12-05
 
