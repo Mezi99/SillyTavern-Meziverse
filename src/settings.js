@@ -6,8 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT } from './prompts.js';
-import { DEFAULT_DJ_PROMPT } from './musicdj.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5

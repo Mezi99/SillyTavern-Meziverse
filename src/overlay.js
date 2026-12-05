@@ -8,7 +8,7 @@
 
 import { chatMessages, currentChatId, errorText, imageGenerationStatus, on, sendUserMessage, stopGeneration, clickComposerControl, clickOptionsMenu, hasParentChat, stComposer, stDefaultBackground } from './st.js';
 import { settings, saveSettings, avatarsOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
-import { DEFAULT_DJ_PROMPT, getLastDjRequest } from './musicdj.js';
+import { getLastDjRequest } from './musicdj.js';
 import {
     forceBackground,
     getLastWatcherRequest,
@@ -19,7 +19,7 @@ import {
     uiOpened,
 } from './bgchain.js';
 import { sceneUrl, isNoPicture } from './backgrounds.js';
-import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT } from './prompts.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_DJ_PROMPT } from './prompts.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
 import { mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
@@ -44,7 +44,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.12.6';
+const VERSION = '2.12.7';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -484,15 +484,17 @@ const FRAME_HTML = `
                                 <button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="music-key-remove">Remove</button>
                                 <span class="mz-music-keystate" data-mz="music-key-state"></span>
                             </div>
-                        </div>
-                        <div class="mz-adv-field">
-                            <div class="mz-adv-label"><span>DJ prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="music-dj-prompt-reset">Restore default</button></div>
-                            <textarea class="mz-textarea" rows="5" data-mz="music-dj-prompt" aria-label="Music DJ prompt"></textarea>
-                        </div>
-                        <div class="mz-adv-field">
-                            <div class="mz-adv-label"><span>Last request</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="music-dj-show-request">Show</button></div>
-                            <pre class="mz-bg-request" data-mz="music-dj-request" hidden></pre>
-                        </div>
+                        </div>${DEV_EXTRAS ? `
+                        <div class="mz-adv-debug">
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>DJ prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="music-dj-prompt-reset">Restore default</button></div>
+                                <textarea class="mz-textarea" rows="5" data-mz="music-dj-prompt" aria-label="Music DJ prompt"></textarea>
+                            </div>
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Last request</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="music-dj-show-request">Show</button></div>
+                                <pre class="mz-bg-request" data-mz="music-dj-request" hidden></pre>
+                            </div>
+                        </div>` : ''}
                     </div>
                 </div>
             </div>

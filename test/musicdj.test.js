@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    DEFAULT_DJ_PROMPT,
-    PICK_MODES,
     djMessages,
-    djSystemPrompt,
     parseDjAnswer,
     tidyQuery,
 } from '../src/musicdj.js';
+import {
+    DEFAULT_DJ_PROMPT,
+    PICK_MODES,
+    djSystemPrompt,
+} from '../src/prompts.js';
 
 /* ---------- djSystemPrompt ---------- */
 

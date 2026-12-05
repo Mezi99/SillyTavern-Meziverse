@@ -5,8 +5,8 @@ import {
     DEFAULT_BG_PROMPT_OFF,
     DEFAULT_BG_PROMPT_ON,
     DEFAULT_BG_TRANSPORT_PROMPT,
+    DEFAULT_DJ_PROMPT,
 } from '../src/prompts.js';
-import { DEFAULT_DJ_PROMPT } from '../src/musicdj.js';
 import { castVisibleOn, dialogueFaceMode, setCastVisible, settings } from '../src/settings.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */

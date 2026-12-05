@@ -18,79 +18,23 @@
  * format are appended by code, so no edit can break parsing - or take the
  * story's own genre out of the pick.
  *
- * Pure: the prompt assembly and the answer parse have no DOM and no side
+ * Pure: the question's assembly and the answer parse have no DOM and no side
  * effects. The watcher call and the pacing below are the runtime, and the
  * player is reached only through the controller handed in.
  */
 
 import { chatMessages, generateRaw } from './st.js';
 import { splitStory } from './history.js';
+import { djSystemPrompt } from './prompts.js';
 
 const LOG = '[Meziverse music dj]';
 
 /* ---------- the protocol (pure) ---------- */
 
-/**
- * The DJ's rules - the creative core the user may edit. The pick style and
- * the answer format are appended by `djSystemPrompt`, never part of this
- * text.
- */
-export const DEFAULT_DJ_PROMPT = `You are the music supervisor for an interactive story. You read the story's recent turns - the latest story turn kept separate at the end - and decide what the scene should sound like, the way a supervisor spots music for a film. You have no tools: the app searches YouTube with your searchQuery and plays a playable result.
-
-How to decide:
-- Read the world first. The scene tags and the narration give you the era (a date, a technology, a costume), the place (a tavern, a starship corridor, a rain-soaked street) and the culture. The world decides the sound; the moment decides only its intensity. A Wild West tale, a medieval tale, a science-fiction tale and a modern tale must never sound alike.
-- Keep the current track with action "none" while it still clearly fits. Music that is merely different is not better. Change only on a real shift in place, pace or mood, or when the question marks a forced fresh pick, which needs a clearly different choice that still fits the world.
-- Choose for the scene, not the plot: never put character names, plot details, props or quoted lines into the choice.
-- Never target Shorts, memes, reaction videos, compilations of unrelated tracks, or joke clips.
-- Volume 20-40 for quiet scenes and 60-85 for action; answer "volume" alone when only loudness should change.`;
-
-/**
- * The pick styles, code-owned so the core stays free of mode plumbing. Both
- * take the genre from the story itself - the whole point is that different
- * worlds sound different - and both fall back to a vibe query rather than
- * invent anything.
- */
-export const PICK_MODES = {
-    orchestra: `PICK STYLE - ORCHESTRA (the score): choose underscore - instrumental music that plays under the scene and that nobody in the story hears. Never choose songs with vocals.
-
-searchQuery: YouTube matches video titles, so write it the way uploaders title their videos: 3 to 6 words, in this order.
-1. World: the era or setting in one or two plain words (medieval, western, cyberpunk, 1920s, feudal Japan, space station, haunted mansion).
-2. Sound: one genre or one lead instrument (tavern lute, saloon piano, dark ambient, synthwave, solo cello, taiko drums).
-3. Format: exactly one of: music, ambience, soundtrack, ost.
-Add one feeling word before the format word only when the scene is clearly tense, calm, sad, romantic or epic.
-Good: "medieval tavern lute music", "cyberpunk rain ambience", "western saloon piano", "feudal Japan tense soundtrack", "haunted mansion dark ambient".
-Bad: strings of adjectives; names from the story; the exact action of the scene; quotation marks; stacking instrumental, no copyright, extended, mix, hour, loop or HD; anything over 6 words. Fewer, commoner words match more videos.
-
-alternates: up to 2 backup queries, each a broader 2 to 3 words (the world plus the format), tried in order only if the first search finds nothing playable.`,
-
-    songs: `PICK STYLE - SONGS (source music): choose one real, well-known song that belongs in the story's world - what a character would hear on a radio, in a bar or on a playlist, or that carries the scene like a film's needle-drop. Fit the era first (nothing released after the story's time; classics for a retro or historical tale), then the genre, then the mood.
-
-searchQuery: exactly "Artist - Title" and nothing else: no "official", "audio", "lyrics", year or quotation marks. Choose a song with a standard studio recording that is widely uploaded; avoid live versions, covers, remixes, and anything you are not certain exists. Never invent a song.
-
-alternates: up to 2 other real songs in the same form ("Artist - Title"), by different artists, that fit the scene about as well. They are tried in order if the first song cannot be played here.
-
-If the world has no real songs (high fantasy, far future), choose instrumental music instead and write searchQuery in the ORCHESTRA form: 3 to 6 words, world, sound, format.`,
-};
-
-const ANSWER_FORMAT = [
-    'Answer with one JSON object and nothing else:',
-    '{"action":"play"|"volume"|"none","mood":"2-4 words","searchQuery":"..."|null,"alternates":["...","..."],"volume":number|null}',
-    '- play: searchQuery is required; alternates is optional (up to 2, as the pick style says).',
-    '- volume: volume is required (0-100); the others are null or empty.',
-    '- none: everything else is null or empty.',
-].join('\n');
-
-/**
- * The DJ's whole system prompt: the core (the user's), then the pick style
- * and the answer format, appended by code.
- *
- * @param {{core?:string, mode?:'orchestra'|'songs'}} [options]
- */
-export function djSystemPrompt({ core = DEFAULT_DJ_PROMPT, mode = 'orchestra' } = {}) {
-    const base = typeof core === 'string' && core.trim() ? core.trim() : DEFAULT_DJ_PROMPT;
-    const style = PICK_MODES[mode] ?? PICK_MODES.orchestra;
-    return `${base}\n\n${style}\n\n${ANSWER_FORMAT}`;
-}
+// The DJ's words themselves - the core, the pick styles, the answer format -
+// and the system-prompt stitcher live in prompts.js. What stays here is the
+// question's assembly from the story and the playing track, and the parsing
+// of the answer back.
 
 /**
  * The DJ's question, as chat turns shaped like the main chat: the story's
