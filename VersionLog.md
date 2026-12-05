@@ -1,5 +1,17 @@
 # Meziverse — version log
 
+## 2.12.7 - 2026-12-04
+
+Two tidy things in one: the Music DJ's words join their watcher siblings in `prompts.js` (and the DJ prompt joins the dev-only block), and a storm behind glass finally runs water down the pane.
+
+### The Music DJ's words move to `prompts.js`
+- `DEFAULT_DJ_PROMPT`, the two `PICK_MODES`, the answer contract and the `djSystemPrompt` stitcher now live in `prompts.js` beside the watcher's cores - the one home for "the words we send to models" is complete. Byte-identical (fidelity-checked before the move); `musicdj.js` keeps the question's assembly, the answer parse and its call. The `PROMPT_DEFAULT_REFRESH` sentence that lingered in `Technical.md` is gone with this pass - that migration has not existed since 2.12.3.
+- The settings sheet's **Key & prompt** fold now follows the Backgrounds' Prompts fold exactly: behind the `DEV_EXTRAS` build flag the **DJ prompt** and **Last request** sit in one `mz-adv-debug` block, and a release renders the API key alone.
+
+### Rivulets on the storm glass
+- Indoors during a **storm**, the window now runs water: seven rivulets, each one streak - a faint trail with a bright head at its lower end - creeping, stalling and slipping down the glass on uneven keyframes (water on glass never falls at one speed). They wear the family ink (`--mz-wx-ink`), so the water carries the hour's light like every other effect since 2.12.5, and a soft center fade keeps the middle of the view clear - the same readability trick the reference extension uses for its window drops. Plain rain keeps its static condensation beads exactly as they were; the storm's pane flash still fires through the running water.
+- `manifest.json` and the top-bar version both read 2.12.7; the synthetic suite stands at 416 tests (the move is pure structure, the rivulets pure scenery). Landed on `Background_Module`.
+
 ## 2.12.6 - 2026-12-04
 
 The avatar strip learns two manners of its own - a mask to hide it and arrows to walk it - and the top bar gives its library pill up to the strip.
