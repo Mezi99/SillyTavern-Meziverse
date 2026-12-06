@@ -43,6 +43,7 @@ import {
     pruneStore,
     recoverCurrentKey,
     repaintRecord,
+    repaintRecordFor,
     resolveRecordId,
     resolveWatcherClaim,
     resolveStampId,
@@ -324,10 +325,12 @@ export async function forceBackground(at = null) {
 }
 
 /**
- * The record the repaint would repaint: the picture in effect for the shown
- * turn - its own stamp first, the carried one otherwise - falling back to the
- * governing place's own record. Null when nothing was ever drawn there, and
- * then there is no saved prompt to paint from.
+ * The record the repaint would repaint, for the turn the pane shows: the
+ * picture in effect (its own stamp first, the carried one otherwise), the
+ * governing place's own record, or the parking lot's interior for a ride
+ * whose turn carries no stamp of its own. Null when nothing was ever drawn
+ * there - and then the brush stands aside. The seam's thin door onto the pure
+ * `repaintRecordFor`.
  *
  * @param {number|null} [at] the shown turn's index, straight from the pane
  * @returns {object|null}
@@ -336,11 +339,8 @@ export function repaintCandidate(at = null) {
     const messages = chatMessages();
     if (!currentChatId() || !messages.length) return null;
 
-    const store = bgStore();
     const index = brushTargetIndex(messages, Number.isInteger(at) ? at : shownTarget());
-    const record = resolveStampRecord(store, messages, index)
-        || lookupRecord(store, resolveScene(messages, index, { persona: personaName() })?.scene?.placeFull || '');
-    return record?.prompt ? record : null;
+    return repaintRecordFor(bgStore(), messages, index, { persona: personaName() });
 }
 
 /**

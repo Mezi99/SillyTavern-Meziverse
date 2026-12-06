@@ -37,6 +37,7 @@ import {
     recoverCurrentKey,
     recordSrc,
     repaintRecord,
+    repaintRecordFor,
     resolveRecordId,
     resolveStampId,
     restorePlan,
@@ -283,6 +284,71 @@ test('repaintRecord swaps the picture under a record and touches nothing else', 
 
     assert.equal(repaintRecord(store, 'bg_999', { path: '/x.png' }), null, 'an unknown record is refused');
     assert.equal(repaintRecord(store, 'bg_1', { path: '  ' }), null, 'a missing path is refused');
+});
+
+test('collapseTransports reads each variant and writes only that variant', () => {
+    const store = normalizeStore();
+    const emira = parkTransport(store, { vehicle: "Jin's Lotus Emira", place: "City | En Route | Jin's Lotus Emira", prompt: 'sports car interior', path: '/emira.png', createdAt: 1 });
+    const chevy = parkTransport(store, { vehicle: "Mike's Chevy GMT400", place: "City | En Route | Mike's Chevy GMT400", prompt: 'truck interior', path: '/chevy.png', createdAt: 2 });
+    const docks = storeRecord(store, { key: 'City | Docks', place: 'City | Docks', prompt: 'wet docks at night', path: '/docks.png' });
+
+    // One reply, two swipes in two different rides: each variant keeps its
+    // own interior - the active variant's reading never writes the other.
+    const rides = {
+        mes: '<scene location="City | En Route | Jin\'s Lotus Emira" /> x',
+        swipes: [
+            '<scene location="City | En Route | Jin\'s Lotus Emira" /> x',
+            '<scene location="City | En Route | Mike\'s Chevy GMT400" /> y',
+        ],
+        swipe_id: 0,
+        swipe_info: [{ extra: {} }, { extra: {} }],
+    };
+    setStamp(rides, 0, emira.id);
+    setStamp(rides, 1, chevy.id);
+    collapseTransports(store, [rides]);
+    assert.equal(stampOf(rides, 0), emira.id);
+    assert.equal(stampOf(rides, 1), chevy.id, 'one variant\u2019s ride never writes another variant\u2019s picture');
+
+    // A variant whose text ends in a place keeps its place picture while its
+    // sibling's ride normalizes.
+    const mixed = {
+        mes: '<scene location="City | En Route | Jin\'s Lotus Emira" /> x',
+        swipes: [
+            '<scene location="City | En Route | Jin\'s Lotus Emira" /> x',
+            '<scene location="City | Docks" /> z',
+        ],
+        swipe_id: 0,
+        swipe_info: [{ extra: {} }, { extra: {} }],
+    };
+    setStamp(mixed, 0, emira.id);
+    setStamp(mixed, 1, docks.id);
+    collapseTransports(store, [mixed]);
+    assert.equal(stampOf(mixed, 0), emira.id);
+    assert.equal(stampOf(mixed, 1), docks.id, 'a place variant is never stomped by its sibling\u2019s ride');
+});
+
+test('repaintRecordFor finds the picture in effect, the place, or the parking lot', () => {
+    const store = normalizeStore();
+    const emira = parkTransport(store, { vehicle: "Jin's Lotus Emira", place: "City | En Route | Jin's Lotus Emira", prompt: 'sports car interior', path: '/emira.png' });
+    const docks = storeRecord(store, { key: 'City | Docks', place: 'City | Docks', prompt: 'wet docks at night', path: '/docks.png' });
+
+    // A ride turn with no stamp of its own finds the parking lot - the
+    // brush must never stand aside while the lot holds the interior.
+    const rideTurn = msg('<scene location="City | En Route | Jin\'s Lotus Emira" /> x');
+    assert.equal(repaintRecordFor(store, [rideTurn], 0), emira, 'the lot answers for a ride turn with no stamp');
+
+    // The picture in effect wins: a turn wearing a record repaints that one.
+    const carried = msg('<scene location="City | En Route | Jin\'s Lotus Emira" /> x');
+    setStamp(carried, 0, docks.id);
+    assert.equal(repaintRecordFor(store, [carried], 0), docks, 'the stamp walk-back is the picture in effect');
+
+    // A place turn resolves to its own record.
+    const placeTurn = msg('<scene location="City | Docks" /> x');
+    assert.equal(repaintRecordFor(store, [placeTurn], 0), docks);
+
+    // Nothing anywhere: no saved prompt, the brush stands aside.
+    assert.equal(repaintRecordFor(store, [msg('<scene location="Nowhere | Far" /> x')], 0), null);
+    assert.equal(repaintRecordFor(store, [], 0), null);
 });
 
 test('resolveRecordId tolerates every way the watcher writes an id', () => {

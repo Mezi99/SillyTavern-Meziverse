@@ -23,7 +23,7 @@
  * drawing, applying and scheduling - happens in bgchain.js.
  */
 
-import { describeScene, describeScenes, splitLocation } from './scene.js';
+import { describeScene, describeScenes, resolveScene, splitLocation } from './scene.js';
 import { WATCHER_SCHEMA, watcherSystemPrompt, watcherTransportSystemPrompt } from './prompts.js';
 import { parseTags, stripNonSceneTags } from './tags.js';
 
@@ -801,6 +801,33 @@ export function brushTargetIndex(messages, at = null) {
 }
 
 /**
+ * The record the repaint would repaint: the picture in effect for one turn -
+ * its own stamp first, the carried one otherwise - then the governing place's
+ * own record, then the parking lot's interior for a ride whose turn carries
+ * no stamp of its own (the lot answers "what does this show" everywhere).
+ * Null when nothing was ever drawn there, and then there is no saved prompt
+ * to paint from.
+ *
+ * @param {object} store
+ * @param {Array} messages
+ * @param {number} index the turn to repaint, already resolved
+ * @param {{persona?:string}} [options]
+ * @returns {object|null}
+ */
+export function repaintRecordFor(store, messages, index, { persona = '' } = {}) {
+    const ensured = normalizeStore(store);
+    const list = Array.isArray(messages) ? messages : [];
+    const scene = resolveScene(list, index, { persona })?.scene || null;
+    const place = scene?.placeFull || '';
+    const ride = scene ? transportOf(place, { vehicles: knownVehicles(ensured) }) : null;
+
+    const record = resolveStampRecord(ensured, list, index)
+        || lookupRecord(ensured, place)
+        || (ride ? lookupTransport(ensured, ride.vehicle, ride.space) : null);
+    return record?.prompt ? record : null;
+}
+
+/**
  * What the chain should do about one reply's place: nothing (the reply keeps
  * the picture it carried), apply a cached image (the place was seen before),
  * or ask the watcher (a genuinely new place - or a spelling drift only the
@@ -1055,6 +1082,22 @@ export function decideTransport(store, ride, { baseline } = {}) {
 }
 
 /**
+ * One variant's own text: `swipes[swipeId]` where that variant exists, else
+ * `mes` for the ACTIVE variant only (the message without swipes, or the
+ * mirror that is momentarily ahead while a reply streams) - and `''` for any
+ * other variant that has no text of its own, which then keeps whatever
+ * picture it wore. The twin of `mapdata`'s `activeSwipeText`, one variant
+ * over: every pass over the chat reads each variant's own text and may never
+ * write another variant's picture.
+ */
+function variantText(message, swipeId) {
+    const id = Number(swipeId) || 0;
+    const variant = Array.isArray(message?.swipes) ? message.swipes[id] : null;
+    if (typeof variant === 'string' && variant) return variant;
+    return Number(message?.swipe_id ?? 0) === id && typeof message?.mes === 'string' ? message.mes : '';
+}
+
+/**
  * The one-interior-per-vehicle-and-space fold, run over the library and the
  * stamps: legacy chats parked a separate interior per travel chain ("Mara's
  * Rest | En Route | X", "Outer Rim | En Route | X"), and every ride must show
@@ -1138,16 +1181,19 @@ export function collapseTransports(store, messages) {
     // keeps whatever it wore: the next draw of that space takes over.
     for (const message of list) {
         if (!message || message.is_user) continue;
-        const scenes = groupMessageByScene(typeof message.mes === 'string' ? message.mes : '');
-        const last = scenes.length ? scenes[scenes.length - 1] : null;
-        const ride = last ? transportOf(last.place || '', { vehicles }) : null;
-        if (!ride) continue;
-
-        const winner = ensured.transports[ride.spaceKey];
-        if (!winner) continue;
 
         const variants = Math.max(1, Array.isArray(message.swipe_info) ? message.swipe_info.length : 1);
         for (let swipeId = 0; swipeId < variants; swipeId += 1) {
+            // Each variant reads its OWN text: one variant's ride may never
+            // write another variant's picture.
+            const scenes = groupMessageByScene(variantText(message, swipeId));
+            const last = scenes.length ? scenes[scenes.length - 1] : null;
+            const ride = last ? transportOf(last.place || '', { vehicles }) : null;
+            if (!ride) continue;
+
+            const winner = ensured.transports[ride.spaceKey];
+            if (!winner) continue;
+
             if (stampOf(message, swipeId) !== winner && setStamp(message, swipeId, winner)) changed = true;
         }
     }
