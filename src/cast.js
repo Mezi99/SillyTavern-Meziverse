@@ -669,6 +669,13 @@ function poster(name, path) {
 
     attach.append(attachLabel);
 
+    // The poster's library state decides its buttons: an engaged character
+    // wears their library images and cannot be re-portrait here - the door
+    // hides until the library is disengaged for them. Read before anything
+    // appends: the buttons below all ask it.
+    const state = posterStateFor(name);
+    const engaged = !!state && state !== 'off';
+
     figure.append(plate);
     if (image) figure.append(image);
     figure.append(scrim, caption, attach);
@@ -698,14 +705,9 @@ function poster(name, path) {
 
     // The poster's button cluster: portrait in, portrait out, and the
     // Character Library door. Plain buttons for now - the arrangement
-    // comes later with the visual designer. An engaged character wears
-    // their library images and cannot be re-portrait here - the door
-    // hides until the library is disengaged for them.
+    // comes later with the visual designer.
     const tools = document.createElement('div');
     tools.className = 'mz-port-tools';
-
-    const state = posterStateFor(name);
-    const engaged = !!state && state !== 'off';
 
     const library = document.createElement('button');
     library.type = 'button';
