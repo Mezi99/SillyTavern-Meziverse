@@ -28,7 +28,7 @@ A code-review pass over the background chain: the brush joins the queue like eve
 - `normalizeStore` makes the map key the identity: a hand-edited `record.id` follows it, so stamps and records can never desynchronise (the function's "never wedge the chain" promise, kept).
 - The plain-text `KNOWN` capture stops at punctuation (`KNOWN bg_3, the same pier` resolves `bg_3`, not `bg_3,`) - a trailing comma no longer costs a forced re-ask.
 - Landings are honest about work: `stampLanded` takes a `persist` flag and the no-op re-stamps (`unchanged`, `keep`) never rewrite the chat file unless the stamp actually landed fresh (`stampMessageBg` now reports real change) - fewer writes, fewer save races. The four fire-and-forget `syncShownBackground()` calls now catch their failures like the swap path always did. (The brush leaving with the Backgrounds master switch - also on this checklist - landed earlier in this batch.)
-- `manifest.json` and the top-bar version both read 2.13.1; the synthetic suite stands at 423 tests. Landed on `Background_Module`.
+- `manifest.json` and the top-bar version both read 2.13.1; the synthetic suite stands at 423 tests. Landed on `main` from `Background_Module`.
 
 ## 2.13.0 - 2026-12-06
 
