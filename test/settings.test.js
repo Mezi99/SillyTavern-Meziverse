@@ -9,6 +9,7 @@ import {
     DEFAULT_PORTRAIT_PROMPT,
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
+    PRIOR_DEFAULT_PORTRAIT_PROMPT,
 } from '../src/prompts.js';
 import { castVisibleOn, dialogueFaceMode, setCastVisible, settings } from '../src/settings.js';
 
@@ -104,5 +105,17 @@ test('the portrait maker wears the shipped wardrobe until told otherwise', () =>
     withStore({ portraitStyle: 'My own ink.', portraitPrompt: 'My own rules.' }, () => {
         assert.equal(settings().portraitStyle, 'My own ink.');
         assert.equal(settings().portraitPrompt, 'My own rules.');
+    });
+});
+
+test('the portrait task of the old shape follows the new default; hands are never touched', () => {
+    withStore({ portraitPrompt: PRIOR_DEFAULT_PORTRAIT_PROMPT }, meziverse => {
+        assert.equal(settings().portraitPrompt, DEFAULT_PORTRAIT_PROMPT, 'the old default moves forward');
+        assert.equal(meziverse.portraitPrompt, DEFAULT_PORTRAIT_PROMPT, 'and the store remembers');
+    });
+
+    withStore({ portraitPrompt: 'My own look writer.' }, meziverse => {
+        assert.equal(settings().portraitPrompt, 'My own look writer.', 'a written task stays as written');
+        assert.equal(meziverse.portraitPrompt, 'My own look writer.');
     });
 });

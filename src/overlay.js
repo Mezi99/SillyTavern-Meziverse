@@ -372,8 +372,8 @@ const FRAME_HTML = `
                         </div>${DEV_EXTRAS ? `
                         <div class="mz-adv-debug">
                             <div class="mz-adv-field">
-                                <div class="mz-adv-label"><span>Portrait prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-prompt-reset">Restore default</button></div>
-                                <textarea class="mz-textarea" rows="5" data-mz="portrait-prompt" aria-label="Portrait maker prompt"></textarea>
+                                <div class="mz-adv-label"><span>Appearance task <button type="button" class="mz-hint" data-tip="The task the look writer answers, sent last after the wrapped context. {{subject}} stands for the character's name." aria-label="The task the look writer answers, sent last after the wrapped context. {{subject}} stands for the character's name.">i</button></span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-prompt-reset">Restore default</button></div>
+                                <textarea class="mz-textarea" rows="5" data-mz="portrait-prompt" aria-label="Portrait appearance task"></textarea>
                             </div>
                             <div class="mz-adv-field">
                                 <div class="mz-adv-label"><span>Last request</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-show-request">Show</button></div>

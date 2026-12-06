@@ -911,7 +911,9 @@ async function askLook(name, signal) {
         return null;
     }
 
-    return { look: parsed.look, prompt: parsed.prompt };
+    // The one line is both things: the look the chat keeps and the image
+    // prompt's heart. The style carries the framing.
+    return { look: parsed.look, prompt: parsed.look };
 }
 
 /**
@@ -946,7 +948,6 @@ async function portraitContext(name) {
 
     return buildPortraitRequest({
         subject,
-        subjectIsCard: castKey(subject) === castKey(String(ctx()?.name2 ?? '')),
         fields: {
             description: fields.description,
             personality: fields.personality,
@@ -954,7 +955,7 @@ async function portraitContext(name) {
         },
         worldInfo,
         story,
-        systemPrompt: settings().portraitPrompt,
+        task: settings().portraitPrompt,
     });
 }
 

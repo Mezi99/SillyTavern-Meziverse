@@ -1,16 +1,17 @@
 /**
- * The portrait maker's half: the request the LLM receives and the answer
- * read back. Pure - no DOM, no SillyTavern. The caller gathers the context
+ * The portrait maker's half: the request the LLM receives and the line it
+ * gets back. Pure - no DOM, no SillyTavern. The caller gathers the context
  * blocks (the card's fields, the world info SillyTavern's own scan
- * activates, the whole story) and this file shapes them into one request
- * in blocks named the way SillyTavern names its own prompt variables.
+ * activates, the whole story) and this file wraps them as reference
+ * material, with the task - the question - coming last so it survives a
+ * long story.
  *
- * The `look` that comes back is the character's appearance as plain prose -
- * never of a drawing - and it is kept in the chat's metadata: redraws reuse
- * it, and the Library's appearance tab will read it when that day comes.
+ * The answer is one plain line: the character's appearance, never of a
+ * drawing. It is kept in the chat's metadata - redraws reuse it, and the
+ * Library's appearance tab will read it when that day comes.
  */
 
-import { compileBgPrompt } from './prompts.js';
+import { compileBgPrompt, PORTRAIT_SYSTEM_PROMPT } from './prompts.js';
 
 /**
  * The story's share of one portrait request, in characters. The request
@@ -26,33 +27,23 @@ export function storyBudget(maxContext) {
 }
 
 /**
- * One request as the LLM sees it: the rules on top, then the context in
- * named blocks. Empty blocks are dropped outright - an empty tag is just
- * noise to the reader.
+ * One request as the LLM sees it: the context wrapped in tags - the card,
+ * the lore, the whole story - and the task last, the name asked for there
+ * and nowhere else. Empty blocks are dropped outright: an empty tag is
+ * just noise to the reader.
  *
- * @param {{subject?:string, subjectIsCard?:boolean, fields?:{description?:string, personality?:string, scenario?:string}, worldInfo?:{before?:string, after?:string}, story?:string, systemPrompt?:string}} input
+ * @param {{subject?:string, fields?:{description?:string, personality?:string, scenario?:string}, worldInfo?:{before?:string, after?:string}, story?:string, task?:string}} input
  * @returns {{systemPrompt:string, prompt:string}}
  */
 export function buildPortraitRequest({
     subject = '',
-    subjectIsCard = false,
     fields = {},
     worldInfo = {},
     story = '',
-    systemPrompt = '',
+    task = '',
 } = {}) {
     const name = String(subject ?? '').trim();
-    const lines = [];
-
-    lines.push('<subject>');
-    lines.push(
-        `${name} - the one to draw. The person the user plays is never the subject. ${
-            subjectIsCard
-                ? 'The card describes them directly.'
-                : 'The card and world info may describe the world around them; the story shows how they look.'
-        }`,
-    );
-    lines.push('</subject>');
+    const lines = ['<context>'];
 
     const block = (tag, value) => {
         const text = String(value ?? '').trim();
@@ -62,16 +53,23 @@ export function buildPortraitRequest({
         lines.push(`</${tag}>`);
     };
 
-    block('charDescription', fields.description);
-    block('charPersonality', fields.personality);
-    block('scenario', fields.scenario);
-    block('worldInfoBefore', worldInfo.before);
-    block('worldInfoAfter', worldInfo.after);
-    block('story', story);
+    const joined = parts => parts.map(part => String(part ?? '').trim()).filter(Boolean).join('\n\n');
+
+    block('character_card', joined([fields.description, fields.personality, fields.scenario]));
+    block('lore', joined([worldInfo.before, worldInfo.after]));
+    block('chat', story);
+    lines.push('</context>');
+
+    // The task comes last and names its subject - the one question the
+    // long context above must not bury. A hand-edited task that forgot
+    // the macro still gets the name asked for.
+    let tail = String(task ?? '');
+    if (!/\{\{\s*subject\s*\}\}/i.test(tail)) tail += `\n\nThe character to describe: ${name}`;
+    tail = tail.replace(/\{\{\s*subject\s*\}\}/gi, name);
 
     return {
-        systemPrompt: String(systemPrompt ?? '').trim(),
-        prompt: lines.join('\n'),
+        systemPrompt: PORTRAIT_SYSTEM_PROMPT,
+        prompt: `${lines.join('\n')}\n\n${tail}`.trim(),
     };
 }
 
@@ -114,34 +112,40 @@ export async function buildStoryBlock(messages, { budget = storyBudget(), clean 
 }
 
 /**
- * Reads the LLM's answer: one JSON object carrying `look` and `prompt`.
- * Fences and any prose around the object are shed; a balanced-object scan
- * keeps braces inside string values from ending it early.
+ * Reads the LLM's answer: the one appearance line. Fences, wrapping
+ * quotes and any leading label ("Look:", "Kika:") are shed; lines join
+ * with a space. A runaway answer is cut at the last comma near the cap.
  *
  * @param {string} text the raw answer
- * @returns {{ok:true, look:string, prompt:string}|{ok:false, error:string}}
+ * @returns {{ok:true, look:string}|{ok:false, error:string}}
  */
 export function parsePortraitReply(text) {
-    const object = firstObject(String(text ?? ''));
-    if (!object) return { ok: false, error: 'no JSON object in the answer' };
+    let lines = String(text ?? '')
+        .replace(/```[a-z]*\n?/gi, '')
+        .split(/\r?\n/)
+        .map(part => part.trim())
+        .filter(Boolean);
 
-    let parsed;
-    try {
-        parsed = JSON.parse(object);
-    } catch {
-        return { ok: false, error: 'the JSON object does not parse' };
+    if (!lines.length) return { ok: false, error: 'the answer came back empty' };
+
+    lines[0] = lines[0].replace(/^[A-Za-z][\w' -]{0,39}:\s+/, '');
+    let line = lines.join(' ').replace(/\s+/g, ' ').trim();
+
+    if (/^(["'])[\s\S]*\1$/.test(line)) line = line.slice(1, -1).trim();
+    line = line.replace(/[,;]+$/, '');
+
+    if (line.length > 600) {
+        const cut = line.lastIndexOf(',', 600);
+        line = (cut > 200 ? line.slice(0, cut) : line.slice(0, 600)).trim().replace(/[,;]+$/, '');
     }
 
-    const look = String(parsed?.look ?? '').trim().replace(/\s+/g, ' ');
-    const prompt = String(parsed?.prompt ?? '').trim().replace(/\s+/g, ' ');
-    if (!look) return { ok: false, error: 'the answer carries no look' };
-    if (!prompt) return { ok: false, error: 'the answer carries no image prompt' };
-    return { ok: true, look, prompt };
+    if (!line) return { ok: false, error: 'the answer came back empty' };
+    return { ok: true, look: line };
 }
 
 /**
- * The final image prompt: the look's phrasing under the style prefix. The
- * style presets end in a colon ("... Character:"), which introduces the
+ * The final image prompt: the look line under the style prefix. The style
+ * presets end in a colon ("... Character:"), which introduces the
  * description as their answer - `compileBgPrompt` already joins that way.
  *
  * @param {string} description what the LLM wrote (or the edited look)
@@ -150,31 +154,4 @@ export function parsePortraitReply(text) {
  */
 export function compilePortraitPrompt(description, style = '') {
     return compileBgPrompt(description, style);
-}
-
-/** The first balanced {...} in the text (string braces counted), or ''. */
-function firstObject(text) {
-    const start = text.indexOf('{');
-    if (start < 0) return '';
-
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-
-    for (let i = start; i < text.length; i += 1) {
-        const ch = text[i];
-        if (inString) {
-            if (escaped) escaped = false;
-            else if (ch === '\\') escaped = true;
-            else if (ch === '"') inString = false;
-            continue;
-        }
-        if (ch === '"') inString = true;
-        else if (ch === '{') depth += 1;
-        else if (ch === '}') {
-            depth -= 1;
-            if (!depth) return text.slice(start, i + 1);
-        }
-    }
-    return '';
 }

@@ -5,6 +5,7 @@ import {
     DEFAULT_PORTRAIT_PROMPT,
     DEFAULT_PORTRAIT_STYLE,
     PORTRAIT_STYLE_PRESETS,
+    PORTRAIT_SYSTEM_PROMPT,
 } from '../src/prompts.js';
 import {
     buildPortraitRequest,
@@ -14,33 +15,100 @@ import {
     storyBudget,
 } from '../src/portraitdata.js';
 
-test('the request speaks in named blocks and leaves empty ones out', () => {
+test('the context comes wrapped first and the question comes last', () => {
     const request = buildPortraitRequest({
-        subject: 'Mike',
+        subject: 'Kika',
         fields: { description: 'A retired boxer.' },
         worldInfo: { after: 'The docks are loud.' },
-        story: 'Mike: waves.',
-        systemPrompt: 'Rules.',
+        story: 'Kika: waves.',
+        task: 'Describe the appearance of {{subject}}.',
     });
 
-    assert.equal(request.systemPrompt, 'Rules.');
-    assert.match(request.prompt, /^<subject>\nMike - the one to draw\./);
-    assert.match(request.prompt, /<charDescription>\nA retired boxer\.\n<\/charDescription>/);
-    assert.match(request.prompt, /<worldInfoAfter>\nThe docks are loud\.\n<\/worldInfoAfter>/);
-    assert.match(request.prompt, /<story>\nMike: waves\.\n<\/story>/);
-    assert.doesNotMatch(request.prompt, /charPersonality/);
-    assert.doesNotMatch(request.prompt, /worldInfoBefore/);
-    assert.doesNotMatch(request.prompt, /scenario/);
+    assert.equal(request.systemPrompt, PORTRAIT_SYSTEM_PROMPT);
+    assert.match(request.prompt, /^<context>\n<character_card>\nA retired boxer\.\n<\/character_card>/);
+    assert.match(request.prompt, /<lore>\nThe docks are loud\.\n<\/lore>/);
+    assert.match(request.prompt, /<chat>\nKika: waves\.\n<\/chat>\n<\/context>/);
+    assert.match(request.prompt, /Describe the appearance of Kika\.$/, 'the task closes the request');
+    assert.doesNotMatch(request.prompt, /<subject>/, 'the name is asked for once, in the task');
 });
 
-test('the subject note knows when the card describes them directly', () => {
-    const direct = buildPortraitRequest({ subject: 'Mara', subjectIsCard: true });
-    assert.match(direct.prompt, /The card describes them directly\./);
-    assert.doesNotMatch(direct.prompt, /story shows how they look/);
+test('empty blocks are dropped outright', () => {
+    const request = buildPortraitRequest({ subject: 'Kika', task: 'Describe {{subject}}.' });
+    assert.doesNotMatch(request.prompt, /character_card/);
+    assert.doesNotMatch(request.prompt, /<lore>/);
+    assert.doesNotMatch(request.prompt, /<chat>/);
 
-    const stranger = buildPortraitRequest({ subject: 'Mike' });
-    assert.match(stranger.prompt, /the story shows how they look\./);
-    assert.match(stranger.prompt, /The person the user plays is never the subject\./);
+    const card = buildPortraitRequest({ subject: 'Kika', fields: { personality: 'quiet' }, task: 'X' });
+    assert.match(card.prompt, /<character_card>\nquiet\n<\/character_card>/, 'one card field is enough');
+});
+
+test('the task names its subject everywhere it stands', () => {
+    const request = buildPortraitRequest({
+        subject: 'Kika',
+        task: 'Describe {{subject}}. Describe {{ Subject }} only. Never borrow for {{SUBJECT}}.',
+    });
+    assert.doesNotMatch(request.prompt, /\{\{/);
+    assert.equal((request.prompt.match(/Kika/g) || []).length, 3, 'every stand-in becomes the name');
+
+    // A hand-edited task without the macro still asks for the name.
+    const bare = buildPortraitRequest({ subject: 'Kika', task: 'Describe them.' });
+    assert.match(bare.prompt, /The character to describe: Kika$/);
+});
+
+test('the answer reader takes the one line through fences, quotes and labels', () => {
+    assert.equal(parsePortraitReply('mid-twenties, slender, dark hair').look, 'mid-twenties, slender, dark hair');
+
+    const fenced = parsePortraitReply('```\nmid-twenties, slender, dark hair\n```');
+    assert.equal(fenced.look, 'mid-twenties, slender, dark hair');
+
+    const quoted = parsePortraitReply('"mid-twenties, slender, dark hair"');
+    assert.equal(quoted.look, 'mid-twenties, slender, dark hair');
+
+    const labelled = parsePortraitReply('Look: mid-twenties, slender, dark hair');
+    assert.equal(labelled.look, 'mid-twenties, slender, dark hair');
+
+    const named = parsePortraitReply('Kika: mid-twenties, slender, dark hair');
+    assert.equal(named.look, 'mid-twenties, slender, dark hair');
+
+    const wrapped = parsePortraitReply('```\nLook: "mid-twenties,\nslender, dark hair,"\n```');
+    assert.equal(wrapped.look, 'mid-twenties, slender, dark hair', 'fences, label, quotes and line joins all shed');
+});
+
+test('a runaway answer is cut at the last comma near the cap', () => {
+    const long = Array.from({ length: 40 }, (_, i) => `phrase number ${i}`).join(', ');
+    const answer = parsePortraitReply(long);
+    assert.equal(answer.ok, true);
+    assert.ok(answer.look.length <= 600, 'the cap holds');
+    assert.doesNotMatch(answer.look, /,\s*$/, 'cut at a comma, never mid-phrase');
+});
+
+test('an empty answer is refused with a reason', () => {
+    assert.equal(parsePortraitReply('').ok, false);
+    assert.equal(parsePortraitReply('```').ok, false);
+    assert.equal(parsePortraitReply('   \n\n  ').ok, false);
+});
+
+test('the style joins as its colon introduces the answer', () => {
+    const style = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'linework').text;
+    const compiled = compilePortraitPrompt('lean woman, grey coat', style);
+    assert.equal(compiled, `${style} lean woman, grey coat`);
+
+    // A description already wearing its style is never dressed twice.
+    assert.equal(compilePortraitPrompt(compiled, style), compiled);
+});
+
+test('every style preset ends in its colon and the default wears one', () => {
+    const ids = PORTRAIT_STYLE_PRESETS.map(item => item.id);
+    assert.equal(new Set(ids).size, PORTRAIT_STYLE_PRESETS.length, 'the ids are their own');
+    assert.ok(PORTRAIT_STYLE_PRESETS.length >= 10, 'the wardrobe is stocked');
+
+    for (const item of PORTRAIT_STYLE_PRESETS) {
+        assert.match(item.text, /Character:$/, `${item.name} introduces its answer`);
+    }
+    assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
+    assert.match(PORTRAIT_SYSTEM_PROMPT, /image generator/);
 });
 
 test('the story block keeps whole turns and drops the oldest under budget', async () => {
@@ -67,66 +135,6 @@ test('the story block keeps whole turns and drops the oldest under budget', asyn
         clean: async text => text.toUpperCase(),
     });
     assert.equal(cleaned, 'A: RAW', 'the chat cleaner runs per turn');
-});
-
-test('the answer reader takes JSON through fences and prose', () => {
-    const plain = parsePortraitReply('{"look": "Tall, red hair.", "prompt": "tall woman, red hair"}');
-    assert.equal(plain.ok, true);
-    assert.equal(plain.look, 'Tall, red hair.');
-    assert.equal(plain.prompt, 'tall woman, red hair');
-
-    const dressed = parsePortraitReply([
-        'Sure! Here is the portrait data you asked for:',
-        '```json',
-        '{"look": "Short and broad.", "prompt": "short broad man, scar"}',
-        '```',
-        'Let me know if you need anything else.',
-    ].join('\n'));
-    assert.equal(dressed.ok, true);
-    assert.equal(dressed.look, 'Short and broad.');
-});
-
-test('braces inside string values do not end the object early', () => {
-    const answer = parsePortraitReply('{"look": "Wears a {brace} pendant.", "prompt": "woman, {brace} pendant"}');
-    assert.equal(answer.ok, true);
-    assert.equal(answer.look, 'Wears a {brace} pendant.');
-});
-
-test('a look is kept as prose, never as a picture', () => {
-    const answer = parsePortraitReply('{"look": "A young woman with green eyes.", "prompt": "young woman, green eyes"}');
-    assert.equal(answer.ok, true);
-    assert.doesNotMatch(answer.look, /draw|portrait|image|picture/i);
-});
-
-test('thin answers are refused with a reason', () => {
-    assert.equal(parsePortraitReply('').ok, false);
-    assert.equal(parsePortraitReply('Once upon a time...').ok, false);
-    assert.equal(parsePortraitReply('{"prompt": "only a prompt"}').ok, false);
-    assert.equal(parsePortraitReply('{"look": ""}').ok, false);
-    assert.equal(parsePortraitReply('{"look": "x", "prompt": ""}').ok, false);
-    assert.equal(parsePortraitReply('{"look": "x", "prompt": ').ok, false);
-});
-
-test('the style joins as its colon introduces the answer', () => {
-    const style = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'linework').text;
-    const compiled = compilePortraitPrompt('lean woman, grey coat', style);
-    assert.equal(compiled, `${style} lean woman, grey coat`);
-
-    // A description already wearing its style is never dressed twice.
-    assert.equal(compilePortraitPrompt(compiled, style), compiled);
-});
-
-test('every style preset ends in its colon and the default wears one', () => {
-    const ids = PORTRAIT_STYLE_PRESETS.map(item => item.id);
-    assert.equal(new Set(ids).size, PORTRAIT_STYLE_PRESETS.length, 'the ids are their own');
-    assert.ok(PORTRAIT_STYLE_PRESETS.length >= 10, 'the wardrobe is stocked');
-
-    for (const item of PORTRAIT_STYLE_PRESETS) {
-        assert.match(item.text, /Character:$/, `${item.name} introduces its answer`);
-    }
-    assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
-    assert.match(DEFAULT_PORTRAIT_PROMPT, /"look"/);
-    assert.match(DEFAULT_PORTRAIT_PROMPT, /"prompt"/);
 });
 
 test('the story budget carries as much story as the connection can hold', () => {

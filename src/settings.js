@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, PRIOR_DEFAULT_PORTRAIT_PROMPT, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -225,6 +225,13 @@ export function settings() {
     // look is closest to Immersive A (boxes on their speaker's side).
     if (store.meziverse.dialogueFaces === 'immersive') {
         store.meziverse.dialogueFaces = 'immersiveA';
+    }
+
+    // The portrait maker's task changed shape (one line in, one line
+    // out). A stored copy of the old default follows the new one; a task
+    // the user wrote is theirs and never touched.
+    if (store.meziverse.portraitPrompt === PRIOR_DEFAULT_PORTRAIT_PROMPT) {
+        store.meziverse.portraitPrompt = DEFAULT_PORTRAIT_PROMPT;
     }
 
     return store.meziverse;
