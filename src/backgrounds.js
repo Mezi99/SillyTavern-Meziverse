@@ -1487,6 +1487,26 @@ export function looksLikeChain(text) {
 }
 
 /**
+ * One rule for "is this a real picture prompt?", asked of every answer
+ * whatever its shape: prose, not a location chain, not the tail of a
+ * truncated JSON answer, and long enough to describe a picture - a two-word
+ * refusal and `"[object Object]"` die here, at the wire. The length floor is
+ * the plain-text path's old rule, now uniform: it cannot tell "I cannot do
+ * that" from "A dark forest at night", so a very short genuine description
+ * earns one forced re-ask and then the deterministic template - recoverable,
+ * unlike painting junk.
+ *
+ * @param {*} value
+ * @returns {string} the cleaned prompt, or '' when nothing usable came back
+ */
+function watcherPrompt(value) {
+    if (typeof value !== 'string') return '';
+    const text = value.trim();
+    if (!text || looksLikeChain(text) || text.startsWith('{') || text.length < 25) return '';
+    return text;
+}
+
+/**
  * The watcher's answer, from whatever shape it came in: the JSON object, or
  * the plain-text protocol (a first line of SAME, KNOWN <id> or NEW, then the
  * prompt). A reply that is just a description counts as "new" with that
@@ -1506,12 +1526,13 @@ export function parseWatcherReply(raw) {
         if (!state) return null;
 
         const knownId = json.knownId === null || json.knownId === undefined ? '' : String(json.knownId).trim();
-        const prompt = String(json.prompt ?? '').trim();
         return {
             state,
             knownId: knownId || null,
-            place: String(json.place ?? '').trim(),
-            prompt: looksLikeChain(prompt) ? '' : prompt,
+            // A place name is prose too: `{"place": {}}` is not "[object
+            // Object]". The id keeps its every spelling (a number is legal).
+            place: typeof json.place === 'string' ? json.place.trim() : '',
+            prompt: watcherPrompt(json.prompt),
         };
     }
 
@@ -1520,8 +1541,8 @@ export function parseWatcherReply(raw) {
 
     if (/^same\b/i.test(head.trim())) return { state: 'same', knownId: null, place: '', prompt: '' };
     const known = /^known\b[\s:,-]*(\S+)/i.exec(head.trim());
-    if (known) return { state: 'known', knownId: known[1], place: '', prompt: body };
-    if (/^new\b/i.test(head.trim())) return { state: 'new', knownId: null, place: '', prompt: body || text };
+    if (known) return { state: 'known', knownId: known[1], place: '', prompt: watcherPrompt(body) };
+    if (/^new\b/i.test(head.trim())) return { state: 'new', knownId: null, place: '', prompt: watcherPrompt(body || text) };
 
     // The last resort is a real description, not the tail of a truncated
     // JSON answer, a bare chain line, or a two-word refusal.

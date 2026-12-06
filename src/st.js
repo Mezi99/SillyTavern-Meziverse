@@ -1226,13 +1226,15 @@ export async function imagine({ prompt, negative, width, height, signal } = {}) 
  * SillyTavern renders those with the preset's own chat format, so the story
  * arrives shaped like the main chat does.
  *
- * There is no abort signal to give: SillyTavern's own stop button governs
- * raw generation, same as its other quiet calls.
+ * A signal rides along when there is one: SillyTavern builds that accept a
+ * per-call abort stop the request at once; builds that do not (their own
+ * stop button governs raw generation) ignore it - and the seam's abort race
+ * still frees the chain from waiting on the answer.
  *
- * @param {{prompt:string|Array<{role:string, content:string}>, systemPrompt?:string, responseLength?:number, jsonSchema?:object}} request
+ * @param {{prompt:string|Array<{role:string, content:string}>, systemPrompt?:string, responseLength?:number, jsonSchema?:object, signal?:AbortSignal}} request
  * @returns {Promise<{ok:boolean, text:string, error:string}>}
  */
-export async function generateRaw({ prompt, systemPrompt, responseLength, jsonSchema } = {}) {
+export async function generateRaw({ prompt, systemPrompt, responseLength, jsonSchema, signal } = {}) {
     const context = ctx();
     const messages = Array.isArray(prompt)
         ? prompt.filter(message => message && typeof message === 'object' && String(message.content ?? '').trim())
@@ -1253,6 +1255,7 @@ export async function generateRaw({ prompt, systemPrompt, responseLength, jsonSc
             responseLength: Number.isFinite(Number(responseLength)) ? Number(responseLength) : undefined,
             jsonSchema,
             trimNames: false,
+            signal,
         });
         return { ok: true, text: String(result ?? '').trim(), error: '' };
     } catch (error) {

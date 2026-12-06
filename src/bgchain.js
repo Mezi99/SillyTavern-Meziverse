@@ -641,8 +641,11 @@ async function runWatcherChain({ store, messages, index, swipeId, place, scene, 
             const reply = await generateOn('backgroundAgent', {
                 prompt: ask.prompt,
                 systemPrompt: ask.systemPrompt,
+                signal,
             });
 
+            // A cancelled call is the end of the road, never a re-ask.
+            if (signal?.aborted) return { status: 'cancelled' };
             if (my !== chainSeq) return { status: 'superseded' };
 
             raw = reply.text;
@@ -755,8 +758,11 @@ async function runTransportChain({ store, messages, index, swipeId, ride, scene,
             const reply = await generateOn('backgroundAgent', {
                 prompt: ask.prompt,
                 systemPrompt: ask.systemPrompt,
+                signal,
             });
 
+            // A cancelled call is the end of the road, never a re-ask.
+            if (signal?.aborted) return { status: 'cancelled' };
             if (my !== chainSeq) return { status: 'superseded' };
 
             raw = reply.text;

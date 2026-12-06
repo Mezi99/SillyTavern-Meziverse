@@ -578,8 +578,41 @@ test('parseWatcherReply reads the JSON, the text protocol, or a bare description
     assert.deepEqual(parseWatcherReply('SAME'), { state: 'same', knownId: null, place: '', prompt: '' });
     assert.deepEqual(parseWatcherReply('KNOWN bg_3'), { state: 'known', knownId: 'bg_3', place: '', prompt: '' });
     assert.deepEqual(
-        parseWatcherReply('NEW\na pier at dusk, rain'),
-        { state: 'new', knownId: null, place: '', prompt: 'a pier at dusk, rain' },
+        parseWatcherReply('NEW\na pier at dusk, rain hammering the planks'),
+        { state: 'new', knownId: null, place: '', prompt: 'a pier at dusk, rain hammering the planks' },
+    );
+
+    // Junk dies at the parser - whatever shape it arrives in, it never
+    // reaches the image API.
+    assert.equal(
+        parseWatcherReply('{"state":"new","knownId":null,"place":"Pier 9","prompt":{}}').prompt,
+        '',
+        'an object is not "[object Object]"',
+    );
+    assert.equal(
+        parseWatcherReply('{"state":"new","knownId":null,"place":"Pier 9","prompt":["a","b"]}').prompt,
+        '',
+        'an array is not "a,b"',
+    );
+    assert.equal(
+        parseWatcherReply('{"state":"new","knownId":null,"place":"Pier 9","prompt":"I cannot do that"}').prompt,
+        '',
+        'a two-word refusal is not a description - the JSON branch is policed like the text one',
+    );
+    assert.equal(
+        parseWatcherReply('{"state":"new","knownId":null,"place":{},"prompt":""}').place,
+        '',
+        'an object is not a place name either',
+    );
+    assert.equal(
+        parseWatcherReply('KNOWN bg_3\nI refuse').prompt,
+        '',
+        'the force path never paints a refusal either',
+    );
+    assert.deepEqual(
+        parseWatcherReply('NEW\nshort'),
+        { state: 'new', knownId: null, place: '', prompt: '' },
+        'a short answer earns the forced re-ask and then the template',
     );
 
     assert.deepEqual(

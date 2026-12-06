@@ -89,18 +89,58 @@ export function customPayload(connection, messages) {
 
 /**
  * One quiet watcher call, riding the agent's own connection. Same request in
- * (`{prompt, systemPrompt}`) and same answer out (`{ok, text, error}`) as
- * the plain call, so a watcher never learns where its LLM lives.
+ * (`{prompt, systemPrompt, signal?}`) and same answer out (`{ok, text, error}`)
+ * as the plain call, so a watcher never learns where its LLM lives. An abort
+ * signal is threaded to every door (a Connection Manager profile and a custom
+ * endpoint truly stop; SillyTavern's raw generation stops where its build
+ * supports a per-call abort) and frees the caller the moment it fires - a
+ * cancelled watcher never keeps the chain queue waiting.
  *
  * @param {string} agentId the agent whose connection rides (see CONNECTION_AGENTS)
- * @param {{prompt:string|Array<{role:string, content:string}>, systemPrompt?:string}} request
+ * @param {{prompt:string|Array<{role:string, content:string}>, systemPrompt?:string, signal?:AbortSignal}} request
  * @returns {Promise<{ok:boolean, text:string, error:string}>}
  */
 export async function generateOn(agentId, request = {}) {
     const connection = connectionFor(agentId);
-    if (connection.source === 'profile') return generateViaProfile(connection, request);
-    if (connection.source === 'custom') return generateViaCustom(connection, request);
-    return generateRaw(request);
+    const call = connection.source === 'profile'
+        ? generateViaProfile(connection, request)
+        : connection.source === 'custom'
+            ? generateViaCustom(connection, request)
+            : generateRaw(request);
+    return raceCancelled(call, request.signal);
+}
+
+/**
+ * Frees the caller the moment the signal aborts: the answer the dying call
+ * may still produce is nobody's business (its `{ok, text, error}` contract
+ * means nothing can leak unhandled), and a rejection that lands after the
+ * fact is swallowed with it. Settled calls pass straight through, rejections
+ * included - only the abort changes the outcome.
+ */
+function raceCancelled(call, signal) {
+    if (!signal) return call;
+
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            call.catch(() => {});
+            resolve({ ok: false, text: '', error: 'cancelled' });
+        };
+        if (signal.aborted) {
+            onAbort();
+            return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+        call.then(
+            value => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+            },
+            error => {
+                signal.removeEventListener('abort', onAbort);
+                reject(error);
+            },
+        );
+    });
 }
 
 /** A saved Connection Manager profile: its API, model and presets decide. */
@@ -116,12 +156,13 @@ async function generateViaProfile(connection, request) {
 
     try {
         // No max_tokens: the answer length is the provider's to decide (a
-        // cap this request can afford starves the answer to nothing).
+        // cap this request can afford starves the answer to nothing). The
+        // signal is the Connection Manager's own documented param.
         const data = await service.sendRequest(
             connection.profileId,
             connectionMessages(request),
             undefined,
-            { stream: false, extractData: true, includePreset: true, includeInstruct: true },
+            { stream: false, extractData: true, includePreset: true, includeInstruct: true, signal: request.signal ?? null },
         );
         return { ok: true, text: String(data?.content ?? '').trim(), error: '' };
     } catch (error) {
@@ -145,6 +186,7 @@ async function generateViaCustom(connection, request) {
                 ...(connection.customKey ? { Authorization: `Bearer ${connection.customKey}` } : {}),
             },
             body: JSON.stringify(customPayload(connection, connectionMessages(request))),
+            signal: request.signal ?? undefined,
         });
 
         const raw = await response.text();
