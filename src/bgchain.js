@@ -226,7 +226,7 @@ export function initBackgrounds({ isOpen } = {}) {
                 // wears it - every swipe variant counted.
                 pruneStore(store, messages);
                 saveChatMetadata();
-                void syncShownBackground();
+                syncShownBackground().catch(error => console.warn(`${LOG} shown background failed`, error));
                 return;
             }
             if (own && lookupRecord(store, place)?.id === own) return;
@@ -246,7 +246,7 @@ export function initBackgrounds({ isOpen } = {}) {
         const index = Number(mesId);
         const message = chatMessages()[index];
         if (!message) return;
-        void syncShownBackground();
+        syncShownBackground().catch(error => console.warn(`${LOG} shown background failed`, error));
     });
 }
 
@@ -401,7 +401,7 @@ async function runRepaint({ store, index, my, signal }) {
     if (!fresh) return { status: 'error', error: 'The background could not be remembered.' };
 
     saveChatMetadata();
-    void syncShownBackground();
+    syncShownBackground().catch(error => console.warn(`${LOG} shown background failed`, error));
     console.debug(`${LOG} repainted`, { place: record.place, path: result.path });
     globalThis.toastr?.success?.(`Background set: ${placeShortName(record.place)}`);
 
@@ -574,7 +574,7 @@ async function runTarget({ index, swipeId, force, refresh, repaint, my, signal }
     repliesSinceWatch = plan.counter;
 
     if (plan.go === 'unchanged') {
-        stampLanded(index, swipeId, plan.record?.id ?? baseline?.id);
+        stampLanded(index, swipeId, plan.record?.id ?? baseline?.id, { persist: false });
         return { status: 'unchanged', record: plan.record || baseline || undefined };
     }
 
@@ -587,7 +587,7 @@ async function runTarget({ index, swipeId, force, refresh, repaint, my, signal }
     if (plan.go === 'keep') {
         // The pace is not due yet: the reply keeps the picture it carried -
         // what slowing the draws down gives up.
-        stampLanded(index, swipeId, baseline?.id);
+        stampLanded(index, swipeId, baseline?.id, { persist: false });
         return { status: 'unchanged', record: baseline || undefined };
     }
 
@@ -897,12 +897,15 @@ async function generateBackground({ store, index, swipeId, place, description, f
  * The landing of every result: the reply keeps its picture, the chat is
  * saved, and the screen is re-asserted to the SHOWN turn - so a chain landing
  * late updates its own reply's history and never yanks the picture out from
- * under whatever turn is being read.
+ * under whatever turn is being read. The save is honest about work: a landing
+ * that changed nothing (`persist: false` for the no-op re-stamps, or a stamp
+ * already equal) never rewrites the chat file - fewer writes, fewer save
+ * races.
  */
-function stampLanded(index, swipeId, recordId) {
-    if (recordId) stampMessageBg(index, swipeId, recordId);
-    saveChatMetadata();
-    void syncShownBackground();
+function stampLanded(index, swipeId, recordId, { persist = true } = {}) {
+    const changed = recordId ? stampMessageBg(index, swipeId, recordId) : false;
+    if (persist || changed) saveChatMetadata();
+    syncShownBackground().catch(error => console.warn(`${LOG} shown background failed`, error));
 }
 
 /**

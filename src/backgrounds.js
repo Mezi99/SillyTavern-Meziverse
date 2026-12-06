@@ -40,13 +40,14 @@ export const LANDSCAPE_SIZE = Object.freeze({
  *
  * `"The city |  Docks | Pier 9 "` and `"the city | docks | pier 9"` fold to
  * the same key, so a spelling drift only costs a watcher call, never a
- * duplicate image.
+ * duplicate image. Every reading is scrubbed first (`cleanPlaceText`), so
+ * the note example's bracket echo never gets its own key.
  *
  * @param {string} value e.g. 'The city | Docks | Pier 9'
  * @returns {string}
  */
 export function locationKey(value) {
-    const raw = typeof value === 'string' ? value : '';
+    const raw = cleanPlaceText(typeof value === 'string' ? value : '');
     const { levels } = splitLocation(raw);
     const joined = levels.length ? levels.join(' | ') : raw;
     const normalized = typeof joined.normalize === 'function' ? joined.normalize('NFC') : joined;
@@ -103,7 +104,13 @@ export function normalizeStore(raw) {
     for (const [id, record] of Object.entries(store.records)) {
         const match = /^bg_(\d+)$/.exec(id);
         if (match) maxId = Math.max(maxId, Number(match[1]));
-        if (!record || typeof record !== 'object') delete store.records[id];
+        if (!record || typeof record !== 'object') {
+            delete store.records[id];
+            continue;
+        }
+        // The map key is the identity - a hand-edited id follows it, so
+        // stamps and records never desynchronise.
+        if (record.id !== id) record.id = id;
     }
 
     for (const [key, id] of Object.entries(store.keys)) {
@@ -1586,7 +1593,7 @@ export function parseWatcherReply(raw) {
     const body = rest.join('\n').trim();
 
     if (/^same\b/i.test(head.trim())) return { state: 'same', knownId: null, place: '', prompt: '' };
-    const known = /^known\b[\s:,-]*(\S+)/i.exec(head.trim());
+    const known = /^known\b[\s:,-]*([A-Za-z0-9_-]+)/i.exec(head.trim());
     if (known) return { state: 'known', knownId: known[1], place: '', prompt: watcherPrompt(body) };
     if (/^new\b/i.test(head.trim())) return { state: 'new', knownId: null, place: '', prompt: watcherPrompt(body || text) };
 

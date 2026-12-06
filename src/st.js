@@ -850,14 +850,13 @@ export async function branchChat(mesId) {
  * @param {number} index the message to stamp
  * @param {number} swipeId the variant of it the chain resolved
  * @param {string} recordId
- * @returns {boolean} whether the reply carries that stamp now
+ * @returns {boolean} whether anything changed (the stamp moved or landed fresh)
  */
 export function stampMessageBg(index, swipeId, recordId) {
     const message = chatMessages()[Number(index)];
     if (!message || typeof message !== 'object') return false;
 
-    setStamp(message, Number(swipeId) || 0, recordId);
-    return true;
+    return setStamp(message, Number(swipeId) || 0, recordId);
 }
 
 /**

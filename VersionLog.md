@@ -23,7 +23,12 @@ A code-review pass over the background chain: the brush joins the queue like eve
 
 ### Junk answers die at the parser
 - The JSON branch trusted the model's typing: `"prompt": {}` became `"[object Object]"`, an array became `"a,b"`, and a two-word refusal sailed to `/imagine` - the text path's 25-character floor never applied to it. One validator now polices every answer at the wire (`watcherPrompt`): prose, not a location chain, not a truncated-JSON tail, at least 25 characters. `place` gets the same typing guard (an object is not a place name - it could have named a record), and the plain-text `KNOWN` body is policed too: it is the brush's redraw description. Junk earns the forced re-ask and then the deterministic template. Documented trade-off: a short-but-genuine description costs one re-ask and falls to the template - the floor cannot tell it from a refusal.
-- `manifest.json` and the top-bar version both read 2.13.1; the synthetic suite stands at 420 tests (the new rules live inside the matcher's and the parser's own tests). Landed on `Background_Module`.
+### Quick wins from the review
+- `locationKey` scrubs every reading through `cleanPlaceText` like every other place reader: the note example's bracket echo (`"[Metro City | Pier 9]"`) never gets its own key again. Existing stores heal themselves on load - the key pass already re-keys.
+- `normalizeStore` makes the map key the identity: a hand-edited `record.id` follows it, so stamps and records can never desynchronise (the function's "never wedge the chain" promise, kept).
+- The plain-text `KNOWN` capture stops at punctuation (`KNOWN bg_3, the same pier` resolves `bg_3`, not `bg_3,`) - a trailing comma no longer costs a forced re-ask.
+- Landings are honest about work: `stampLanded` takes a `persist` flag and the no-op re-stamps (`unchanged`, `keep`) never rewrite the chat file unless the stamp actually landed fresh (`stampMessageBg` now reports real change) - fewer writes, fewer save races. The four fire-and-forget `syncShownBackground()` calls now catch their failures like the swap path always did. (The brush leaving with the Backgrounds master switch - also on this checklist - landed earlier in this batch.)
+- `manifest.json` and the top-bar version both read 2.13.1; the synthetic suite stands at 423 tests. Landed on `Background_Module`.
 
 ## 2.13.0 - 2026-12-06
 

@@ -63,6 +63,8 @@ test('locationKey folds spelling drift to one key', () => {
     assert.equal(locationKey('The city |  Docks | Pier 9 '), 'the city | docks | pier 9');
     assert.equal(locationKey('the city | Docks | PIER 9'), 'the city | docks | pier 9');
     assert.equal(locationKey(' The   Docks '), 'the docks');
+    assert.equal(locationKey('[Metro City | Docks | Pier 9]'), locationKey('Metro City | Docks | Pier 9'), 'the note example\u2019s bracket echo never gets its own key');
+    assert.equal(locationKey('Metro City | Docks | [Pier 9]'), locationKey('Metro City | Docks | Pier 9'), 'a bracketed level is the same place');
     assert.equal(locationKey(''), '');
     assert.equal(locationKey(null), '');
 });
@@ -466,6 +468,18 @@ test('pruneStore retires the fold loser the moment nothing wears it', () => {
     assert.equal(pruneStore(store, [reply]), false, 'nothing left to prune');
 });
 
+test('normalizeStore makes the map key the identity', () => {
+    const store = normalizeStore({
+        records: { bg_5: { id: 'bg_3', place: 'A', prompt: 'p', path: '/a.png' } },
+        keys: { a: 'bg_5' },
+        nextId: 1,
+    });
+
+    assert.equal(store.records.bg_5.id, 'bg_5', 'a hand-edited id follows the map key - stamps and records never desynchronise');
+    assert.equal(store.keys.a, 'bg_5');
+    assert.equal(store.nextId, 6, 'the counter reads the keys');
+});
+
 test('decide turns a resolved place into none, apply, or watch', () => {
     const store = normalizeStore();
     assert.deepEqual(decide(store, ''), { action: 'none', record: null });
@@ -643,6 +657,15 @@ test('parseWatcherReply reads the JSON, the text protocol, or a bare description
 
     assert.deepEqual(parseWatcherReply('SAME'), { state: 'same', knownId: null, place: '', prompt: '' });
     assert.deepEqual(parseWatcherReply('KNOWN bg_3'), { state: 'known', knownId: 'bg_3', place: '', prompt: '' });
+    assert.deepEqual(
+        parseWatcherReply('KNOWN bg_3, the same pier'),
+        { state: 'known', knownId: 'bg_3', place: '', prompt: '' },
+        'the id capture stops at punctuation - a trailing comma never fails the claim',
+    );
+    assert.deepEqual(
+        parseWatcherReply('KNOWN bg_3 - the one from before'),
+        { state: 'known', knownId: 'bg_3', place: '', prompt: '' },
+    );
     assert.deepEqual(
         parseWatcherReply('NEW\na pier at dusk, rain hammering the planks'),
         { state: 'new', knownId: null, place: '', prompt: 'a pier at dusk, rain hammering the planks' },
