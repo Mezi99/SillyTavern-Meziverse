@@ -51,6 +51,11 @@ export async function prepareImage(file) {
     context.drawImage(source, 0, 0, outWidth, outHeight);
     source.close?.();
 
+    return encode(canvas);
+}
+
+/** The canvas as the small base64 package `uploadImage` wants. */
+function encode(canvas) {
     const data = canvas.toDataURL('image/webp', QUALITY);
     const match = /^data:image\/([a-z0-9.+-]+);base64,(.+)$/i.exec(data);
     if (!match) throw new Error('the image could not be encoded');
@@ -59,6 +64,74 @@ export async function prepareImage(file) {
         image: match[2],
         format: match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase(),
     };
+}
+
+/**
+ * The poster's own shape as a cover crop - 3:5, the face riding high. For
+ * the drawn pictures whose generator answered with some other aspect: the
+ * strip covers what it can, but a landscape picture would lose its head.
+ *
+ * @param {File|Blob} file
+ * @returns {Promise<{image:string, format:string}>}
+ */
+export async function cropToPoster(file) {
+    const source = await loadImage(file);
+    const width = source.width || source.naturalWidth || 0;
+    const height = source.height || source.naturalHeight || 0;
+    if (!width || !height) {
+        source.close?.();
+        throw new Error('the image has no size');
+    }
+
+    // Cover: one 3:5 window over the picture, centered on the figure's
+    // upper half where faces live (the FACE_DEFAULT's own country).
+    const target = 3 / 5;
+    let cropWidth = width;
+    let cropHeight = width / target;
+    if (cropHeight > height) {
+        cropHeight = height;
+        cropWidth = height * target;
+    }
+    const sx = (width - cropWidth) / 2;
+    const sy = Math.max(0, (height - cropHeight) * 0.22);
+
+    const outHeight = Math.min(MAX_EDGE, Math.round(cropHeight));
+    const outWidth = Math.max(1, Math.round(outHeight * target));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outWidth;
+    canvas.height = outHeight;
+
+    const context = canvas.getContext('2d');
+    if (!context) {
+        source.close?.();
+        throw new Error('the canvas is unavailable');
+    }
+
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(source, sx, sy, cropWidth, cropHeight, 0, 0, outWidth, outHeight);
+    source.close?.();
+
+    return encode(canvas);
+}
+
+/**
+ * A drawn picture as a portrait: the plain preparation when the file is
+ * already poster-shaped, the cover crop when the generator answered with
+ * some other aspect.
+ *
+ * @param {File|Blob} file
+ * @returns {Promise<{image:string, format:string}>}
+ */
+export async function preparePortrait(file) {
+    const source = await loadImage(file);
+    const width = source.width || source.naturalWidth || 0;
+    const height = source.height || source.naturalHeight || 0;
+    source.close?.();
+    if (!width || !height) throw new Error('the image has no size');
+
+    return Math.abs(width / height - 3 / 5) <= 0.05 ? prepareImage(file) : cropToPoster(file);
 }
 
 /** The file name an uploaded portrait is stored under. */

@@ -8,6 +8,7 @@ import {
 } from '../src/prompts.js';
 import {
     buildPortraitRequest,
+    buildStoryBlock,
     compilePortraitPrompt,
     parsePortraitReply,
     storyBudget,
@@ -40,6 +41,32 @@ test('the subject note knows when the card describes them directly', () => {
     const stranger = buildPortraitRequest({ subject: 'Mike' });
     assert.match(stranger.prompt, /the story shows how they look\./);
     assert.match(stranger.prompt, /The person the user plays is never the subject\./);
+});
+
+test('the story block keeps whole turns and drops the oldest under budget', async () => {
+    const messages = [
+        { name: 'Mara', mes: 'Mara steps in.' },
+        { name: 'You', mes: 'Hello there.', is_user: true },
+        { is_system: true, mes: 'hidden scaffolding' },
+        { name: 'Mara', mes: 'Mara waves, her green eyes bright.' },
+    ];
+
+    const whole = await buildStoryBlock(messages, { budget: 10000 });
+    assert.equal(whole, [
+        'Mara: Mara steps in.',
+        'You: Hello there.',
+        'Mara: Mara waves, her green eyes bright.',
+    ].join('\n\n'), 'the system turn never rides along');
+
+    const trimmed = await buildStoryBlock(messages, { budget: 60 });
+    assert.match(trimmed, /Mara waves/, 'the newest turn always speaks');
+    assert.doesNotMatch(trimmed, /steps in/, 'the oldest turns bow out whole');
+
+    const cleaned = await buildStoryBlock([{ name: 'A', mes: 'raw' }], {
+        budget: 1000,
+        clean: async text => text.toUpperCase(),
+    });
+    assert.equal(cleaned, 'A: RAW', 'the chat cleaner runs per turn');
 });
 
 test('the answer reader takes JSON through fences and prose', () => {

@@ -76,6 +76,44 @@ export function buildPortraitRequest({
 }
 
 /**
+ * The story as the request's story block: every turn with its speaker's
+ * name, cleaned the way the chat cleans it. Whole turns only - the budget
+ * drops the oldest, never a slice.
+ *
+ * @param {Array<{name?:string, mes?:string, is_user?:boolean, is_system?:boolean}>} messages
+ * @param {{budget?:number, clean?:Function|null}} [options]
+ *        `clean` runs per turn the way the chat does (async is fine).
+ * @returns {Promise<string>}
+ */
+export async function buildStoryBlock(messages, { budget = storyBudget(), clean = null } = {}) {
+    const entries = [];
+    for (const message of Array.isArray(messages) ? messages : []) {
+        if (!message || typeof message !== 'object' || message.is_system) continue;
+
+        let text = String(message.mes ?? '');
+        if (typeof clean === 'function') {
+            text = String(await clean(text, { isUser: !!message.is_user }) ?? text);
+        }
+        text = text.trim();
+        if (!text) continue;
+
+        const name = String(message.name ?? '').trim() || (message.is_user ? 'User' : 'Narrator');
+        entries.push(`${name}: ${text}`);
+    }
+
+    const ceiling = Math.max(0, Number(budget) || 0);
+    const picked = [];
+    let used = 0;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const cost = entries[i].length + 2;
+        if (picked.length && used + cost > ceiling) break;
+        picked.unshift(entries[i]);
+        used += cost;
+    }
+    return picked.join('\n\n');
+}
+
+/**
  * Reads the LLM's answer: one JSON object carrying `look` and `prompt`.
  * Fences and any prose around the object are shed; a balanced-object scan
  * keeps braces inside string values from ending it early.

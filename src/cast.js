@@ -7,14 +7,16 @@
  * file only prepares a small WebP and then hands it over.
  */
 
-import { castImages, castKey, currentChatId, imageSource, removeCastImage, say, setCastImage, uploadImage } from './st.js';
+import { cardFields, castImages, castKey, castLooks, chatMessages, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, promptClean, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait, worldInfoBlocks } from './st.js';
+import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, storyBudget } from './portraitdata.js';
+import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
 import { icon } from './icons.js';
 import { notify } from './notify.js';
 import { avatarsOn, castVisibleOn, entryOn, modeOn, setCastVisible, settings } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
 import { chooseLibraryFor, closeLibrary, disengageLibraryFor, groupCastLive, isLibraryOpen, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
-import { imageFileName, prepareImage } from './imageprep.js';
+import { imageFileName, prepareImage, preparePortrait } from './imageprep.js';
 
 const FALLBACK_FLOOR = 180;
 const FALLBACK_CEILING = 500;
@@ -36,9 +38,20 @@ let lastThoughts = [];
 let lastTells = [];
 let busyName = '';
 let busyChat = null;
+// What keeps the poster busy: 'upload' (a file coming in) or 'draw' (the
+// portrait maker at work - its label is a cancel button).
+let busyKind = '';
 let pending = null;
 // Where the strip was scrolled before the mask hid it, for the encore.
 let savedScroll = 0;
+
+// The draw in flight: its cancel handle, its chat, and the request that
+// asked for the look (the debug view's guest in Settings).
+let drawController = null;
+let lastPortraitRequest = null;
+
+// The saved-look panel: one at a time, like every other float here.
+let lookPanel = null;
 
 // The one thought bubble: its element on the frame, whose thought it
 // carries, and the ledger's thoughts by avatar.
@@ -660,6 +673,29 @@ function poster(name, path) {
     if (image) figure.append(image);
     figure.append(scrim, caption, attach);
 
+    // No portrait yet: the draw button stands under the upload offer -
+    // making a face from the story is the empty poster's main event.
+    if (!source && !engaged) {
+        const drawLabel = document.createElement('button');
+        drawLabel.type = 'button';
+        drawLabel.className = 'mz-port-attach mz-port-draw';
+        drawLabel.dataset.mzCastDraw = name;
+        drawLabel.title = drawTitle(name);
+        drawLabel.setAttribute('aria-label', drawLabel.title);
+
+        const drawWrap = document.createElement('span');
+        drawWrap.className = 'mz-port-attach-label';
+        drawWrap.append(icon('mz-i-brush'));
+
+        const drawText = document.createElement('span');
+        drawText.className = 'mz-port-attach-text';
+        drawText.textContent = 'Draw portrait';
+        drawWrap.append(drawText);
+
+        drawLabel.append(drawWrap);
+        figure.append(drawLabel);
+    }
+
     // The poster's button cluster: portrait in, portrait out, and the
     // Character Library door. Plain buttons for now - the arrangement
     // comes later with the visual designer. An engaged character wears
@@ -692,6 +728,15 @@ function poster(name, path) {
         change.setAttribute('aria-label', change.title);
         change.append(icon('mz-i-camera'));
         tools.append(change);
+
+        const draw = document.createElement('button');
+        draw.type = 'button';
+        draw.className = 'mz-port-tool is-draw';
+        draw.dataset.mzCastDraw = name;
+        draw.title = drawTitle(name);
+        draw.setAttribute('aria-label', draw.title);
+        draw.append(icon('mz-i-brush'));
+        tools.append(draw);
     }
 
     tools.append(library);
@@ -711,13 +756,317 @@ function poster(name, path) {
 
     if (busyName === name && busyChat === currentChatId()) {
         figure.classList.add('is-busy');
-        const busy = document.createElement('span');
-        busy.className = 'mz-port-busy';
-        busy.textContent = 'Adding\u2026';
+        const drawing = busyKind === 'draw';
+        const busy = document.createElement(drawing ? 'button' : 'span');
+        busy.className = 'mz-port-busy' + (drawing ? ' is-cancel' : '');
+        busy.textContent = drawing ? 'Drawing\u2026' : 'Adding\u2026';
+        if (drawing) {
+            busy.type = 'button';
+            busy.dataset.mzCastCancel = name;
+            busy.title = 'Cancel the drawing';
+            busy.setAttribute('aria-label', 'Cancel the drawing');
+        }
         figure.append(busy);
     }
 
     return figure;
+}
+
+/* ---------- creating a portrait ---------- */
+
+/**
+ * The draw button's face: what its press will do, with the saved look
+ * riding the second line so the user sees it before deciding.
+ */
+function drawTitle(name) {
+    const look = String(castLooks()[castKey(name)]?.look ?? '').trim();
+    const base = look ? `Redraw ${name}'s portrait` : `Create ${name}'s portrait`;
+    return look ? `${base}\nLook: ${look}` : base;
+}
+
+/** The last request the portrait maker sent - the debug view's guest. */
+export function getLastPortraitRequest() {
+    return lastPortraitRequest;
+}
+
+/** Cancels the draw in flight, if any. */
+function cancelDraw() {
+    drawController?.abort();
+}
+
+/** The draw button's press: the saved look's panel, or the draw itself. */
+function onDrawPressed(name, anchor) {
+    if (!name) return;
+
+    if (busyName) {
+        if (busyName === name && drawController) cancelDraw();
+        else notify('A picture is already being made.', 'warning');
+        return;
+    }
+
+    const saved = castLooks()[castKey(name)];
+    if (saved?.look || saved?.prompt) openLookPanel(name, anchor);
+    else drawPortrait(name);
+}
+
+/**
+ * The portrait maker: describe the character through the Portrait agent,
+ * draw their face through Image Generation, attach it as this chat's
+ * portrait. A saved look skips the description step - the face stays
+ * itself - and `fresh` asks anew, replacing the look. Nothing here is a
+ * watcher: every step waits for a hand.
+ */
+async function drawPortrait(name, { fresh = false } = {}) {
+    if (!name || busyName) return;
+
+    const status = imageGenerationStatus();
+    if (!status.ok) {
+        notify(status.text, 'warning');
+        return;
+    }
+
+    const chat = currentChatId();
+    const controller = new AbortController();
+    drawController = controller;
+    busyName = name;
+    busyChat = chat;
+    busyKind = 'draw';
+    lastSignature = '';
+    renderCast(lastScene);
+
+    try {
+        const saved = castLooks()[castKey(name)] || null;
+        let phrasing = fresh ? '' : String(saved?.prompt || saved?.look || '').trim();
+
+        if (!phrasing) {
+            const answer = await askLook(name, controller.signal);
+            if (controller.signal.aborted || !answer) return; // askLook tells why
+
+            setCastLook(name, answer);
+            phrasing = answer.prompt;
+        }
+
+        const drawn = await imagine({
+            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle),
+            negative: settings().portraitNegative,
+            width: 768,
+            height: 1280,
+            signal: controller.signal,
+        });
+
+        if (controller.signal.aborted || drawn.aborted) {
+            notify('The drawing was cancelled.', 'info');
+            return;
+        }
+        if (!drawn.ok) {
+            notify(drawn.error || `Could not draw a portrait for ${name}.`, 'error');
+            return;
+        }
+
+        const path = await filePortrait(drawn.path, name);
+        if (controller.signal.aborted) return;
+        if (currentChatId() !== chat) {
+            notify('The chat changed before the portrait was added.', 'warning');
+            return;
+        }
+        if (!path) throw new Error('no path returned');
+
+        announceAdded(name, setCastImage(name, path));
+    } catch (error) {
+        console.warn('[Meziverse] could not draw the portrait', error);
+        notify(`Could not draw a portrait for ${name}.`, 'error');
+    } finally {
+        drawController = null;
+        busyName = '';
+        busyChat = null;
+        busyKind = '';
+        lastSignature = '';
+        renderCast(lastScene);
+    }
+}
+
+/**
+ * The one ask: the character's look from the Portrait agent. Two attempts
+ * at most - the second only when the first came back empty or refused -
+ * then the failure is announced here and the draw bows out.
+ */
+async function askLook(name, signal) {
+    const request = await portraitContext(name);
+    lastPortraitRequest = request;
+
+    let reply = await generateOn('portraitAgent', { ...request, signal });
+    if (!reply.ok && !signal?.aborted) reply = await generateOn('portraitAgent', { ...request, signal });
+
+    if (signal?.aborted) return null;
+    if (!reply.ok) {
+        notify(`The portrait agent did not answer: ${reply.error || 'no reason given'}`, 'error');
+        return null;
+    }
+
+    const parsed = parsePortraitReply(reply.text);
+    if (!parsed.ok) {
+        notify('The portrait answer did not come back readable.', 'error');
+        return null;
+    }
+
+    return { look: parsed.look, prompt: parsed.prompt };
+}
+
+/**
+ * The request behind the ask: the subject, then the card's fields, the
+ * world info SillyTavern's own scan activates, and the whole story - the
+ * main prompt's own variables, minus the preset and the persona.
+ */
+async function portraitContext(name) {
+    const fields = cardFields() || {};
+    const messages = chatMessages();
+    const subject = String(name ?? '').trim();
+
+    const worldInfo = await worldInfoBlocks({
+        messages,
+        // The persona stays in the scan surface - the lorebook fires where
+        // it fires in the chat - but never rides the request itself.
+        globalScanData: {
+            personaDescription: String(fields.persona ?? ''),
+            characterDescription: String(fields.description ?? ''),
+            characterPersonality: String(fields.personality ?? ''),
+            characterDepthPrompt: String(fields.charDepthPrompt ?? ''),
+            scenario: String(fields.scenario ?? ''),
+            creatorNotes: String(fields.creatorNotes ?? ''),
+            trigger: 'normal',
+        },
+    });
+
+    const story = await buildStoryBlock(messages, {
+        budget: storyBudget(ctx()?.maxContext),
+        clean: promptClean,
+    });
+
+    return buildPortraitRequest({
+        subject,
+        subjectIsCard: castKey(subject) === castKey(String(ctx()?.name2 ?? '')),
+        fields: {
+            description: fields.description,
+            personality: fields.personality,
+            scenario: fields.scenario,
+        },
+        worldInfo,
+        story,
+        systemPrompt: settings().portraitPrompt,
+    });
+}
+
+/**
+ * Files a drawn picture where chat portraits live. The generator's own
+ * save is only the staging room: the bytes are fetched, shaped for the
+ * poster when the generator answered with the wrong aspect, and filed
+ * under `Meziverse/Chat Characters` with their own timestamped name.
+ */
+async function filePortrait(source, name) {
+    const response = await fetch(imageSource(source));
+    if (!response.ok) throw new Error(`the drawn portrait could not be read (${response.status})`);
+
+    const prepared = await preparePortrait(await response.blob());
+    return uploadChatPortrait({
+        image: prepared.image,
+        format: prepared.format,
+        filename: imageFileName(name, prepared.format),
+    });
+}
+
+/* ---------- the saved look (see, mend, redraw) ---------- */
+
+function closeLookPanel() {
+    lookPanel?.remove();
+    lookPanel = null;
+    document.removeEventListener('pointerdown', lookPanelOutside, true);
+    document.removeEventListener('keydown', lookPanelKeys);
+}
+
+function lookPanelOutside(event) {
+    if (lookPanel?.contains(event.target)) return;
+    if (event.target.closest?.('[data-mz-cast-draw]')) return;
+    closeLookPanel();
+}
+
+function lookPanelKeys(event) {
+    if (event.key === 'Escape') closeLookPanel();
+}
+
+/**
+ * The saved look laid out for a second opinion: read it, mend it, then
+ * redraw from it or ask the portrait maker anew. An edited look is saved
+ * and drawn from as it now reads - the look IS the description, and the
+ * style carries the framing.
+ */
+function openLookPanel(name, anchor) {
+    closeLookPanel();
+    closeThought();
+    closeChooser();
+
+    const saved = castLooks()[castKey(name)] || {};
+    const original = String(saved.look || '').trim();
+
+    const card = document.createElement('div');
+    card.className = 'mz-lookwin';
+
+    const title = document.createElement('div');
+    title.className = 'mz-lookwin-title';
+    title.textContent = `${name}'s look`;
+
+    const text = document.createElement('textarea');
+    text.className = 'mz-lookwin-text';
+    text.rows = 5;
+    text.value = original;
+    text.setAttribute('aria-label', `${name}'s saved look`);
+
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'mz-btn-ghost';
+    again.textContent = 'Redraw with this look';
+    again.addEventListener('click', () => {
+        closeLookPanel();
+        drawPortrait(name);
+    });
+
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'mz-btn-ghost';
+    save.textContent = 'Save & redraw';
+    save.hidden = true;
+    save.addEventListener('click', () => {
+        const edited = text.value.trim();
+        if (!edited) return;
+        setCastLook(name, { look: edited, prompt: edited });
+        closeLookPanel();
+        drawPortrait(name);
+    });
+
+    const anew = document.createElement('button');
+    anew.type = 'button';
+    anew.className = 'mz-btn-ghost';
+    anew.textContent = 'Describe anew';
+    anew.addEventListener('click', () => {
+        closeLookPanel();
+        drawPortrait(name, { fresh: true });
+    });
+
+    text.addEventListener('input', () => {
+        save.hidden = text.value.trim() === original;
+    });
+
+    const row = document.createElement('div');
+    row.className = 'mz-lookwin-row';
+    row.append(again, save, anew);
+
+    card.append(title, text, row);
+    (host.closest('.mz-frame') || host.parentElement).append(card);
+
+    lookPanel = card;
+    placeFloat(card, anchor);
+    document.addEventListener('pointerdown', lookPanelOutside, true);
+    document.addEventListener('keydown', lookPanelKeys);
+    text.focus();
 }
 
 /* ---------- attaching a portrait ---------- */
@@ -911,6 +1260,20 @@ function onClick(event) {
         return;
     }
 
+    const draw = event.target.closest('[data-mz-cast-draw]');
+    if (draw) {
+        event.preventDefault();
+        onDrawPressed(draw.dataset.mzCastDraw, draw);
+        return;
+    }
+
+    const cancel = event.target.closest('[data-mz-cast-cancel]');
+    if (cancel) {
+        event.preventDefault();
+        cancelDraw();
+        return;
+    }
+
     const library = event.target.closest('[data-mz-cast-lib-add]');
     if (library) {
         event.preventDefault();
@@ -968,6 +1331,7 @@ async function onFileChosen() {
 
     busyName = request.name;
     busyChat = request.chatId;
+    busyKind = 'upload';
     lastSignature = '';
     renderCast(lastScene);
 
@@ -979,7 +1343,7 @@ async function onFileChosen() {
             return;
         }
 
-        const path = await uploadImage({
+        const path = await uploadChatPortrait({
             image: prepared.image,
             format: prepared.format,
             filename: imageFileName(request.name, prepared.format),
@@ -1000,6 +1364,7 @@ async function onFileChosen() {
     } finally {
         busyName = '';
         busyChat = null;
+        busyKind = '';
         lastSignature = '';
         renderCast(lastScene);
     }
