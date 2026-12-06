@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -47,6 +47,14 @@ const DEFAULTS = {
     bgStyle: 'Anime visual novel background art, soft cinematic lighting',
     bgNegative: 'people, characters, crowd, portrait, text, watermark, logo, signature, blurry, low quality, silhouette, figure',
     bgSize: 'landscape',
+    // The portrait maker behind the cast strip's draw button: the style
+    // sets the picture's wardrobe (the presets end in "Character:"), the
+    // negative keeps the junk out, and the prompt is the look writer's
+    // creative core - tunable behind the debug gate like the background
+    // watcher's. Not a watcher itself: it only speaks when a hand asks.
+    portraitStyle: DEFAULT_PORTRAIT_STYLE,
+    portraitNegative: DEFAULT_PORTRAIT_NEGATIVE,
+    portraitPrompt: DEFAULT_PORTRAIT_PROMPT,
     // Weather effects on the background stage: the scene tag's weatherTag
     // names the state, locationTag gates it to outdoors, and the free-text
     // weather's tone words tune its strength. Off leaves the scene still.

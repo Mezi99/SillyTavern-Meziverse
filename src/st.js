@@ -187,6 +187,48 @@ export function removeCastImage(name) {
     return saveChatMetadata() ? 'saved' : 'memory-only';
 }
 
+/** The looks this chat keeps for its cast - appearance prose, keyed by `castKey`. Never null. */
+export function castLooks() {
+    const looks = ctx()?.chatMetadata?.meziverse?.looks;
+    return looks && typeof looks === 'object' && !Array.isArray(looks) ? looks : {};
+}
+
+/**
+ * Writes one character's look - the appearance prose the portrait maker
+ * wrote, plus the image phrasing it built - into the open chat's metadata
+ * and persists it. The look outlives the picture: redraws read it, and the
+ * Library's appearance tab will read it when that day comes.
+ *
+ * @param {string} name
+ * @param {{look:string, prompt?:string}} entry
+ * @returns {'saved'|'memory-only'|'failed'}
+ */
+export function setCastLook(name, { look, prompt } = {}) {
+    const key = castKey(name);
+    const text = String(look ?? '').trim();
+    if (!key || !text) return 'failed';
+
+    const metadata = ctx()?.chatMetadata;
+    if (!metadata || typeof metadata !== 'object') return 'failed';
+
+    if (!metadata.meziverse || typeof metadata.meziverse !== 'object') metadata.meziverse = {};
+    if (!metadata.meziverse.looks || typeof metadata.meziverse.looks !== 'object') {
+        metadata.meziverse.looks = {};
+    }
+
+    metadata.meziverse.looks[key] = {
+        look: text,
+        prompt: String(prompt ?? '').trim(),
+        at: Date.now(),
+    };
+
+    // Read back through a fresh context: the proof the write landed on the
+    // object SillyTavern will serialise (the portrait rule, same as above).
+    if (castLooks()[key]?.look !== text) return 'failed';
+
+    return saveChatMetadata() ? 'saved' : 'memory-only';
+}
+
 /**
  * Asks SillyTavern to persist the chat's metadata.
  *
@@ -382,6 +424,49 @@ export async function uploadImage({ image, format = 'webp', filename = 'portrait
         return path || null;
     } catch (error) {
         console.warn('[Meziverse] could not upload the portrait', error);
+        return null;
+    }
+}
+
+/**
+ * Saves one prepared portrait into the tidy home for chat characters -
+ * `characters/Meziverse/Chat Characters/` - and answers its path.
+ *
+ * The sprites endpoint is the one route that writes into a nested folder
+ * (`/api/images/upload` flattens every path it is handed), and it stores
+ * under `spriteName`, replacing only a same-named file. Ours carry
+ * timestamps, so every portrait is its own file and the chat's pointer is
+ * the only thing that ever moves.
+ *
+ * @param {{image:string, format?:string, filename:string}} upload base64 without the data-url prefix
+ * @returns {Promise<string|null>} the path, the way the sprite list reports it
+ */
+export async function uploadChatPortrait({ image, format = 'webp', filename = 'portrait.webp' } = {}) {
+    if (!image) return null;
+
+    const clean = String(format || 'webp').toLowerCase();
+    const base = String(filename).replace(/\.[a-z0-9.+-]+$/i, '').trim() || 'portrait';
+
+    const binary = atob(image);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+
+    const form = new FormData();
+    form.append('name', 'Meziverse/Chat Characters');
+    form.append('label', 'portrait');
+    form.append('spriteName', base);
+    form.append('avatar', new Blob([bytes], { type: `image/${clean === 'jpg' ? 'jpeg' : clean}` }), `${base}.${clean}`);
+
+    try {
+        const response = await fetch('/api/sprites/upload', {
+            method: 'POST',
+            headers: formHeaders(),
+            body: form,
+        });
+        if (!response.ok) throw new Error(`upload failed (${response.status})`);
+        return `characters/Meziverse/Chat Characters/${base}.${clean}`;
+    } catch (error) {
+        console.warn('[Meziverse] could not save the portrait', error);
         return null;
     }
 }
@@ -1212,6 +1297,64 @@ export async function imagine({ prompt, negative, width, height, signal } = {}) 
             error: `Image Generation failed: ${errorText(error)}`,
             aborted: false,
         };
+    }
+}
+
+/**
+ * The character card's own fields, macros already expanded the way
+ * SillyTavern expands them - the same seams its main prompt reads
+ * (`description`, `personality`, `scenario` and kin). Null when there is
+ * no card or SillyTavern keeps the fields from us.
+ */
+export function cardFields() {
+    const context = ctx();
+    try {
+        return typeof context?.getCharacterCardFields === 'function' ? context.getCharacterCardFields() : null;
+    } catch (error) {
+        console.warn('[Meziverse] could not read the character card', error);
+        return null;
+    }
+}
+
+/**
+ * The world info SillyTavern's own scan activates for this story, split the
+ * way its main prompt splits it: the before-char block and the after-char
+ * block. A dry run - the scan decides exactly as it does for a generation,
+ * but no SillyTavern event fires and nothing is injected. Blocks arrive
+ * with their macros expanded.
+ *
+ * @param {{messages?:Array<{name?:string, mes?:string}>, globalScanData?:object}} input
+ * @returns {Promise<{before:string, after:string}>}
+ */
+export async function worldInfoBlocks({ messages = [], globalScanData = {} } = {}) {
+    const context = ctx();
+    const get = context?.getWorldInfoPrompt;
+    if (typeof get !== 'function') return { before: '', after: '' };
+
+    // The scan reads the story the way the generation would: names along
+    // with the words only when the user's own setting says so, newest
+    // first, the way SillyTavern hands it over.
+    const includeNames = !!context?.powerUserSettings?.world_info_include_names;
+    const chatForWI = (Array.isArray(messages) ? messages : [])
+        .map(message => (includeNames ? `${message.name || ''}: ${message.mes ?? ''}` : String(message.mes ?? '')))
+        .reverse();
+
+    const expand = value => {
+        const text = String(value ?? '').trim();
+        if (!text) return '';
+        try {
+            return String(context.substituteParams?.(text) ?? text).trim();
+        } catch {
+            return text;
+        }
+    };
+
+    try {
+        const result = await get.call(context, chatForWI, Number(context?.maxContext) || 4096, true, globalScanData);
+        return { before: expand(result?.worldInfoBefore), after: expand(result?.worldInfoAfter) };
+    } catch (error) {
+        console.warn('[Meziverse] could not read the world info', error);
+        return { before: '', after: '' };
     }
 }
 

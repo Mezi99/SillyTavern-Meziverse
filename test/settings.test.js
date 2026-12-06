@@ -6,6 +6,9 @@ import {
     DEFAULT_BG_PROMPT_ON,
     DEFAULT_BG_TRANSPORT_PROMPT,
     DEFAULT_DJ_PROMPT,
+    DEFAULT_PORTRAIT_PROMPT,
+    DEFAULT_PORTRAIT_NEGATIVE,
+    DEFAULT_PORTRAIT_STYLE,
 } from '../src/prompts.js';
 import { castVisibleOn, dialogueFaceMode, setCastVisible, settings } from '../src/settings.js';
 
@@ -88,5 +91,18 @@ test('the avatar strip wears a mask: hidden by hand, remembered for good', () =>
 
     withStore({ castVisible: false }, () => {
         assert.equal(castVisibleOn(), false, 'a stored hidden reads hidden');
+    });
+});
+
+test('the portrait maker wears the shipped wardrobe until told otherwise', () => {
+    withStore({}, () => {
+        assert.equal(settings().portraitStyle, DEFAULT_PORTRAIT_STYLE);
+        assert.equal(settings().portraitNegative, DEFAULT_PORTRAIT_NEGATIVE);
+        assert.equal(settings().portraitPrompt, DEFAULT_PORTRAIT_PROMPT);
+    });
+
+    withStore({ portraitStyle: 'My own ink.', portraitPrompt: 'My own rules.' }, () => {
+        assert.equal(settings().portraitStyle, 'My own ink.');
+        assert.equal(settings().portraitPrompt, 'My own rules.');
     });
 });
