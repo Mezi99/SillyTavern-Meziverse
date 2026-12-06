@@ -598,6 +598,55 @@ async function runTarget({ index, swipeId, force, refresh, repaint, my, signal }
 }
 
 /**
+ * The one watcher ride both hands share: build the question (the second ask
+ * is forced), call the Background Agent, parse the answer and let `resolve`
+ * judge it - a rejected claim or an empty description earns exactly one
+ * forced re-ask before the caller's own fallback. A cancelled or superseded
+ * run short-circuits with its status; otherwise the raw answer comes back
+ * for the caller's warnings and template.
+ *
+ * @param {{my:number, signal:AbortSignal|undefined, ask:(force:boolean)=>{prompt:string, systemPrompt:string}, resolve:(parsed:object|null)=>object}} options
+ * @returns {Promise<{status?:'cancelled'|'superseded', raw?:string, failure?:string|null, outcome?:object|null, reason?:string}>}
+ */
+async function askWatcher({ my, signal, ask, resolve }) {
+    let raw = '';
+    let failure = null;
+    let outcome = null;
+    let reason = '';
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+        const request = ask(attempt === 2);
+        lastRequest = { systemPrompt: request.systemPrompt, prompt: request.prompt, at: Date.now() };
+
+        const reply = await generateOn('backgroundAgent', {
+            prompt: request.prompt,
+            systemPrompt: request.systemPrompt,
+            signal,
+        });
+
+        // A cancelled call is the end of the road, never a re-ask.
+        if (signal?.aborted) return { status: 'cancelled' };
+        if (my !== chainSeq) return { status: 'superseded' };
+
+        raw = reply.text;
+        if (!reply.ok) {
+            failure = reply.error || 'The watcher call failed.';
+            reason = 'call failed';
+            continue;
+        }
+
+        outcome = resolve(parseWatcherReply(reply.text));
+        if (outcome.action !== 'retry') {
+            failure = null;
+            break;
+        }
+        reason = outcome.reason || 'unparsable';
+    }
+
+    return { raw, failure, outcome, reason };
+}
+
+/**
  * Asks the watcher about the reply's own story, then acts on the answer:
  * "same" folds the spelling onto the picture the reply carried, "known"
  * brings back a cached image, "new" draws one.
@@ -613,18 +662,12 @@ async function runWatcherChain({ store, messages, index, swipeId, place, scene, 
         systemCore: tagged ? settings().bgPromptOn : settings().bgPromptOff,
         current: baseline,
     };
-    const request = buildWatcherRequest(args);
-    lastRequest = { systemPrompt: request.systemPrompt, prompt: request.prompt, at: Date.now() };
-
     console.debug(`${LOG} asking the watcher`, { index, place, force });
 
     const plain = () => fallbackLocationPrompt(scene || place);
     const thinking = stage('Envisioning the location\u2026');
     let target = place || 'the story';
-    let raw = '';
-    let failure = null;
-    let outcome = null;
-    let reason = '';
+    let asked;
     try {
         // The one ride: the Background Agent's own connection (whatever the
         // Connections tab has chosen), the same `{ok, text, error}` back
@@ -632,41 +675,22 @@ async function runWatcherChain({ store, messages, index, swipeId, place, scene, 
         // structured output outright (422 Unprocessable Entity), and nothing
         // here needs it - parseWatcherReply reads the JSON out of the answer
         // text, plain-text protocol tolerated, same as the music DJ.
-        // A rejected claim or an empty prompt earns exactly one forced re-ask
-        // before the template; the second request carries WATCHER_FORCE.
-        for (let attempt = 1; attempt <= 2; attempt += 1) {
-            const ask = attempt === 2 ? buildWatcherRequest({ ...args, force: true }) : request;
-            if (attempt === 2) lastRequest = { systemPrompt: ask.systemPrompt, prompt: ask.prompt, at: Date.now() };
-
-            const reply = await generateOn('backgroundAgent', {
-                prompt: ask.prompt,
-                systemPrompt: ask.systemPrompt,
-                signal,
-            });
-
-            // A cancelled call is the end of the road, never a re-ask.
-            if (signal?.aborted) return { status: 'cancelled' };
-            if (my !== chainSeq) return { status: 'superseded' };
-
-            raw = reply.text;
-            if (!reply.ok) {
-                failure = reply.error || 'The watcher call failed.';
-                reason = 'call failed';
-                continue;
-            }
-
-            const parsed = parseWatcherReply(reply.text);
-            target = place || parsed?.place || firstPhrase(parsed?.prompt) || target;
-            outcome = resolveWatcherClaim({ store, answer: parsed, target, baseline, force });
-            if (outcome.action !== 'retry') {
-                failure = null;
-                break;
-            }
-            reason = outcome.reason || 'unparsable';
-        }
+        asked = await askWatcher({
+            my,
+            signal,
+            ask: forced => buildWatcherRequest(forced ? { ...args, force: true } : args),
+            resolve: parsed => {
+                target = place || parsed?.place || firstPhrase(parsed?.prompt) || target;
+                return resolveWatcherClaim({ store, answer: parsed, target, baseline, force });
+            },
+        });
     } finally {
         thinking();
     }
+
+    if (asked.status) return { status: asked.status };
+    const { raw, failure, reason } = asked;
+    let outcome = asked.outcome;
 
     if (my !== chainSeq) return { status: 'superseded' };
 
@@ -734,55 +758,30 @@ async function runTransportChain({ store, messages, index, swipeId, ride, scene,
         force,
         systemCore: settings().bgPromptTransport,
     };
-    const request = buildTransportRequest(args);
-    lastRequest = { systemPrompt: request.systemPrompt, prompt: request.prompt, at: Date.now() };
-
     const plain = () => fallbackTransportPrompt(scene || `En Route | ${ride.vehicle}${ride.space ? ` | ${ride.space}` : ''}`, ride);
     const thinking = stage(`Envisioning ${placeShortName(ride.space || ride.vehicle)}\u2026`);
     // A ride's identity comes from the tag, never from the watcher's state
     // word: this hand has no "same", and a reply boarding from a place must
     // never inherit the picture it left.
     const target = ride.space || ride.vehicle || 'the ride';
-    let raw = '';
-    let failure = null;
-    let outcome = null;
-    let reason = '';
+    let asked;
     try {
         // Like the location hand: one forced re-ask for a rejected claim or
         // an empty description, then the sentence template. The second ask
         // carries WATCHER_TRANSPORT_FORCE.
-        for (let attempt = 1; attempt <= 2; attempt += 1) {
-            const ask = attempt === 2 ? buildTransportRequest({ ...args, force: true }) : request;
-            if (attempt === 2) lastRequest = { systemPrompt: ask.systemPrompt, prompt: ask.prompt, at: Date.now() };
-
-            const reply = await generateOn('backgroundAgent', {
-                prompt: ask.prompt,
-                systemPrompt: ask.systemPrompt,
-                signal,
-            });
-
-            // A cancelled call is the end of the road, never a re-ask.
-            if (signal?.aborted) return { status: 'cancelled' };
-            if (my !== chainSeq) return { status: 'superseded' };
-
-            raw = reply.text;
-            if (!reply.ok) {
-                failure = reply.error || 'The watcher call failed.';
-                reason = 'call failed';
-                continue;
-            }
-
-            const parsed = parseWatcherReply(reply.text);
-            outcome = resolveWatcherClaim({ store, answer: parsed, target, baseline, force, kind: 'transport' });
-            if (outcome.action !== 'retry') {
-                failure = null;
-                break;
-            }
-            reason = outcome.reason || 'unparsable';
-        }
+        asked = await askWatcher({
+            my,
+            signal,
+            ask: forced => buildTransportRequest(forced ? { ...args, force: true } : args),
+            resolve: parsed => resolveWatcherClaim({ store, answer: parsed, target, baseline, force, kind: 'transport' }),
+        });
     } finally {
         thinking();
     }
+
+    if (asked.status) return { status: asked.status };
+    const { raw, failure, reason } = asked;
+    let outcome = asked.outcome;
 
     if (my !== chainSeq) return { status: 'superseded' };
 
