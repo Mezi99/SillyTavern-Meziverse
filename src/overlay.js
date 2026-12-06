@@ -46,7 +46,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.13.0';
+const VERSION = '2.13.1';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -1032,7 +1032,7 @@ function applyBgImages() {
     const card = group?.querySelector('.mz-set-card');
     if (card) card.hidden = !on;
 
-    root.querySelectorAll('[data-mz-action="bg-generate"], .mz-bgauto').forEach(element => {
+    root.querySelectorAll('[data-mz-action="bg-generate"], [data-mz-action="bg-repaint"], .mz-bgauto').forEach(element => {
         element.hidden = !on;
     });
 }

@@ -346,16 +346,35 @@ export function repaintCandidate(at = null) {
 /**
  * The brush button: a fresh picture for the shown turn's place, painted from
  * the prompt the library already saved - no watcher, no prompt ask, just the
- * image API with the CURRENT style and negatives. The record is repainted in
- * place (id, keys and stamps untouched), so the pointer never moves and every
- * turn wearing this place repaints together. The shown turn arrives from the
- * pane at click time - never the chat's end behind the reader's back.
+ * image API with the CURRENT style and negatives. The job rides the ordinary
+ * queue (one image in flight, gated by the master switches, abortable), and
+ * the record is repainted in place (id, keys and stamps untouched), so the
+ * pointer never moves and every turn wearing this place repaints together.
+ * The shown turn arrives from the pane at click time - never the chat's end
+ * behind the reader's back.
  *
  * @param {number|null} [at] the shown turn's index, straight from the pane
  * @returns {Promise<{status:string, record?:object, error?:string}>}
  */
 export async function repaintBackground(at = null) {
-    const record = repaintCandidate(at);
+    const messages = chatMessages();
+    if (!currentChatId() || !messages.length) return { status: 'unavailable', error: 'Open a chat first.' };
+
+    const index = brushTargetIndex(messages, Number.isInteger(at) ? at : shownTarget());
+    const swipeId = Number(messages[index]?.swipe_id ?? 0);
+    return requestBackground({ index, swipeId, repaint: true });
+}
+
+/**
+ * The queue's repaint hand: the image API alone, painting from the saved
+ * prompt. The store is captured before the image call and the sequence is
+ * verified after it - a chat that changed while the image drew (or a scene
+ * that closed and restored the baseline) never has another chat's picture
+ * written over its records, and a dying job never lands. No stamp moves: the
+ * repaint replaces the picture under the pointer the turns already wear.
+ */
+async function runRepaint({ store, index, my, signal }) {
+    const record = repaintCandidate(index);
     if (!record) return { status: 'unavailable', error: 'This place has no saved prompt yet.' };
 
     const ready = imageGenerationStatus();
@@ -369,18 +388,18 @@ export async function repaintBackground(at = null) {
     const painting = stage(`Painting ${placeShortName(record.place)}\u2026`);
     let result;
     try {
-        result = await imagine({ prompt, negative: bgNegative, width: size?.width, height: size?.height });
+        result = await imagine({ prompt, negative: bgNegative, width: size?.width, height: size?.height, signal });
     } finally {
         painting();
     }
 
-    if (!result.ok) return { status: result.aborted ? 'cancelled' : 'error', error: result.error };
+    if (result.aborted) return { status: 'cancelled', error: result.error };
+    if (!result.ok) return { status: 'error', error: result.error };
+    if (my !== chainSeq) return { status: 'superseded' };
 
-    const fresh = repaintRecord(bgStore(), record.id, { path: result.path });
+    const fresh = repaintRecord(store, record.id, { path: result.path });
     if (!fresh) return { status: 'error', error: 'The background could not be remembered.' };
 
-    // No stamp moves: the repaint replaces the picture under the pointer the
-    // turns already wear. The chat saves and the shown turn shows the fresh one.
     saveChatMetadata();
     void syncShownBackground();
     console.debug(`${LOG} repainted`, { place: record.place, path: result.path });
@@ -404,13 +423,15 @@ export function pruneBranch() {
  * Queues one reply's resolution and returns how it ended. Work runs one job
  * at a time in order - an image in flight is never doubled - and a newer job
  * for the same reply replaces the older one, since its inputs are the fresh
- * ones. Without `force` nothing moves while the auto follow is off; nothing
- * moves at all while the scene is closed.
+ * ones - but only a job of the same hand: a repaint never swallows a pending
+ * resolve (they queue apart and both run), so nothing loses its stamp.
+ * Without `force` or `repaint` nothing moves while the auto follow is off;
+ * nothing moves at all while the scene is closed.
  *
- * @param {{index:number, swipeId?:number, force?:boolean, refresh?:boolean}} job
+ * @param {{index:number, swipeId?:number, force?:boolean, refresh?:boolean, repaint?:boolean}} job
  * @returns {Promise<{status:'off'|'unchanged'|'cached'|'generated'|'superseded'|'cancelled'|'unavailable'|'error', record?:object, error?:string}>}
  */
-function requestBackground({ index, swipeId, force = false, refresh = false }) {
+function requestBackground({ index, swipeId, force = false, refresh = false, repaint = false }) {
     // Belt on the suspenders: every caller checks the master switch, and so
     // does the one door in - nothing queues while the scene is closed.
     if (!uiIsOpen()) return Promise.resolve({ status: 'off' });
@@ -427,9 +448,9 @@ function requestBackground({ index, swipeId, force = false, refresh = false }) {
         swipeId: swipeId === undefined || swipeId === null ? fromMessage : (Number(swipeId) || 0),
     };
 
-    if (!force && !bgAutoOn()) return Promise.resolve({ status: 'off' });
+    if (!force && !repaint && !bgAutoOn()) return Promise.resolve({ status: 'off' });
 
-    const wanted = (force ? 2 : 0) + (refresh ? 1 : 0);
+    const wanted = (repaint ? 4 : 0) + (force ? 2 : 0) + (refresh ? 1 : 0);
 
     if (running && !running.stale && running.index === target.index && running.swipeId === target.swipeId) {
         if (strength(running) >= wanted) return running.promise;
@@ -440,23 +461,28 @@ function requestBackground({ index, swipeId, force = false, refresh = false }) {
         cancelRunning();
     }
 
-    const queued = queue.find(job => job.index === target.index && job.swipeId === target.swipeId);
+    const queued = queue.find(job => job.index === target.index && job.swipeId === target.swipeId
+        && Boolean(job.repaint) === Boolean(repaint));
     if (queued) {
-        queued.force = queued.force || force;
-        queued.refresh = queued.refresh || refresh;
+        if (repaint) {
+            queued.repaint = true;
+        } else {
+            queued.force = queued.force || force;
+            queued.refresh = queued.refresh || refresh;
+        }
         return queued.promise;
     }
 
     let resolve;
     const promise = new Promise(done => { resolve = done; });
-    queue.push({ ...target, force, refresh, resolve, promise });
+    queue.push({ ...target, force, refresh, repaint, resolve, promise });
     pump();
     return promise;
 }
 
-/** How strongly a job wants to run: forcing beats re-resolving beats arriving. */
+/** How strongly a job wants to run: repainting beats forcing beats re-resolving beats arriving. */
 function strength(job) {
-    return (job.force ? 2 : 0) + (job.refresh ? 1 : 0);
+    return (job.repaint ? 4 : 0) + (job.force ? 2 : 0) + (job.refresh ? 1 : 0);
 }
 
 /** Drops the running job: its result is stale the moment it lands. */
@@ -493,7 +519,7 @@ async function pump() {
  * right picture, or its place is cached), the watcher and the image only for
  * places this chat has not drawn - and even those at the user's pace.
  */
-async function runTarget({ index, swipeId, force, refresh, my, signal }) {
+async function runTarget({ index, swipeId, force, refresh, repaint, my, signal }) {
     const messages = chatMessages();
     const message = messages[index];
     if (!message) return { status: 'unchanged' };
@@ -503,6 +529,11 @@ async function runTarget({ index, swipeId, force, refresh, my, signal }) {
     if (message.is_user) return { status: 'unchanged' };
 
     const store = bgStore();
+
+    // The brush's hand: the image API alone, from the saved prompt - the
+    // watcher and the plan never see this job.
+    if (repaint) return runRepaint({ store, index, my, signal });
+
     const persona = personaName();
 
     // What the reply carried in: its own stamp when re-resolving (an edit or

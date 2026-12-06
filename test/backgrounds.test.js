@@ -754,7 +754,8 @@ test('placeNamesLikelySame tells one place under two spellings from two places',
     assert.ok(placeNamesLikelySame('The Docks | Pier Nine', 'Metro City | Docks | Pier 9'), 'numbers may be spelled out');
     assert.ok(placeNamesLikelySame('En Route | CV-7742 Shuttle', 'Docking Bay 7-C | CV-7742 Shuttle'), 'the same shuttle under different chains');
     assert.ok(placeNamesLikelySame('Metro City | Unit 4B - Bedroom', 'Metro City | Unit 4B Bedroom'), 'punctuation is not spelling');
-    assert.ok(placeNamesLikelySame('The Transit Hub | Kaffe Station', 'Transit Hub | Kaffe-Station Cafe'), 'a naming variant of one spot');
+    assert.ok(placeNamesLikelySame('Tyler\u2019s house | Mike\u2019s Room', "Tyler's house | Mikes Room"), 'an apostrophe is spelling, not separation');
+    assert.ok(placeNamesLikelySame('The house | The Living Room', 'The house | Living room'), 'a leading article names nothing');
 
     // Two different spots - never fold, even when they rhyme.
     assert.ok(!placeNamesLikelySame('Transit Hub | Kaffe Station', 'Transit Hub | Landing Pad'), 'a cafe is not a landing pad');
@@ -762,6 +763,17 @@ test('placeNamesLikelySame tells one place under two spellings from two places',
     assert.ok(!placeNamesLikelySame('Lower Maintenance | Junction 7-B', 'Lower Maintenance | Corridor C-12'), 'a junction is not a corridor');
     assert.ok(!placeNamesLikelySame('Docks | Pier 9', 'Docks | Pier 12'), 'two piers');
     assert.ok(!placeNamesLikelySame('Docks | Pier Nine', 'Docks | Pier 12'), 'a spelled number decides too');
+
+    // One name CONTAINING another is a different place - the curator's call,
+    // never the matcher's.
+    assert.ok(!placeNamesLikelySame('The Transit Hub | Kaffe Station', 'Transit Hub | Kaffe-Station Cafe'), 'a naming variant is proposed, never assumed');
+    assert.ok(!placeNamesLikelySame('Tyler\u2019s house | Living room', 'Tyler\u2019s house | Living room balcony'), 'the balcony is not the living room');
+    assert.ok(!placeNamesLikelySame('Ship | Deck A', 'Ship | Deck B'), 'a letter is identity');
+    assert.ok(!placeNamesLikelySame('Keep | North Gate', 'Keep | South Gate'), 'one shared generic word is not a place');
+    assert.ok(!placeNamesLikelySame('Lower Maintenance | Corridor C-12', 'Lower Maintenance | Corridor C'), 'a numbered corridor is not its unnumbered name');
+    assert.ok(!placeNamesLikelySame('Hotel | Room 4', 'Hotel | Room 4B'), 'the letter after the number is identity');
+    assert.ok(!placeNamesLikelySame('Main St | Bar', 'Main St | Barn'), 'a word inside another word is not that place');
+
     assert.ok(!placeNamesLikelySame('', ''), 'nothing is never something');
 });
 

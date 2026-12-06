@@ -1,5 +1,16 @@
 # Meziverse — version log
 
+## 2.13.1 - 2026-12-06
+
+A code-review pass over the background chain: the brush joins the queue like every other job, and the name matcher stops rubber-stamping careless folds.
+
+### The repaint rides the queue
+- `repaintBackground` no longer paints on its own: it queues a **repaint job** on the ordinary chain queue - so the master switches gate it (scene open, Backgrounds on), the image call carries the abort signal, one image is ever in flight (the auto chain can no longer overlap it), and the result lands only if the sequence still stands. The store is captured before the image call and verified after it: a chat that changed mid-draw (or a scene that closed and restored the baseline) never has another chat's picture written over its records - the bug of the batch. Repaint jobs merge only with repaints for the same turn; a pending resolve keeps its own intent and its stamp. The brush also leaves the pane with the Backgrounds master switch now, as the aperture always did.
+
+### The matcher is strict at last
+- `placeNamesLikelySame` used to fold two places that merely shared a generic word (`North Gate`/`South Gate`), ignored the number when only one name had one (`Corridor C-12`/`Corridor C`), and threw single letters away (`Deck A`/`Deck B`, `Room 4`/`Room 4B`). Now: **numbers decide whenever either side carries one**, single letters are identity, apostrophes are spelling (`Mike's Room` is `Mikes Room`), and the names must carry the **same** significant words - one name CONTAINING another is a different place (`Living room balcony` is never `Living room`, and `Kaffe-Station Cafe` is no longer assumed to be `Kaffe Station` - that class draws fresh until the curator says otherwise). Every careless fold was permanent; every rejected claim just draws a fresh picture.
+- `manifest.json` and the top-bar version both read 2.13.1; the synthetic suite stands at 420 tests (the new rules live inside the matcher's one test). Landed on `Background_Module`.
+
 ## 2.13.0 - 2026-12-06
 
 The pane head grows a second hand: the aperture takes over the full scene chain, and the brush becomes the quiet one - a fresh picture from the prompt the library already saved, no watcher asked.

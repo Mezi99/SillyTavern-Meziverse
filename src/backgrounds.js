@@ -555,7 +555,8 @@ const NAME_STOPWORDS = new Set(['the', 'of', 'a', 'an', 'at', 'in', 'on', 'and',
 
 /** One short name reduced to its comparable parts. */
 function nameSignature(value) {
-    const text = placeShortName(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    // Apostrophes are spelling, not separation: "Mike's Room" is "Mikes Room".
+    const text = placeShortName(value).toLowerCase().replace(/['\u2018\u2019`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
     const tokens = new Set();
     const numbers = new Set();
 
@@ -567,7 +568,9 @@ function nameSignature(value) {
             numbers.add(String(NAME_NUMBERS.get(letters)));
             continue;
         }
-        if (letters.length >= 2 && !NAME_STOPWORDS.has(letters)) tokens.add(letters);
+        // Single letters count as identity: "Deck A" is not "Deck B" and
+        // "Room 4B" is not "Room 4".
+        if (!NAME_STOPWORDS.has(letters)) tokens.add(letters);
     }
 
     return { text, tokens, numbers };
@@ -579,16 +582,29 @@ function sameNumbers(first, second) {
     return true;
 }
 
+function sameTokens(first, second) {
+    if (first.size !== second.size) return false;
+    for (const token of first) if (!second.has(token)) return false;
+    return true;
+}
+
 /**
  * Whether two place names could name the same spot under different spellings:
  * "Pier No9", "Pier 9" and "the ninth pier" are one pier, while "Corridor
- * C-12" and "Corridor C-9" are two corridors and "Landing Pad" and "Kaffe
- * Station" share nothing. The watcher's "same"/"known" answers claim exactly
- * that, so the claim is checked before it folds two locations onto one
- * picture - a careless fold sticks in the keys map and one brush then
- * repaints both places. The rule is deliberately strict: a rejected answer
- * draws a fresh picture (recoverable), a wrong fold merges two places
- * forever.
+ * C-12" and "Corridor C-9" are two corridors, "Deck A" is not "Deck B", and
+ * "Landing Pad" and "Kaffe Station" share nothing. The watcher's "same" /
+ * "known" answers claim exactly that, so the claim is checked before it folds
+ * two locations onto one picture - a careless fold sticks in the keys map and
+ * one repaint then repaints both places. The rule is deliberately strict: a
+ * rejected answer draws a fresh picture (recoverable), a wrong fold merges two
+ * places forever.
+ *
+ * Strict means STRICT: numbers decide whenever either side carries one, and
+ * the names must carry the SAME significant words - one name CONTAINING
+ * another is a different place ("Living room balcony" is never "Living room",
+ * "Kaffe-Station Cafe" is not "Kaffe Station"). A naming variant that only
+ * looks like one to a human is the watcher's call to propose and the curator's
+ * to confirm - never the matcher's to assume.
  *
  * @param {*} a one place, e.g. 'Metro City | Docks | Pier 9'
  * @param {*} b the place it claims to be
@@ -600,14 +616,13 @@ export function placeNamesLikelySame(a, b) {
     if (!first.text || !second.text) return false;
     if (first.text === second.text) return true;
 
-    // Numbers decide before words do: "C-12" and "C-9" share every word
-    // but the one that matters.
-    if (first.numbers.size && second.numbers.size && !sameNumbers(first.numbers, second.numbers)) return false;
+    // Numbers decide whenever either side has one: "Corridor C-12" is never
+    // "Corridor C" and never "Corridor C-9".
+    if ((first.numbers.size || second.numbers.size) && !sameNumbers(first.numbers, second.numbers)) return false;
 
-    if (first.text.includes(second.text) || second.text.includes(first.text)) return true;
-
-    for (const token of first.tokens) if (second.tokens.has(token)) return true;
-    return false;
+    // Same words, two spellings - not one name inside another and not one
+    // shared generic word ("gate", "corridor", "deck" is not a place).
+    return sameTokens(first.tokens, second.tokens);
 }
 
 /**
