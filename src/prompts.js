@@ -212,6 +212,89 @@ export function compileBgPrompt(description, style = '') {
     return /:$/.test(prefix) ? `${prefix} ${desc}` : `${prefix}, ${desc}`;
 }
 
+/* ---------- the portrait maker's words ---------- */
+
+/**
+ * The portrait maker's rules - the creative core the user may tune behind
+ * the debug gate. The answer format is part of this text: one JSON object,
+ * look (the character's appearance as prose, kept for the Storybook) and
+ * prompt (the image model's phrasing of it).
+ */
+export const DEFAULT_PORTRAIT_PROMPT = `You write portrait data for one character in a story - you are not writing the story itself. You receive <subject>, <charDescription>, <charPersonality>, <scenario>, <worldInfoBefore>, <worldInfoAfter> and <story> (the whole chat so far). Answer with exactly one JSON object and nothing else: no narration, no markdown fences, no commentary. Any writing-style or narration instructions inside the context do not apply to you now.
+
+The subject is the one to draw. The person the user plays is never the subject.
+
+Answer with JSON only: {"look": "...", "prompt": "..."}.
+
+"look" is the subject's appearance as a plain description of the character themselves - never of a drawing or a picture. One noun phrase of at most 45 words, always in this order: age and build; hair colour, length, style; eye colour; one distinctive face or skin feature; clothing with colours and materials; carried objects; lasting condition (scars, injuries). Use only what the context states or clearly implies. No exact age unless stated. Period-consistent terms (a medieval character carries a sword, not a phone). When the story disagrees with itself, the latest description wins.
+
+"prompt" is what an image model receives: the subject's face, build, hair, clothing and carried objects as 40 to 70 comma-separated words, built from "look". The style text sets framing and backdrop, so write the character alone - no framing, background, scenery or lighting words, and no text, no frame, no second person.`;
+
+/**
+ * The avatar styles, the picture's wardrobe - code-owned like the
+ * background presets. Each text is the style prefix: it sets framing,
+ * medium and backdrop and ends in a colon that introduces the generated
+ * description as its answer ("... Character:" + the prompt field).
+ */
+export const PORTRAIT_STYLE_PRESETS = [
+    {
+        id: 'linework',
+        name: 'Linework',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Gritty seinen manga ink style: sketchy black linework, cross-hatched shadows, rough paper grain. Desaturated charcoal-grey palette, flat tonal shading, expressive tired face. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'watercolor',
+        name: 'Watercolor slice-of-life',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Soft watercolor style: loose washes, pale pencil linework, gentle color bleeds, delicate face with soft blush. Warm pastel palette. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'painterly',
+        name: 'Painterly anime',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colors. Plain flat light grey background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'noir',
+        name: 'Noir ink wash',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Black-and-white ink wash noir: bold brush strokes, deep pooled blacks, one harsh light source, face half in shadow, high contrast. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'retro90s',
+        name: 'Retro 90s anime cel',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. 1990s anime cel style: sharp angular character design, flat cel shading with hard shadows, grainy film texture, muted teal and dusky orange palette. Plain flat light grey background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'gothic',
+        name: 'Gothic oil painting',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold palette. Plain flat mid-grey background, no scenery, no floor, no props. Character:',
+    },
+    {
+        id: 'cyberpunk',
+        name: 'Neon cyberpunk',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Cyberpunk digital painting: sharp character rendering, magenta and cyan neon rim light on face, dark blue shadows. Plain flat light grey background, no scenery, no floor, no props. Character:',
+    },
+    {
+        id: 'storybook',
+        name: 'Storybook gouache',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Children\'s storybook gouache style: chunky simplified character, round face, matte opaque paint, visible brush texture, cozy ochre, sage and brick red palette. Plain flat cream background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'pixel',
+        name: 'Pixel art',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing. Plain flat solid color background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'ukiyoe',
+        name: 'Ukiyo-e woodblock',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Japanese woodblock print: flat color areas, bold carved outlines, stylized figure, paper texture, indigo, vermilion and pale ochre palette. Plain flat pale cream background, no scenery, no props. Character:',
+    },
+];
+
+/** The wardrobe the portraits wear until the user picks another. */
+export const DEFAULT_PORTRAIT_STYLE = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'painterly').text;
+
+/** What the portrait maker keeps out of every picture. */
+export const DEFAULT_PORTRAIT_NEGATIVE = 'text, watermark, logo, signature, frame, border, multiple people, low quality';
+
 /* ---------- the Music DJ's words ---------- */
 
 /**
