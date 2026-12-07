@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { keyOutBackdrop } from '../src/imageprep.js';
+import { borderKey, clearPockets, keyOutBackdrop } from '../src/imageprep.js';
 
 /** A little RGBA picture painted by hand. */
 function picture(width, height, paint) {
@@ -105,6 +105,110 @@ test('stray brush marks on the backdrop go with it, however dark', () => {
 
     assert.equal(alphaOf(data, width, 1, 1), 0, 'the fleck goes with the backdrop');
     assert.equal(alphaOf(data, width, 5, 5), 255, 'the figure stays');
+});
+
+test('the pocket pass clears enclosed backdrop - the gap between arm and torso', () => {
+    // A red figure with an exact-white pocket sealed inside it: the
+    // border fill can never reach it, the pocket pass knows it anyway.
+    const width = 60;
+    const data = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inPocket = x >= 5 && x <= 12 && y >= 5 && y <= 12;
+        return inSquare && !inPocket ? RED : WHITE;
+    });
+    keyOutBackdrop(data, width, 60);
+    assert.equal(alphaOf(data, width, 8, 8), 255, 'the fill leaves the pocket standing');
+
+    clearPockets(data, width, 60);
+    assert.equal(alphaOf(data, width, 8, 8), 0, 'the pass takes it');
+    assert.equal(alphaOf(data, width, 30, 30), 255, 'the figure stands');
+});
+
+test('the pocket pass never takes the figure whites', () => {
+    const width = 60;
+
+    // An off-white collar patch: bright, but not EXACTLY the key.
+    const collar = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inPatch = x >= 5 && x <= 12 && y >= 5 && y <= 12;
+        return inSquare ? (inPatch ? [248, 247, 244] : RED) : WHITE;
+    });
+    keyOutBackdrop(collar, width, 60);
+    clearPockets(collar, width, 60);
+    assert.equal(alphaOf(collar, width, 8, 8), 255, 'the collar keeps its cloth');
+
+    // A large shallow white: too big to be a pocket, whatever its colour.
+    const blouse = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inBand = y >= 5 && y <= 12 && x >= 5 && x <= 50;
+        return inSquare ? (inBand ? WHITE : RED) : WHITE;
+    });
+    keyOutBackdrop(blouse, width, 60);
+    clearPockets(blouse, width, 60);
+    assert.equal(alphaOf(blouse, width, 30, 8), 255, 'the blouse is no pocket');
+});
+
+test('the pocket growth stops at an ink line', () => {
+    // A pocket ringed by dark ink: the pocket goes, the rim does not.
+    const width = 60;
+    const data = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inPocket = x >= 6 && x <= 11 && y >= 6 && y <= 11;
+        const inRing = x >= 4 && x <= 13 && y >= 4 && y <= 13;
+        if (!inSquare) return WHITE;
+        if (inPocket) return WHITE;
+        if (inRing) return [30, 30, 30];
+        return RED;
+    });
+    keyOutBackdrop(data, width, 60);
+    clearPockets(data, width, 60);
+
+    assert.equal(alphaOf(data, width, 8, 8), 0, 'the pocket goes');
+    assert.equal(alphaOf(data, width, 5, 5), 255, 'the ink line stands');
+});
+
+test('the pocket pass bows out on a painted backdrop', () => {
+    // A border that spreads across colours is a painted ground: nothing
+    // here is "exactly one colour", so nothing is safe to pocket-clear.
+    const width = 60;
+    const data = picture(width, 60, (x, y) => {
+        const inRed = x <= 30 && y <= 30;
+        const inPocket = x >= 24 && x <= 27 && y >= 24 && y <= 27;
+        if (inRed) return inPocket ? WHITE : RED;
+        return WHITE;
+    });
+    keyOutBackdrop(data, width, 60);
+    const before = alphaOf(data, width, 25, 25);
+
+    clearPockets(data, width, 60);
+    assert.equal(alphaOf(data, width, 25, 25), before, 'the pass keeps its hands off');
+});
+
+test('a tight key spares a fair-skinned figure with no outline', () => {
+    // Fair skin sits 55 from flat white - a generous key walks straight
+    // into it; the tight per-style key does not.
+    const width = 40;
+    const data = picture(width, 40, (x, y) => (
+        x >= 10 && x <= 29 && y >= 10 && y <= 29 ? [255, 226, 208] : WHITE
+    ));
+    keyOutBackdrop(data, width, 40, { tolerance: 30 });
+
+    assert.equal(alphaOf(data, width, 20, 20), 255, 'the skin stands');
+    assert.equal(alphaOf(data, width, 1, 1), 0, 'the backdrop still goes');
+});
+
+test('a faint gradient backdrop still reaches every corner', () => {
+    const width = 20;
+    const data = picture(width, 20, (x, y) => (
+        x >= 6 && x <= 13 && y >= 6 && y <= 13 ? RED : [255 - Math.round((x / 19) * 15), 255 - Math.round((x / 19) * 15), 255 - Math.round((x / 19) * 15)]
+    ));
+    keyOutBackdrop(data, width, 20);
+
+    assert.equal(alphaOf(data, width, 0, 0), 0);
+    assert.equal(alphaOf(data, width, 19, 0), 0);
+    assert.equal(alphaOf(data, width, 0, 19), 0);
+    assert.equal(alphaOf(data, width, 19, 19), 0);
+    assert.equal(alphaOf(data, width, 9, 9), 255);
 });
 
 test('empty and tiny pictures are safe', () => {

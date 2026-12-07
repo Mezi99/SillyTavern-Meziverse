@@ -67,14 +67,18 @@ function encode(canvas) {
 }
 
 /**
- * The poster's own shape as a cover crop - 3:5, the face riding high. For
- * the drawn pictures whose generator answered with some other aspect: the
- * strip covers what it can, but a landscape picture would lose its head.
+ * A drawn picture as a portrait: fitted to the poster's 3:5 - a cover
+ * crop when the generator answered with some other aspect - and, on
+ * request, cut out: the flat backdrop keyed away so the figure stands
+ * alone. Everything happens on ONE canvas and the file is encoded once:
+ * a lossy round-trip nudges flat areas off the exact key colour and
+ * softens the edges the key needs.
  *
  * @param {File|Blob} file
+ * @param {{cutout?:boolean}} [options]
  * @returns {Promise<{image:string, format:string}>}
  */
-export async function cropToPoster(file) {
+export async function preparePortrait(file, { cutout = false } = {}) {
     const source = await loadImage(file);
     const width = source.width || source.naturalWidth || 0;
     const height = source.height || source.naturalHeight || 0;
@@ -83,8 +87,39 @@ export async function cropToPoster(file) {
         throw new Error('the image has no size');
     }
 
-    // Cover: one 3:5 window over the picture, centered on the figure's
-    // upper half where faces live (the FACE_DEFAULT's own country).
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) {
+        source.close?.();
+        throw new Error('the canvas is unavailable');
+    }
+
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+
+    if (Math.abs(width / height - 3 / 5) <= 0.05) {
+        // Poster-shaped already: the plain preparation, scaled to the cap.
+        const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    } else {
+        drawPosterCrop(source, context, canvas, width, height);
+    }
+    source.close?.();
+
+    if (cutout) {
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+        keyOutBackdrop(pixels.data, canvas.width, canvas.height);
+        clearPockets(pixels.data, canvas.width, canvas.height);
+        context.putImageData(pixels, 0, 0);
+    }
+
+    return encode(canvas);
+}
+
+/** The cover crop: one 3:5 window over the picture, the face riding high. */
+function drawPosterCrop(source, context, canvas, width, height) {
     const target = 3 / 5;
     let cropWidth = width;
     let cropHeight = width / target;
@@ -96,81 +131,62 @@ export async function cropToPoster(file) {
     const sy = Math.max(0, (height - cropHeight) * 0.22);
 
     const outHeight = Math.min(MAX_EDGE, Math.round(cropHeight));
-    const outWidth = Math.max(1, Math.round(outHeight * target));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = outWidth;
+    canvas.width = Math.max(1, Math.round(outHeight * target));
     canvas.height = outHeight;
-
-    const context = canvas.getContext('2d');
-    if (!context) {
-        source.close?.();
-        throw new Error('the canvas is unavailable');
-    }
-
-    context.imageSmoothingEnabled = true;
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(source, sx, sy, cropWidth, cropHeight, 0, 0, outWidth, outHeight);
-    source.close?.();
-
-    return encode(canvas);
+    context.drawImage(source, sx, sy, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
 }
 
 /**
- * A drawn picture as a portrait: the plain preparation when the file is
- * already poster-shaped, the cover crop when the generator answered with
- * some other aspect - and, on request, the cutout: the flat backdrop
- * keyed away so the figure stands alone on the poster.
+ * The backdrop's colour as the picture itself tells it: the dominant
+ * colour cluster of the picture's own border and the share of the border
+ * it covers. A flat backdrop covers nearly all of it; a painted one
+ * spreads, and the pocket pass knows the difference. A figure that
+ * reaches the border must not tilt the key.
  *
- * @param {File|Blob} file
- * @param {{cutout?:boolean}} [options]
- * @returns {Promise<{image:string, format:string}>}
+ * @param {Uint8ClampedArray} data RGBA pixels
+ * @param {number} width
+ * @param {number} height
+ * @returns {{r:number, g:number, b:number, share:number}|null}
  */
-export async function preparePortrait(file, { cutout = false } = {}) {
-    const source = await loadImage(file);
-    const width = source.width || source.naturalWidth || 0;
-    const height = source.height || source.naturalHeight || 0;
-    source.close?.();
-    if (!width || !height) throw new Error('the image has no size');
+export function borderKey(data, width, height) {
+    const w = Math.max(0, Math.floor(width));
+    const h = Math.max(0, Math.floor(height));
+    if (!data || w * h === 0 || data.length < w * h * 4) return null;
 
-    const prepared = await (Math.abs(width / height - 3 / 5) <= 0.05 ? prepareImage(file) : cropToPoster(file));
-    return cutout ? cutoutBackdrop(prepared) : prepared;
-}
-
-/**
- * The cutout pass over a prepared picture: the backdrop becomes
- * transparent and the file keeps its alpha channel.
- *
- * @param {{image:string, format:string}} prepared base64 without the data-url prefix
- * @returns {Promise<{image:string, format:string}>}
- */
-export async function cutoutBackdrop(prepared) {
-    const binary = atob(prepared.image);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-
-    const source = await loadImage(new Blob([bytes], { type: `image/${prepared.format === 'jpg' ? 'jpeg' : prepared.format}` }));
-    const width = source.width || source.naturalWidth || 0;
-    const height = source.height || source.naturalHeight || 0;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) {
-        source.close?.();
-        throw new Error('the canvas is unavailable');
+    const buckets = new Map();
+    let total = 0;
+    const sample = (x, y) => {
+        const at = (y * w + x) * 4;
+        const id = ((data[at] >> 5) * 1024) + ((data[at + 1] >> 5) * 32) + (data[at + 2] >> 5);
+        const bucket = buckets.get(id) || { n: 0, r: 0, g: 0, b: 0 };
+        bucket.n += 1;
+        bucket.r += data[at];
+        bucket.g += data[at + 1];
+        bucket.b += data[at + 2];
+        buckets.set(id, bucket);
+        total += 1;
+    };
+    for (let x = 0; x < w; x += 1) {
+        sample(x, 0);
+        if (h > 1) sample(x, h - 1);
+    }
+    for (let y = 1; y < h - 1; y += 1) {
+        sample(0, y);
+        if (w > 1) sample(w - 1, y);
     }
 
-    context.drawImage(source, 0, 0);
-    source.close?.();
+    let best = null;
+    for (const bucket of buckets.values()) {
+        if (!best || bucket.n > best.n) best = bucket;
+    }
+    if (!best) return null;
 
-    const pixels = context.getImageData(0, 0, width, height);
-    keyOutBackdrop(pixels.data, width, height);
-    context.putImageData(pixels, 0, 0);
-
-    return encode(canvas);
+    return {
+        r: best.r / best.n,
+        g: best.g / best.n,
+        b: best.b / best.n,
+        share: best.n / (total || 1),
+    };
 }
 
 /**
@@ -196,34 +212,14 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
     const h = Math.max(0, Math.floor(height));
     if (!data || w * h === 0 || data.length < w * h * 4) return data;
 
-    // The backdrop's colour: the DOMINANT cluster of the picture's own
-    // border - a figure that reaches the border must not tilt the key.
-    const buckets = new Map();
-    const sample = (x, y) => {
-        const at = (y * w + x) * 4;
-        const id = ((data[at] >> 5) * 1024) + ((data[at + 1] >> 5) * 32) + (data[at + 2] >> 5);
-        const bucket = buckets.get(id) || { n: 0, r: 0, g: 0, b: 0 };
-        bucket.n += 1;
-        bucket.r += data[at];
-        bucket.g += data[at + 1];
-        bucket.b += data[at + 2];
-        buckets.set(id, bucket);
-    };
-    for (let x = 0; x < w; x += 1) {
-        sample(x, 0);
-        if (h > 1) sample(x, h - 1);
-    }
-    for (let y = 1; y < h - 1; y += 1) {
-        sample(0, y);
-        if (w > 1) sample(w - 1, y);
-    }
-    let best = { n: 0, r: 255, g: 255, b: 255 };
-    for (const bucket of buckets.values()) {
-        if (bucket.n > best.n) best = bucket;
-    }
-    const br = best.r / (best.n || 1);
-    const bg = best.g / (best.n || 1);
-    const bb = best.b / (best.n || 1);
+    // The backdrop's colour: the dominant cluster of the picture's own
+    // border (see borderKey) - a figure that reaches the border must not
+    // tilt the key.
+    const back = borderKey(data, w, h);
+    if (!back) return data;
+    const br = back.r;
+    const bg = back.g;
+    const bb = back.b;
 
     const distance = at => {
         const dr = data[at] - br;
@@ -353,6 +349,172 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
             const id = label[index];
             if (id >= 0 && sizes[id] < keep) data[index * 4 + 3] = 0;
         }
+    }
+
+    return data;
+}
+
+/**
+ * The pocket pass: the bits of backdrop the border fill could never
+ * reach - the gap between arm and torso, a sliver beside the hip - go
+ * now. The key observation from real pictures: the generator's flat
+ * backdrop is EXACTLY one colour and the figure's whites are not, so a
+ * pocket reads as a small exact-key island near the outside, however
+ * bright the figure's own whites run. A painted backdrop (a border that
+ * spreads across colours) is not ours to key: the pass bows out.
+ *
+ * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
+ * @param {number} width
+ * @param {number} height
+ * @param {{key?:object, exact?:number, minArea?:number, maxFrac?:number, reach?:number, grow?:number, growTol?:number, flatShare?:number}} [options]
+ * @returns {Uint8ClampedArray} the same array, for chaining
+ */
+export function clearPockets(data, width, height, {
+    key = null,
+    exact = 3,
+    minArea = 10,
+    maxFrac = 0.06,
+    reach = 0.16,
+    grow = 8,
+    growTol = 70,
+    flatShare = 0.85,
+} = {}) {
+    const w = Math.max(0, Math.floor(width));
+    const h = Math.max(0, Math.floor(height));
+    if (!data || w * h === 0 || data.length < w * h * 4) return data;
+
+    const back = key || borderKey(data, w, h);
+    if (!back || back.share < flatShare) return data;
+
+    const distance = at => {
+        const dr = data[at] - back.r;
+        const dg = data[at + 1] - back.g;
+        const db = data[at + 2] - back.b;
+        return Math.sqrt(dr * dr + dg * dg + db * db);
+    };
+
+    // How deep each pixel sits: its distance to the nearest patch of open
+    // sky, however the figure wraps around it. A pocket is shallow - the
+    // arm between it and the sky is thin - and a blouse's white is deep.
+    const depth = new Int32Array(w * h).fill(-1);
+    const queue = new Int32Array(w * h);
+    let head = 0;
+    let tail = 0;
+    for (let i = 0; i < w * h; i += 1) {
+        if (data[i * 4 + 3] === 0) {
+            depth[i] = 0;
+            queue[tail] = i;
+            tail += 1;
+        }
+    }
+    while (head < tail) {
+        const index = queue[head];
+        head += 1;
+        const x = index % w;
+        const y = (index - x) / w;
+        const neighbours = [
+            x > 0 ? index - 1 : -1,
+            x < w - 1 ? index + 1 : -1,
+            y > 0 ? index - w : -1,
+            y < h - 1 ? index + w : -1,
+        ];
+        for (const next of neighbours) {
+            if (next < 0 || depth[next] >= 0) continue;
+            depth[next] = depth[index] + 1;
+            queue[tail] = next;
+            tail += 1;
+        }
+    }
+
+    // The figure's own area, for the small-island test.
+    let figure = 0;
+    for (let i = 0; i < w * h; i += 1) {
+        if (data[i * 4 + 3] !== 0) figure += 1;
+    }
+
+    // Exact-key islands: label them, 8-connected like a real pocket.
+    const label = new Int32Array(w * h).fill(-1);
+    const sizes = [];
+    const deepest = [];
+    for (let start = 0; start < w * h; start += 1) {
+        if (label[start] >= 0 || data[start * 4 + 3] === 0 || distance(start * 4) > exact) continue;
+
+        const id = sizes.length;
+        let size = 0;
+        let deep = 0;
+        head = 0;
+        tail = 0;
+        label[start] = id;
+        queue[tail] = start;
+        tail += 1;
+
+        while (head < tail) {
+            const index = queue[head];
+            head += 1;
+            size += 1;
+            if (depth[index] > deep) deep = depth[index];
+
+            const x = index % w;
+            const y = (index - x) / w;
+            for (let dy = -1; dy <= 1; dy += 1) {
+                for (let dx = -1; dx <= 1; dx += 1) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                    const next = ny * w + nx;
+                    if (label[next] >= 0 || data[next * 4 + 3] === 0 || distance(next * 4) > exact) continue;
+                    label[next] = id;
+                    queue[tail] = next;
+                    tail += 1;
+                }
+            }
+        }
+        sizes.push(size);
+        deepest.push(deep);
+    }
+
+    // The removal: small, shallow, exact-key islands only.
+    const remove = new Uint8Array(w * h);
+    let marked = 0;
+    for (let i = 0; i < w * h; i += 1) {
+        const id = label[i];
+        if (id < 0) continue;
+        if (sizes[id] < minArea || sizes[id] > maxFrac * figure) continue;
+        if (deepest[id] > reach * h) continue;
+        remove[i] = 1;
+        marked += 1;
+    }
+    if (!marked) return data;
+
+    // The growth: eat the ragged rim too, but only through near-key
+    // pixels - an ink line or a shaded sleeve stops the walk.
+    let frontier = [];
+    for (let i = 0; i < w * h; i += 1) {
+        if (remove[i]) frontier.push(i);
+    }
+    for (let round = 0; round < grow && frontier.length; round += 1) {
+        const nextFrontier = [];
+        for (const index of frontier) {
+            const x = index % w;
+            const y = (index - x) / w;
+            const neighbours = [
+                x > 0 ? index - 1 : -1,
+                x < w - 1 ? index + 1 : -1,
+                y > 0 ? index - w : -1,
+                y < h - 1 ? index + w : -1,
+            ];
+            for (const next of neighbours) {
+                if (next < 0 || remove[next] || data[next * 4 + 3] === 0) continue;
+                if (distance(next * 4) > growTol) continue;
+                remove[next] = 1;
+                nextFrontier.push(next);
+            }
+        }
+        frontier = nextFrontier;
+    }
+
+    for (let i = 0; i < w * h; i += 1) {
+        if (remove[i]) data[i * 4 + 3] = 0;
     }
 
     return data;
