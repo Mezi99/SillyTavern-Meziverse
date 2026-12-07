@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 
 import {
     DEFAULT_PORTRAIT_PROMPT,
+    DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
+    PORTRAIT_FRAME_CUTOUT,
+    PORTRAIT_FRAME_SCENE,
     PORTRAIT_STYLE_PRESETS,
     PORTRAIT_SYSTEM_PROMPT,
 } from '../src/prompts.js';
@@ -12,6 +15,7 @@ import {
     buildStoryBlock,
     compilePortraitPrompt,
     parsePortraitReply,
+    portraitPhrasing,
     storyBudget,
 } from '../src/portraitdata.js';
 
@@ -88,13 +92,44 @@ test('an empty answer is refused with a reason', () => {
     assert.equal(parsePortraitReply('   \n\n  ').ok, false);
 });
 
-test('the style joins as its colon introduces the answer', () => {
-    const style = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'linework').text;
-    const compiled = compilePortraitPrompt('lean woman, grey coat', style);
-    assert.equal(compiled, `${style} lean woman, grey coat`);
+test('the prompt reads style, look, frame - and the frame is last', () => {
+    const style = 'Gritty manga ink: sketchy black linework, flat tonal shading.';
 
-    // A description already wearing its style is never dressed twice.
-    assert.equal(compilePortraitPrompt(compiled, style), compiled);
+    const cutout = compilePortraitPrompt('young woman, long dark hair', style, { cutout: true });
+    assert.match(cutout, /^Gritty manga ink: sketchy black linework, flat tonal shading\. Character: young woman, long dark hair\./);
+    assert.ok(cutout.endsWith(PORTRAIT_FRAME_CUTOUT), 'the cutout frame closes the prompt');
+    assert.match(cutout, /pure white background/);
+
+    const scene = compilePortraitPrompt('young woman, long dark hair', style, {
+        cutout: false,
+        scene: 'soft grey paper ground.',
+    });
+    assert.ok(scene.includes(PORTRAIT_FRAME_SCENE), 'the scene frame carries the framing');
+    assert.ok(scene.endsWith('soft grey paper ground.'), 'the style backdrop closes it instead');
+    assert.doesNotMatch(scene, /pure white background/, 'scene mode never demands the key');
+
+    // A line already wearing its style is never dressed twice.
+    const twice = compilePortraitPrompt(
+        'Gritty manga ink: sketchy black linework, flat tonal shading Character: young woman, long dark hair',
+        style,
+        { cutout: true },
+    );
+    assert.equal((twice.match(/Gritty manga ink/g) || []).length, 1, 'the style rides once');
+});
+
+test('the phrase guard drops below-the-waist phrases and never the line', () => {
+    const dressed = 'young woman, long dark hair, dark eyes, pale lavender kimono, calf-length skirt, leather boots, sword at her hip';
+    assert.equal(
+        portraitPhrasing(dressed),
+        'young woman, long dark hair, dark eyes, pale lavender kimono',
+        'skirt, boots and the sword bow out; the rest stands',
+    );
+
+    const faceOnly = 'oval face, freckled skin, green eyes';
+    assert.equal(portraitPhrasing(faceOnly), faceOnly, 'a clean line passes through');
+
+    const allMatch = 'leather boots, sword at her hip, standing';
+    assert.equal(portraitPhrasing(allMatch), allMatch, 'when almost nothing would remain, the line is kept whole');
 });
 
 test('every style preset ends in its colon and the default wears one', () => {
@@ -108,6 +143,10 @@ test('every style preset ends in its colon and the default wears one', () => {
     assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
     assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist only/, 'the crop is the task, not an afterthought');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /Never describe anything below the waist/);
+    assert.match(DEFAULT_PORTRAIT_NEGATIVE, /full body/);
+    assert.match(DEFAULT_PORTRAIT_NEGATIVE, /wide shot/);
     assert.match(PORTRAIT_SYSTEM_PROMPT, /image generator/);
 });
 

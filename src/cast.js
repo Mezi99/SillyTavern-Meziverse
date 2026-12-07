@@ -9,6 +9,7 @@
 
 import { cardFields, castImages, castKey, castLooks, chatMessages, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, promptClean, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait, worldInfoBlocks } from './st.js';
 import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, storyBudget } from './portraitdata.js';
+import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
 import { icon } from './icons.js';
@@ -848,9 +849,11 @@ async function drawPortrait(name, { fresh = false } = {}) {
             phrasing = answer.prompt;
         }
 
+        const cutout = cutoutOn();
         const drawn = await imagine({
-            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle),
-            negative: settings().portraitNegative,
+            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout }),
+            negative: [settings().portraitNegative, cutout ? PORTRAIT_NEGATIVE_CUTOUT : '']
+                .filter(Boolean).join(', '),
             width: 768,
             height: 1280,
             signal: controller.signal,

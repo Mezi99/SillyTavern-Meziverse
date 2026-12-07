@@ -11,7 +11,7 @@
  * Library's appearance tab will read it when that day comes.
  */
 
-import { compileBgPrompt, PORTRAIT_SYSTEM_PROMPT } from './prompts.js';
+import { PORTRAIT_FRAME_CUTOUT, PORTRAIT_FRAME_SCENE, PORTRAIT_SYSTEM_PROMPT } from './prompts.js';
 
 /**
  * The story's share of one portrait request, in characters. The request
@@ -144,14 +144,67 @@ export function parsePortraitReply(text) {
 }
 
 /**
- * The final image prompt: the look line under the style prefix. The style
- * presets end in a colon ("... Character:"), which introduces the
- * description as their answer - `compileBgPrompt` already joins that way.
+ * Words that mark a phrase as below-the-waist, a carried object, or a
+ * pose - things the poster's crop cannot show and the look line should
+ * never carry to the image model. Whole words, case-insensitive. "hips"
+ * rides along because a whole-word "hip" lets the plural slip past.
+ */
+const PHRASE_STOPWORDS = [
+    'skirt', 'skirts', 'trousers', 'pants', 'jeans', 'shorts', 'leggings', 'stockings', 'tights',
+    'hem', 'kilt', 'boots', 'shoes', 'sandals', 'geta', 'zori', 'heels', 'barefoot', 'feet', 'foot',
+    'legs', 'thighs', 'knees', 'hip', 'hips',
+    'sword at', 'dagger at', 'holster', 'scabbard', 'sheath', 'cane', 'staff', 'bag', 'basket',
+    'standing', 'walking', 'sitting', 'kneeling',
+];
+
+const STOPWORD_RE = PHRASE_STOPWORDS.map(word => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'));
+
+/**
+ * The look line as the image prompt wears it: any comma phrase the model
+ * would draw below the waist (or in the hands) is dropped, never the
+ * whole line. The saved look stays whole - this is phrasing for the
+ * picture, not a rewrite of the character. When the filter would leave
+ * almost nothing standing, the line comes back untouched.
  *
- * @param {string} description what the LLM wrote (or the edited look)
- * @param {string} style the user's style (settings.portraitStyle)
+ * @param {string} look the saved look line
  * @returns {string}
  */
-export function compilePortraitPrompt(description, style = '') {
-    return compileBgPrompt(description, style);
+export function portraitPhrasing(look) {
+    const text = String(look ?? '').trim();
+    const phrases = text.split(',').map(part => part.trim()).filter(Boolean);
+    const kept = phrases.filter(part => !STOPWORD_RE.some(pattern => pattern.test(part)));
+    return kept.length >= 3 ? kept.join(', ') : text;
+}
+
+/**
+ * The final image prompt, in the order the model weighs best: the style's
+ * medium, then the look, then the frame clause LAST - framing and
+ * backdrop belong to the closing words. The cutout frame demands the flat
+ * white ground the key eats; the scene frame leaves the ground to the
+ * style's own backdrop words.
+ *
+ * @param {string} look the saved look line (or the edited one)
+ * @param {string} style the user's style (settings.portraitStyle)
+ * @param {{cutout?:boolean, scene?:string}} [options]
+ *        `cutout` picks the frame; `scene` is the style's backdrop clause
+ *        for scene mode.
+ * @returns {string}
+ */
+export function compilePortraitPrompt(look, style = '', { cutout = true, scene = '' } = {}) {
+    const prefix = String(style ?? '').trim().replace(/[.\s]+$/, '');
+    const line = portraitPhrasing(look).replace(/[.\s]+$/, '');
+
+    // The style is a prefix that introduces its answer: a colon already
+    // does ("... Character:"), a full sentence earns one ("... shading. Character:").
+    const lead = !prefix ? '' : /:$/.test(prefix) ? prefix : `${prefix}. Character:`;
+
+    // A line already wearing its style is never dressed twice.
+    const bare = prefix.toLowerCase().replace(/:$/, '');
+    const body = lead && !line.toLowerCase().startsWith(bare) ? `${lead} ${line}` : line;
+
+    const frame = cutout
+        ? PORTRAIT_FRAME_CUTOUT
+        : [PORTRAIT_FRAME_SCENE, String(scene ?? '').trim()].filter(Boolean).join(' ');
+
+    return body ? `${body}. ${frame}` : frame;
 }

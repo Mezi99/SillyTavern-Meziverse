@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, PRIOR_DEFAULT_PORTRAIT_PROMPT, PRIOR_PORTRAIT_STYLE_PRESETS, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, PRIOR_DEFAULT_PORTRAIT_PROMPTS, PRIOR_DEFAULT_PORTRAIT_NEGATIVE, PRIOR_PORTRAIT_STYLE_PRESETS, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -231,11 +231,17 @@ export function settings() {
         store.meziverse.dialogueFaces = 'immersiveA';
     }
 
-    // The portrait maker's task changed shape (one line in, one line
-    // out). A stored copy of the old default follows the new one; a task
-    // the user wrote is theirs and never touched.
-    if (store.meziverse.portraitPrompt === PRIOR_DEFAULT_PORTRAIT_PROMPT) {
+    // The portrait maker's task changed shape more than once (one line
+    // in, one line out; then upper body only). A stored copy of any
+    // superseded default follows the newest one; a task the user wrote is
+    // theirs and never touched.
+    if (PRIOR_DEFAULT_PORTRAIT_PROMPTS.includes(store.meziverse.portraitPrompt)) {
         store.meziverse.portraitPrompt = DEFAULT_PORTRAIT_PROMPT;
+    }
+
+    // The negative grew the crop's own vocabulary the same way.
+    if (store.meziverse.portraitNegative === PRIOR_DEFAULT_PORTRAIT_NEGATIVE) {
+        store.meziverse.portraitNegative = DEFAULT_PORTRAIT_NEGATIVE;
     }
 
     // Every style now requests the flat white backdrop the cutout keys
