@@ -256,8 +256,11 @@ Answer with JSON only: {"look": "...", "prompt": "..."}.
 /**
  * The avatar styles, the picture's wardrobe - code-owned like the
  * background presets. Each text is the style prefix: it sets framing,
- * medium and backdrop and ends in a colon that introduces the generated
- * description as its answer ("... Character:" + the prompt field).
+ * medium and mood and ends in a colon that introduces the generated
+ * description as its answer ("... Character:" + the task's line). Every
+ * one ends on the SAME strict backdrop clause - flat white, no shadows,
+ * no floor, no props - because the cutout pass keys that backdrop away
+ * and a uniform key is a reliable key.
  */
 export const PORTRAIT_STYLE_PRESETS = [
     {
@@ -273,7 +276,7 @@ export const PORTRAIT_STYLE_PRESETS = [
     {
         id: 'painterly',
         name: 'Painterly anime',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colors. Plain flat light grey background, no shadows, no floor, no props. Character:',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colors. Plain flat white background, no shadows, no floor, no props. Character:',
     },
     {
         id: 'noir',
@@ -283,31 +286,69 @@ export const PORTRAIT_STYLE_PRESETS = [
     {
         id: 'retro90s',
         name: 'Retro 90s anime cel',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. 1990s anime cel style: sharp angular character design, flat cel shading with hard shadows, grainy film texture, muted teal and dusky orange palette. Plain flat light grey background, no shadows, no floor, no props. Character:',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. 1990s anime cel style: sharp angular character design, flat cel shading with hard shadows, grainy film texture, muted teal and dusky orange palette. Plain flat white background, no shadows, no floor, no props. Character:',
     },
     {
         id: 'gothic',
         name: 'Gothic oil painting',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold palette. Plain flat mid-grey background, no scenery, no floor, no props. Character:',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold palette. Plain flat white background, no shadows, no floor, no props. Character:',
     },
     {
         id: 'cyberpunk',
         name: 'Neon cyberpunk',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Cyberpunk digital painting: sharp character rendering, magenta and cyan neon rim light on face, dark blue shadows. Plain flat light grey background, no scenery, no floor, no props. Character:',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Cyberpunk digital painting: sharp character rendering, magenta and cyan neon rim light on face, dark blue shadows. Plain flat white background, no shadows, no floor, no props. Character:',
     },
     {
         id: 'storybook',
         name: 'Storybook gouache',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Children\'s storybook gouache style: chunky simplified character, round face, matte opaque paint, visible brush texture, cozy ochre, sage and brick red palette. Plain flat cream background, no shadows, no floor, no props. Character:',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Children\'s storybook gouache style: chunky simplified character, round face, matte opaque paint, visible brush texture, cozy ochre, sage and brick red palette. Plain flat white background, no shadows, no floor, no props. Character:',
     },
     {
         id: 'pixel',
         name: 'Pixel art',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing. Plain flat solid color background, no shadows, no floor, no props. Character:',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing. Plain flat white background, no shadows, no floor, no props. Character:',
     },
     {
         id: 'ukiyoe',
         name: 'Ukiyo-e woodblock',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Japanese woodblock print: flat color areas, bold carved outlines, stylized figure, paper texture, indigo, vermilion and pale ochre palette. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+];
+
+/**
+ * The wardrobe as it wore mixed backdrops (grey, cream, solid colour) -
+ * kept for exactly one purpose: a stored copy of a superseded preset
+ * follows its new text forward. A style the user wrote is never touched.
+ * The seven that changed are listed; the three already on flat white
+ * never needed one.
+ */
+export const PRIOR_PORTRAIT_STYLE_PRESETS = [
+    {
+        id: 'painterly',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colors. Plain flat light grey background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'retro90s',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. 1990s anime cel style: sharp angular character design, flat cel shading with hard shadows, grainy film texture, muted teal and dusky orange palette. Plain flat light grey background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'gothic',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold palette. Plain flat mid-grey background, no scenery, no floor, no props. Character:',
+    },
+    {
+        id: 'cyberpunk',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Cyberpunk digital painting: sharp character rendering, magenta and cyan neon rim light on face, dark blue shadows. Plain flat light grey background, no scenery, no floor, no props. Character:',
+    },
+    {
+        id: 'storybook',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Children\'s storybook gouache style: chunky simplified character, round face, matte opaque paint, visible brush texture, cozy ochre, sage and brick red palette. Plain flat cream background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'pixel',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing. Plain flat solid color background, no shadows, no floor, no props. Character:',
+    },
+    {
+        id: 'ukiyoe',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Japanese woodblock print: flat color areas, bold carved outlines, stylized figure, paper texture, indigo, vermilion and pale ochre palette. Plain flat pale cream background, no scenery, no props. Character:',
     },
 ];

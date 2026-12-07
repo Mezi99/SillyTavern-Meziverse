@@ -10,6 +10,8 @@ import {
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
     PRIOR_DEFAULT_PORTRAIT_PROMPT,
+    PRIOR_PORTRAIT_STYLE_PRESETS,
+    PORTRAIT_STYLE_PRESETS,
 } from '../src/prompts.js';
 import { castVisibleOn, dialogueFaceMode, setCastVisible, settings } from '../src/settings.js';
 
@@ -117,5 +119,17 @@ test('the portrait task of the old shape follows the new default; hands are neve
     withStore({ portraitPrompt: 'My own look writer.' }, meziverse => {
         assert.equal(settings().portraitPrompt, 'My own look writer.', 'a written task stays as written');
         assert.equal(meziverse.portraitPrompt, 'My own look writer.');
+    });
+});
+
+test('a superseded style wardrobe follows the flat white text; hands are never touched', () => {
+    const painterly = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === 'painterly').text;
+    withStore({ portraitStyle: PRIOR_PORTRAIT_STYLE_PRESETS[0].text }, meziverse => {
+        assert.equal(settings().portraitStyle, painterly, 'the old painterly text moves forward');
+        assert.equal(meziverse.portraitStyle, painterly);
+    });
+
+    withStore({ portraitStyle: 'My own grey backdrop. Character:' }, meziverse => {
+        assert.equal(settings().portraitStyle, 'My own grey backdrop. Character:', 'a written style stays as written');
     });
 });

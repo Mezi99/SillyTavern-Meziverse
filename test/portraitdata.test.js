@@ -103,7 +103,7 @@ test('every style preset ends in its colon and the default wears one', () => {
     assert.ok(PORTRAIT_STYLE_PRESETS.length >= 10, 'the wardrobe is stocked');
 
     for (const item of PORTRAIT_STYLE_PRESETS) {
-        assert.match(item.text, /Character:$/, `${item.name} introduces its answer`);
+        assert.match(item.text, /Plain flat white background, no shadows, no floor, no props\. Character:$/, `${item.name} keys its backdrop for the cutout`);
     }
     assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);

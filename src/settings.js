@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, PRIOR_DEFAULT_PORTRAIT_PROMPT, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, PRIOR_DEFAULT_PORTRAIT_PROMPT, PRIOR_PORTRAIT_STYLE_PRESETS, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -232,6 +232,16 @@ export function settings() {
     // the user wrote is theirs and never touched.
     if (store.meziverse.portraitPrompt === PRIOR_DEFAULT_PORTRAIT_PROMPT) {
         store.meziverse.portraitPrompt = DEFAULT_PORTRAIT_PROMPT;
+    }
+
+    // Every style now requests the flat white backdrop the cutout keys
+    // on; a stored copy of a superseded preset follows its new text. A
+    // style the user wrote is theirs and never touched.
+    for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
+        if (store.meziverse.portraitStyle !== prior.text) continue;
+        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.id);
+        if (fresh) store.meziverse.portraitStyle = fresh.text;
+        break;
     }
 
     return store.meziverse;
