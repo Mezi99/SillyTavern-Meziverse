@@ -8,7 +8,7 @@
  */
 
 import { cardFields, castImages, castKey, castLooks, chatMessages, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, promptClean, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait, worldInfoBlocks } from './st.js';
-import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, storyBudget } from './portraitdata.js';
+import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord, storyBudget } from './portraitdata.js';
 import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
@@ -851,8 +851,9 @@ async function drawPortrait(name, { fresh = false } = {}) {
 
         const cutout = cutoutOn();
         const size = parsePortraitSize(settings().portraitSize);
+        const record = portraitStyleRecord(settings().portraitStyle);
         const drawn = await imagine({
-            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout }),
+            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout, scene: record.scene }),
             negative: [settings().portraitNegative, cutout ? PORTRAIT_NEGATIVE_CUTOUT : '']
                 .filter(Boolean).join(', '),
             width: size.width,
@@ -869,7 +870,7 @@ async function drawPortrait(name, { fresh = false } = {}) {
             return;
         }
 
-        const path = await filePortrait(drawn.path, name);
+        const path = await filePortrait(drawn.path, name, record);
         if (controller.signal.aborted) return;
         if (currentChatId() !== chat) {
             notify('The chat changed before the portrait was added.', 'warning');
@@ -969,7 +970,7 @@ async function portraitContext(name) {
  * poster when the generator answered with the wrong aspect, and filed
  * under `Meziverse/Chat Characters` with their own timestamped name.
  */
-async function filePortrait(source, name) {
+async function filePortrait(source, name, record = null) {
     const response = await fetch(imageSource(source));
     if (!response.ok) throw new Error(`the drawn portrait could not be read (${response.status})`);
 
@@ -987,7 +988,10 @@ async function filePortrait(source, name) {
         });
     }
 
-    const prepared = await preparePortrait(blob, { cutout: cutoutOn() });
+    const prepared = await preparePortrait(blob, {
+        cutout: cutoutOn(),
+        tolerance: record?.cutoutTolerance ?? undefined,
+    });
     return uploadChatPortrait({
         image: prepared.image,
         format: prepared.format,

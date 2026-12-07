@@ -33,6 +33,7 @@ import { mountCues, closeMemory } from './cues.js';
 import { closeFloats } from './floats.js';
 import { mountMusic, musicUiClosed, musicUiOpened, refreshMusic } from './music.js';
 import { mountConnections } from './connections.js';
+import { nearestListedStyle } from './portraitdata.js';
 import { mountMap, mapUiClosed, mapUiOpened, refreshMap, isMapWinOpen, openMapWin, closeMapWin, terrainRecordView, writeTerrainRecord, reseedTerrainRecord, rederiveTerrainRecord } from './map.js';
 import { closeLibrary, isLibraryOpen, libraryUiClosed, mountLibrary, primeSprites, refreshLibrary } from './library.js';
 import {
@@ -367,7 +368,7 @@ const FRAME_HTML = `
                     <div class="mz-adv-inner">
                         <div class="mz-adv-field">
                             <div class="mz-adv-label"><span>Style</span></div>
-                            <select class="mz-select" data-mz="portrait-style-preset" aria-label="Portrait style preset">${PORTRAIT_STYLE_PRESETS.map(item => `<option value="${item.id}">${item.name}</option>`).join('')}<option value="custom">Custom</option></select>
+                            <select class="mz-select" data-mz="portrait-style-preset" aria-label="Portrait style preset"></select>
                             <input class="mz-select" data-mz="portrait-style" aria-label="Portrait style">
                         </div>
                         <div class="mz-adv-field">
@@ -1109,10 +1110,30 @@ function applyBgControls() {
     });
 }
 
+/** The styles the current mode lists: the cutout's shelf, or the whole wardrobe. */
+function listedStyles() {
+    return PORTRAIT_STYLE_PRESETS.filter(item => (cutoutOn() ? item.cutout : true));
+}
+
 /** Syncs the portrait maker's rows with the settings they edit. */
 function applyPortraitControls() {
+    const listed = listedStyles();
+    if (els.portraitStylePreset) {
+        const options = listed.map(item => {
+            const option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = item.name;
+            return option;
+        });
+        const custom = document.createElement('option');
+        custom.value = 'custom';
+        custom.textContent = 'Custom';
+        options.push(custom);
+
+        els.portraitStylePreset.replaceChildren(...options);
+        els.portraitStylePreset.value = presetIdFor(settings().portraitStyle, listed);
+    }
     if (els.portraitStyle) els.portraitStyle.value = settings().portraitStyle ?? '';
-    if (els.portraitStylePreset) els.portraitStylePreset.value = presetIdFor(settings().portraitStyle, PORTRAIT_STYLE_PRESETS);
     if (els.portraitNegative) els.portraitNegative.value = settings().portraitNegative ?? '';
     if (els.portraitPrompt) els.portraitPrompt.value = settings().portraitPrompt ?? DEFAULT_PORTRAIT_PROMPT;
 }
@@ -3187,11 +3208,21 @@ function wireActions() {
                 transcript?.refresh();
                 saveSettings();
                 break;
-            case 'cutout-portraits':
+            case 'cutout-portraits': {
                 settings().cutoutPortraits = !settings().cutoutPortraits;
+                // The mode keeps its own shelf: a style the new mode does
+                // not list moves to the nearest listed one and says so.
+                const moved = nearestListedStyle(settings().portraitStyle, settings().cutoutPortraits);
+                if (moved !== settings().portraitStyle) {
+                    settings().portraitStyle = moved;
+                    const record = PORTRAIT_STYLE_PRESETS.find(item => item.text === moved);
+                    notify(`The style moved to ${record?.name ?? 'the wardrobe'} for this mode.`, 'info');
+                }
                 applyCutoutPortraits();
+                applyPortraitControls();
                 saveSettings();
                 break;
+            }
             case 'music':
                 settings().music = !settings().music;
                 applyMusic();

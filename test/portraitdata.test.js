@@ -14,9 +14,11 @@ import {
     buildPortraitRequest,
     buildStoryBlock,
     compilePortraitPrompt,
+    nearestListedStyle,
     parsePortraitReply,
     parsePortraitSize,
     portraitPhrasing,
+    portraitStyleRecord,
     storyBudget,
 } from '../src/portraitdata.js';
 
@@ -133,15 +135,23 @@ test('the phrase guard drops below-the-waist phrases and never the line', () => 
     assert.equal(portraitPhrasing(allMatch), allMatch, 'when almost nothing would remain, the line is kept whole');
 });
 
-test('every style preset ends in its colon and the default wears one', () => {
+test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
     const ids = PORTRAIT_STYLE_PRESETS.map(item => item.id);
     assert.equal(new Set(ids).size, PORTRAIT_STYLE_PRESETS.length, 'the ids are their own');
-    assert.ok(PORTRAIT_STYLE_PRESETS.length >= 10, 'the wardrobe is stocked');
+    assert.ok(PORTRAIT_STYLE_PRESETS.length >= 15, 'the wardrobe is stocked');
 
     for (const item of PORTRAIT_STYLE_PRESETS) {
-        assert.match(item.text, /Plain flat white background, no shadows, no floor, no props\. Character:$/, `${item.name} keys its backdrop for the cutout`);
+        assert.ok(item.scene, `${item.name} knows its scene ground`);
+        assert.doesNotMatch(item.text, /waist-up|Character:|background|backdrop/i, `${item.name} is medium and palette only`);
+        if (item.cutout) {
+            assert.ok(item.cutoutTolerance >= 20 && item.cutoutTolerance <= 70, `${item.name} keys at a sane tolerance`);
+        } else {
+            assert.equal(item.cutoutTolerance, null, `${item.name} never cuts out`);
+        }
     }
     assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
+    assert.ok(PORTRAIT_STYLE_PRESETS.filter(item => item.cutout).length >= 10, 'the cutout shelf is the bigger half');
+
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
     assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
     assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist only/, 'the crop is the task, not an afterthought');
@@ -149,6 +159,25 @@ test('every style preset ends in its colon and the default wears one', () => {
     assert.match(DEFAULT_PORTRAIT_NEGATIVE, /full body/);
     assert.match(DEFAULT_PORTRAIT_NEGATIVE, /wide shot/);
     assert.match(PORTRAIT_SYSTEM_PROMPT, /image generator/);
+});
+
+test('the mode keeps its own shelf of styles', () => {
+    const linework = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'linework');
+    const gothic = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'gothic');
+
+    assert.equal(nearestListedStyle(linework.text, true), linework.text, 'a cutout style stands while the cutout is on');
+    assert.equal(nearestListedStyle(gothic.text, false), gothic.text, 'and any style stands in scene mode');
+    assert.equal(nearestListedStyle(gothic.text, true), linework.text, 'a scene-only style moves to the head of the cutout shelf');
+    assert.equal(nearestListedStyle('My own ink. Character:', true), 'My own ink. Character:', 'a hand-written style is never moved');
+});
+
+test('the style record answers for hands with a plain fallback', () => {
+    const anime = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'anime');
+    assert.equal(portraitStyleRecord(anime.text), anime);
+
+    const custom = portraitStyleRecord('My own ink.');
+    assert.equal(custom.scene, '', 'a hand style brings no ground of its own');
+    assert.equal(custom.cutoutTolerance, 45);
 });
 
 test('the story block keeps whole turns and drops the oldest under budget', async () => {

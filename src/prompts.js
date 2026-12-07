@@ -281,106 +281,219 @@ export const PORTRAIT_FRAME_SCENE = 'Bust portrait of a single character, upper 
 
 /**
  * The avatar styles, the picture's wardrobe - code-owned like the
- * background presets. Each text is the style prefix: it sets framing,
- * medium and mood and ends in a colon that introduces the generated
- * description as its answer ("... Character:" + the task's line). Every
- * one ends on the SAME strict backdrop clause - flat white, no shadows,
- * no floor, no props - because the cutout pass keys that backdrop away
- * and a uniform key is a reliable key.
+ * background presets, but SMALL ON PURPOSE: a core set that mixes with
+ * any background and is written to suit our pipeline. Each text is the
+ * medium and palette ONLY - no framing, no backdrop, no grain, no rim or
+ * lighting words - because the frame clause owns framing and the ground,
+ * and the cutout needs a flat ground it can key. `cutout` says the style
+ * is listed while the cutout is on; `cutoutTolerance` is how generous its
+ * key runs (outlined styles survive a tight one, soft ones need room);
+ * `scene` is the plain ground its pictures wear in scene mode.
  */
 export const PORTRAIT_STYLE_PRESETS = [
     {
         id: 'linework',
-        name: 'Linework',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Gritty seinen manga ink style: sketchy black linework, cross-hatched shadows, rough paper grain. Desaturated charcoal-grey palette, flat tonal shading, expressive tired face. Plain flat white background, no shadows, no floor, no props. Character:',
+        name: 'Detailed ink linework',
+        text: 'Gritty manga ink: sketchy black linework, cross-hatched shadows, flat tonal shading, desaturated charcoal palette, expressive face.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Soft grey paper ground, plain and even, no scenery, no props.',
     },
     {
-        id: 'watercolor',
-        name: 'Watercolor slice-of-life',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Soft watercolor style: loose washes, pale pencil linework, gentle color bleeds, delicate face with soft blush. Warm pastel palette. Plain flat white background, no shadows, no floor, no props. Character:',
+        id: 'anime',
+        name: 'Anime',
+        text: 'Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colours.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Soft pale gradient ground, plain and even, no scenery, no props.',
     },
     {
-        id: 'painterly',
-        name: 'Painterly anime',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colors. Plain flat white background, no shadows, no floor, no props. Character:',
+        id: 'realistic',
+        name: 'Realistic',
+        text: 'Realistic digital portrait, natural proportions and skin, soft detail, neutral even lighting.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Plain studio grey ground, even, no scenery, no props.',
     },
     {
-        id: 'noir',
-        name: 'Noir ink wash',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Black-and-white ink wash noir: bold brush strokes, deep pooled blacks, one harsh light source, face half in shadow, high contrast. Plain flat white background, no shadows, no floor, no props. Character:',
+        id: 'xianxia',
+        name: 'Chinese fairytale',
+        text: 'Chinese fantasy illustration: fine gongbi ink outlines, flowing silk and layered robes, jade, vermilion and gold palette, delicate face.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Pale silk-white ground, plain and even, no scenery, no props.',
     },
     {
-        id: 'retro90s',
-        name: 'Retro 90s anime cel',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. 1990s anime cel style: sharp angular character design, flat cel shading with hard shadows, grainy film texture, muted teal and dusky orange palette. Plain flat white background, no shadows, no floor, no props. Character:',
-    },
-    {
-        id: 'gothic',
-        name: 'Gothic oil painting',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold palette. Plain flat white background, no shadows, no floor, no props. Character:',
-    },
-    {
-        id: 'cyberpunk',
-        name: 'Neon cyberpunk',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Cyberpunk digital painting: sharp character rendering, magenta and cyan neon rim light on face, dark blue shadows. Plain flat white background, no shadows, no floor, no props. Character:',
+        id: 'horror',
+        name: 'Dark horror ink',
+        text: 'Dark horror illustration: heavy black ink, hard contrast, cross-hatching, sickly desaturated palette, hollow unsettling eyes.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Pale grey paper wash ground, plain, no scenery, no props.',
     },
     {
         id: 'storybook',
-        name: 'Storybook gouache',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Children\'s storybook gouache style: chunky simplified character, round face, matte opaque paint, visible brush texture, cozy ochre, sage and brick red palette. Plain flat white background, no shadows, no floor, no props. Character:',
+        name: 'Storybook fantasy',
+        text: 'Children\'s storybook gouache: chunky simplified character, round face, matte opaque paint, ochre, sage and brick-red palette.',
+        cutout: true,
+        cutoutTolerance: 45,
+        scene: 'Soft cream ground, plain and even, no scenery, no props.',
+    },
+    {
+        id: 'retro',
+        name: 'Retro 90s anime',
+        text: '1990s anime cel: sharp angular design, flat cel shading with hard shadows, muted teal and dusky orange palette.',
+        cutout: true,
+        cutoutTolerance: 45,
+        scene: 'Soft grey-blue ground, plain and even, no scenery, no props.',
+    },
+    {
+        id: 'cyber',
+        name: 'Neon cyberpunk',
+        text: 'Cyberpunk digital painting: sharp rendering, magenta and cyan accent colours, dark blue shadows.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Deep navy ground, plain and even, no scenery, no props.',
     },
     {
         id: 'pixel',
         name: 'Pixel art',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing. Plain flat white background, no shadows, no floor, no props. Character:',
+        text: 'Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Solid dark slate ground, plain, no scenery, no props.',
+    },
+    {
+        id: 'comic',
+        name: 'Western comic',
+        text: 'Western comic-book inks: bold outlines, flat saturated colours, clean shapes.',
+        cutout: true,
+        cutoutTolerance: 30,
+        scene: 'Flat pale yellow ground, plain, no scenery, no props.',
+    },
+    {
+        id: 'watercolor',
+        name: 'Watercolor (soft edges)',
+        text: 'Soft watercolor: delicate pencil linework, pale washes, gentle blush, warm pastel palette.',
+        cutout: true,
+        cutoutTolerance: 55,
+        scene: 'Soft white paper wash ground, plain, no scenery, no props.',
+    },
+    {
+        id: 'gothic',
+        name: 'Gothic oil painting',
+        text: 'Dark romantic oil painting: visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold.',
+        cutout: false,
+        cutoutTolerance: null,
+        scene: 'Smoky grey studio ground, plain, no scenery, no props.',
+    },
+    {
+        id: 'noir',
+        name: 'Noir ink wash',
+        text: 'Black-and-white ink wash noir: bold brush strokes, deep pooled blacks, face half in shadow.',
+        cutout: false,
+        cutoutTolerance: null,
+        scene: 'Pale grey paper wash ground, plain, no scenery, no props.',
     },
     {
         id: 'ukiyoe',
         name: 'Ukiyo-e woodblock',
-        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Japanese woodblock print: flat color areas, bold carved outlines, stylized figure, paper texture, indigo, vermilion and pale ochre palette. Plain flat white background, no shadows, no floor, no props. Character:',
+        text: 'Japanese woodblock print: flat colour areas, bold carved outlines, indigo, vermilion and pale ochre.',
+        cutout: false,
+        cutoutTolerance: null,
+        scene: 'Warm paper ground, plain, no scenery, no props.',
+    },
+    {
+        id: 'darkfantasy',
+        name: 'Dark fantasy painting',
+        text: 'Painterly dark fantasy portrait: rich texture, moody palette.',
+        cutout: false,
+        cutoutTolerance: null,
+        scene: 'Deep teal-black ground, plain, no scenery, no props.',
     },
 ];
 
 /**
- * The wardrobe as it wore mixed backdrops (grey, cream, solid colour) -
- * kept for exactly one purpose: a stored copy of a superseded preset
- * follows its new text forward. A style the user wrote is never touched.
- * The seven that changed are listed; the three already on flat white
- * never needed one.
+ * The wardrobe's superseded texts - every generation of them - kept for
+ * exactly one purpose: a stored copy of a superseded preset follows its
+ * new text forward (`to` names the preset it lands on). A style the user
+ * wrote is never touched.
  */
 export const PRIOR_PORTRAIT_STYLE_PRESETS = [
+    // The flat-white generation: framing and backdrop rode the text then.
     {
-        id: 'painterly',
+        to: 'linework',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Gritty seinen manga ink style: sketchy black linework, cross-hatched shadows, rough paper grain. Desaturated charcoal-grey palette, flat tonal shading, expressive tired face. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'watercolor',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Soft watercolor style: loose washes, pale pencil linework, gentle color bleeds, delicate face with soft blush. Warm pastel palette. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'anime',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colors. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'noir',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Black-and-white ink wash noir: bold brush strokes, deep pooled blacks, one harsh light source, face half in shadow, high contrast. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'retro',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. 1990s anime cel style: sharp angular character design, flat cel shading with hard shadows, grainy film texture, muted teal and dusky orange palette. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'gothic',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold palette. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'cyber',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Cyberpunk digital painting: sharp character rendering, magenta and cyan neon rim light on face, dark blue shadows. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'storybook',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Children\'s storybook gouache style: chunky simplified character, round face, matte opaque paint, visible brush texture, cozy ochre, sage and brick red palette. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'pixel',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    {
+        to: 'ukiyoe',
+        text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Japanese woodblock print: flat color areas, bold carved outlines, stylized figure, paper texture, indigo, vermilion and pale ochre palette. Plain flat white background, no shadows, no floor, no props. Character:',
+    },
+    // The mixed-backdrop generation: grey, cream and solid colour grounds.
+    {
+        to: 'anime',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colors. Plain flat light grey background, no shadows, no floor, no props. Character:',
     },
     {
-        id: 'retro90s',
+        to: 'retro',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. 1990s anime cel style: sharp angular character design, flat cel shading with hard shadows, grainy film texture, muted teal and dusky orange palette. Plain flat light grey background, no shadows, no floor, no props. Character:',
     },
     {
-        id: 'gothic',
+        to: 'gothic',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Dark romantic oil painting: thick visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold palette. Plain flat mid-grey background, no scenery, no floor, no props. Character:',
     },
     {
-        id: 'cyberpunk',
+        to: 'cyber',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Cyberpunk digital painting: sharp character rendering, magenta and cyan neon rim light on face, dark blue shadows. Plain flat light grey background, no scenery, no floor, no props. Character:',
     },
     {
-        id: 'storybook',
+        to: 'storybook',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Children\'s storybook gouache style: chunky simplified character, round face, matte opaque paint, visible brush texture, cozy ochre, sage and brick red palette. Plain flat cream background, no shadows, no floor, no props. Character:',
     },
     {
-        id: 'pixel',
+        to: 'pixel',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing. Plain flat solid color background, no shadows, no floor, no props. Character:',
     },
     {
-        id: 'ukiyoe',
+        to: 'ukiyoe',
         text: 'Visual novel character avatar, single character, waist-up, centered, facing viewer. Japanese woodblock print: flat color areas, bold carved outlines, stylized figure, paper texture, indigo, vermilion and pale ochre palette. Plain flat pale cream background, no scenery, no props. Character:',
     },
 ];
 
 /** The wardrobe the portraits wear until the user picks another. */
-export const DEFAULT_PORTRAIT_STYLE = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'painterly').text;
+export const DEFAULT_PORTRAIT_STYLE = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'anime').text;
 
 /** What the portrait maker keeps out of every picture. */
 export const DEFAULT_PORTRAIT_NEGATIVE = 'text, watermark, logo, signature, frame, border, multiple people, low quality, full body, legs, feet, shoes, standing, wide shot, landscape, scenery, gradient background, floor';

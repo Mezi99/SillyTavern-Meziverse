@@ -98,10 +98,12 @@ export async function blobToBase64(blob) {
  * softens the edges the key needs.
  *
  * @param {File|Blob} file
- * @param {{cutout?:boolean}} [options]
+ * @param {{cutout?:boolean, tolerance?:number}} [options]
+ *        `cutout` runs the key and the pocket pass; `tolerance` is the
+ *        style's own key generosity.
  * @returns {Promise<{image:string, format:string}>}
  */
-export async function preparePortrait(file, { cutout = false } = {}) {
+export async function preparePortrait(file, { cutout = false, tolerance = 75 } = {}) {
     const source = await loadImage(file);
     const width = source.width || source.naturalWidth || 0;
     const height = source.height || source.naturalHeight || 0;
@@ -133,7 +135,7 @@ export async function preparePortrait(file, { cutout = false } = {}) {
 
     if (cutout) {
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-        keyOutBackdrop(pixels.data, canvas.width, canvas.height);
+        keyOutBackdrop(pixels.data, canvas.width, canvas.height, { tolerance });
         clearPockets(pixels.data, canvas.width, canvas.height);
         context.putImageData(pixels, 0, 0);
     }

@@ -255,7 +255,7 @@ export function settings() {
     // style the user wrote is theirs and never touched.
     for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
         if (store.meziverse.portraitStyle !== prior.text) continue;
-        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.id);
+        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.to);
         if (fresh) store.meziverse.portraitStyle = fresh.text;
         break;
     }

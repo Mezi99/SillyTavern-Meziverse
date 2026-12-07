@@ -11,7 +11,7 @@
  * Library's appearance tab will read it when that day comes.
  */
 
-import { PORTRAIT_FRAME_CUTOUT, PORTRAIT_FRAME_SCENE, PORTRAIT_SYSTEM_PROMPT } from './prompts.js';
+import { PORTRAIT_FRAME_CUTOUT, PORTRAIT_FRAME_SCENE, PORTRAIT_STYLE_PRESETS, PORTRAIT_SYSTEM_PROMPT } from './prompts.js';
 
 /**
  * The story's share of one portrait request, in characters. The request
@@ -189,6 +189,35 @@ export function portraitPhrasing(look) {
     const phrases = text.split(',').map(part => part.trim()).filter(Boolean);
     const kept = phrases.filter(part => !STOPWORD_RE.some(pattern => pattern.test(part)));
     return kept.length >= 3 ? kept.join(', ') : text;
+}
+
+/**
+ * The style record behind a stored style text - the preset it matches, or
+ * a plain record for a hand-written style: no scene ground of its own and
+ * an average key. The dropdown is only a lens on the stored text; the
+ * compile and the key read this.
+ */
+export function portraitStyleRecord(styleText, presets = PORTRAIT_STYLE_PRESETS) {
+    const text = String(styleText ?? '').trim();
+    const record = presets.find(item => item.text.trim() === text);
+    if (record) return record;
+    return { id: '', name: 'Custom', text, cutout: true, cutoutTolerance: 45, scene: '' };
+}
+
+/**
+ * The style the mode wants on its shelf: one the mode does not list moves
+ * to the nearest listed style (the ids are unique, so "nearest" is the
+ * head of the list) - and a hand-written style stays exactly where it is:
+ * hands are never touched.
+ */
+export function nearestListedStyle(styleText, cutout, presets = PORTRAIT_STYLE_PRESETS) {
+    const text = String(styleText ?? '').trim();
+    const record = presets.find(item => item.text.trim() === text);
+    if (!record) return text;
+
+    const listed = presets.filter(item => (cutout ? item.cutout : true));
+    if (listed.includes(record)) return text;
+    return String((listed[0] || record).text);
 }
 
 /**

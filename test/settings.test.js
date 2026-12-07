@@ -136,12 +136,14 @@ test('the negative grows its crop vocabulary forward; hands are never touched', 
     });
 });
 
-test('a superseded style wardrobe follows the flat white text; hands are never touched', () => {
-    const painterly = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === 'painterly').text;
-    withStore({ portraitStyle: PRIOR_PORTRAIT_STYLE_PRESETS[0].text }, meziverse => {
-        assert.equal(settings().portraitStyle, painterly, 'the old painterly text moves forward');
-        assert.equal(meziverse.portraitStyle, painterly);
-    });
+test('every superseded style wardrobe follows its new text; hands are never touched', () => {
+    for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
+        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.to);
+        withStore({ portraitStyle: prior.text }, meziverse => {
+            assert.equal(settings().portraitStyle, fresh.text, `${prior.to} carries its past forward`);
+            assert.equal(meziverse.portraitStyle, fresh.text);
+        });
+    }
 
     withStore({ portraitStyle: 'My own grey backdrop. Character:' }, meziverse => {
         assert.equal(settings().portraitStyle, 'My own grey backdrop. Character:', 'a written style stays as written');
