@@ -55,6 +55,10 @@ const DEFAULTS = {
     portraitStyle: DEFAULT_PORTRAIT_STYLE,
     portraitNegative: DEFAULT_PORTRAIT_NEGATIVE,
     portraitPrompt: DEFAULT_PORTRAIT_PROMPT,
+    // The cutout: drawn portraits get their flat backdrop keyed away so
+    // the figure stands alone on the poster. On by default - the styles
+    // all request the flat white backdrop it keys on. New draws only.
+    cutoutPortraits: true,
     // Weather effects on the background stage: the scene tag's weatherTag
     // names the state, locationTag gates it to outdoors, and the free-text
     // weather's tone words tune its strength. Off leaves the scene still.
@@ -272,6 +276,11 @@ export function modeOn() {
 /** Whether the cast strip draws avatars. Off: no posters, no initials. */
 export function avatarsOn() {
     return settings().avatars !== false;
+}
+
+/** Whether drawn portraits get their flat backdrop cut away. */
+export function cutoutOn() {
+    return settings().cutoutPortraits !== false;
 }
 
 /** Whether the avatar strip shows its faces. Off: hidden, still working. */

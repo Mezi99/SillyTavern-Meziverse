@@ -119,19 +119,191 @@ export async function cropToPoster(file) {
 /**
  * A drawn picture as a portrait: the plain preparation when the file is
  * already poster-shaped, the cover crop when the generator answered with
- * some other aspect.
+ * some other aspect - and, on request, the cutout: the flat backdrop
+ * keyed away so the figure stands alone on the poster.
  *
  * @param {File|Blob} file
+ * @param {{cutout?:boolean}} [options]
  * @returns {Promise<{image:string, format:string}>}
  */
-export async function preparePortrait(file) {
+export async function preparePortrait(file, { cutout = false } = {}) {
     const source = await loadImage(file);
     const width = source.width || source.naturalWidth || 0;
     const height = source.height || source.naturalHeight || 0;
     source.close?.();
     if (!width || !height) throw new Error('the image has no size');
 
-    return Math.abs(width / height - 3 / 5) <= 0.05 ? prepareImage(file) : cropToPoster(file);
+    const prepared = await (Math.abs(width / height - 3 / 5) <= 0.05 ? prepareImage(file) : cropToPoster(file));
+    return cutout ? cutoutBackdrop(prepared) : prepared;
+}
+
+/**
+ * The cutout pass over a prepared picture: the backdrop becomes
+ * transparent and the file keeps its alpha channel.
+ *
+ * @param {{image:string, format:string}} prepared base64 without the data-url prefix
+ * @returns {Promise<{image:string, format:string}>}
+ */
+export async function cutoutBackdrop(prepared) {
+    const binary = atob(prepared.image);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+
+    const source = await loadImage(new Blob([bytes], { type: `image/${prepared.format === 'jpg' ? 'jpeg' : prepared.format}` }));
+    const width = source.width || source.naturalWidth || 0;
+    const height = source.height || source.naturalHeight || 0;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) {
+        source.close?.();
+        throw new Error('the canvas is unavailable');
+    }
+
+    context.drawImage(source, 0, 0);
+    source.close?.();
+
+    const pixels = context.getImageData(0, 0, width, height);
+    keyOutBackdrop(pixels.data, width, height);
+    context.putImageData(pixels, 0, 0);
+
+    return encode(canvas);
+}
+
+/**
+ * The cutout's heart - pure pixels in, pixels out (in place). The rule:
+ * only background-colored pixels CONNECTED TO THE BORDER go transparent,
+ * so a white kimono behind the figure's outline is the figure's own and
+ * stays. A soft band on the boundary turns the anti-aliased edge into
+ * partial alpha instead of a scissor line.
+ *
+ * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
+ * @param {number} width
+ * @param {number} height
+ * @param {{tolerance?:number, feather?:boolean}} [options]
+ *        `tolerance` is a colour distance (Euclidean in RGB); `feather`
+ *        softens the boundary band.
+ * @returns {Uint8ClampedArray} the same array, for chaining
+ */
+export function keyOutBackdrop(data, width, height, { tolerance = 48, feather = true } = {}) {
+    const w = Math.max(0, Math.floor(width));
+    const h = Math.max(0, Math.floor(height));
+    if (!data || w * h === 0 || data.length < w * h * 4) return data;
+
+    // The backdrop's colour: the DOMINANT cluster of the picture's own
+    // border - a figure that reaches the border must not tilt the key.
+    const buckets = new Map();
+    const sample = (x, y) => {
+        const at = (y * w + x) * 4;
+        const id = ((data[at] >> 5) * 1024) + ((data[at + 1] >> 5) * 32) + (data[at + 2] >> 5);
+        const bucket = buckets.get(id) || { n: 0, r: 0, g: 0, b: 0 };
+        bucket.n += 1;
+        bucket.r += data[at];
+        bucket.g += data[at + 1];
+        bucket.b += data[at + 2];
+        buckets.set(id, bucket);
+    };
+    for (let x = 0; x < w; x += 1) {
+        sample(x, 0);
+        if (h > 1) sample(x, h - 1);
+    }
+    for (let y = 1; y < h - 1; y += 1) {
+        sample(0, y);
+        if (w > 1) sample(w - 1, y);
+    }
+    let best = { n: 0, r: 255, g: 255, b: 255 };
+    for (const bucket of buckets.values()) {
+        if (bucket.n > best.n) best = bucket;
+    }
+    const br = best.r / (best.n || 1);
+    const bg = best.g / (best.n || 1);
+    const bb = best.b / (best.n || 1);
+
+    const distance = at => {
+        const dr = data[at] - br;
+        const dg = data[at + 1] - bg;
+        const db = data[at + 2] - bb;
+        return Math.sqrt(dr * dr + dg * dg + db * db);
+    };
+
+    // The fill: from every border pixel that reads as backdrop, spread
+    // through neighbours that read as backdrop. Everything reached goes
+    // transparent; everything else is the figure.
+    const seen = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let head = 0;
+    let tail = 0;
+    const seed = (x, y) => {
+        const index = y * w + x;
+        if (seen[index]) return;
+        if (distance(index * 4) > tolerance) return;
+        seen[index] = 1;
+        queue[tail] = index;
+        tail += 1;
+    };
+    for (let x = 0; x < w; x += 1) {
+        seed(x, 0);
+        if (h > 1) seed(x, h - 1);
+    }
+    for (let y = 1; y < h - 1; y += 1) {
+        seed(0, y);
+        if (w > 1) seed(w - 1, y);
+    }
+
+    while (head < tail) {
+        const index = queue[head];
+        head += 1;
+        data[index * 4 + 3] = 0;
+
+        const x = index % w;
+        const y = (index - x) / w;
+        const neighbours = [
+            x > 0 ? index - 1 : -1,
+            x < w - 1 ? index + 1 : -1,
+            y > 0 ? index - w : -1,
+            y < h - 1 ? index + w : -1,
+        ];
+        for (const next of neighbours) {
+            if (next < 0 || seen[next]) continue;
+            if (distance(next * 4) > tolerance) continue;
+            seen[next] = 1;
+            queue[tail] = next;
+            tail += 1;
+        }
+    }
+
+    if (!feather) return data;
+
+    // The feather: a boundary pixel that is part backdrop, part figure
+    // earns partial alpha by how much of the figure is in it.
+    for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+            const index = y * w + x;
+            if (!seen[index]) continue;
+
+            const neighbours = [
+                x > 0 ? index - 1 : -1,
+                x < w - 1 ? index + 1 : -1,
+                y > 0 ? index - w : -1,
+                y < h - 1 ? index + w : -1,
+            ];
+            for (const next of neighbours) {
+                if (next < 0 || seen[next]) continue;
+                const at = next * 4 + 3;
+                if (data[at] === 0) continue;
+
+                const d = distance(next * 4);
+                if (d >= tolerance * 2) continue;
+                const alpha = Math.round(255 * (d - tolerance) / tolerance);
+                if (alpha < data[at]) data[at] = Math.max(0, alpha);
+            }
+        }
+    }
+
+    return data;
 }
 
 /** The file name an uploaded portrait is stored under. */

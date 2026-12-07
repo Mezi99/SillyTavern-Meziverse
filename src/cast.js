@@ -13,7 +13,7 @@ import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
 import { icon } from './icons.js';
 import { notify } from './notify.js';
-import { avatarsOn, castVisibleOn, entryOn, modeOn, setCastVisible, settings } from './settings.js';
+import { avatarsOn, castVisibleOn, cutoutOn, entryOn, modeOn, setCastVisible, settings } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
 import { chooseLibraryFor, closeLibrary, disengageLibraryFor, groupCastLive, isLibraryOpen, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
 import { imageFileName, prepareImage, preparePortrait } from './imageprep.js';
@@ -969,7 +969,7 @@ async function filePortrait(source, name) {
     const response = await fetch(imageSource(source));
     if (!response.ok) throw new Error(`the drawn portrait could not be read (${response.status})`);
 
-    const prepared = await preparePortrait(await response.blob());
+    const prepared = await preparePortrait(await response.blob(), { cutout: cutoutOn() });
     return uploadChatPortrait({
         image: prepared.image,
         format: prepared.format,

@@ -7,7 +7,7 @@
  */
 
 import { chatMessages, currentChatId, errorText, imageGenerationStatus, on, sendUserMessage, stopGeneration, clickComposerControl, clickOptionsMenu, hasParentChat, stComposer, stDefaultBackground } from './st.js';
-import { settings, saveSettings, avatarsOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
+import { settings, saveSettings, avatarsOn, cutoutOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
 import { getLastDjRequest } from './musicdj.js';
 import {
     forceBackground,
@@ -46,7 +46,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.14.0';
+const VERSION = '2.15.0';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -357,6 +357,10 @@ const FRAME_HTML = `
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Speech bubbles</b></span>
                     <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Speech bubbles" data-mz-action="speech-fx"><i></i></button>
+                </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Cutout portraits</b><button type="button" class="mz-hint" data-tip="Drawn portraits get their flat backdrop cut away, so the figure stands alone on the poster. The styles request the flat white backdrop it keys on. New draws only." aria-label="Drawn portraits get their flat backdrop cut away, so the figure stands alone on the poster. The styles request the flat white backdrop it keys on. New draws only.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Cutout portraits" data-mz-action="cutout-portraits"><i></i></button>
                 </div>
                 <div class="mz-adv">
                     <button type="button" class="mz-adv-head" data-mz-adv aria-expanded="false">Prompts ${svg('chevdown')}</button>
@@ -851,6 +855,7 @@ export function mount() {
     applyMotion();
     applyMode();
     applyAvatars();
+    applyCutoutPortraits();
     applyPortraitControls();
     applyBgAuto();
     applyBgImages();
@@ -1031,6 +1036,15 @@ function applyMode() {
 function applyAvatars() {
     const on = avatarsOn();
     for (const button of root.querySelectorAll('[data-mz-action="avatars"]')) {
+        button.classList.toggle('is-on', on);
+        button.setAttribute('aria-checked', String(on));
+    }
+}
+
+/** Syncs the cutout switch with the setting. */
+function applyCutoutPortraits() {
+    const on = cutoutOn();
+    for (const button of root.querySelectorAll('[data-mz-action="cutout-portraits"]')) {
         button.classList.toggle('is-on', on);
         button.setAttribute('aria-checked', String(on));
     }
@@ -3171,6 +3185,11 @@ function wireActions() {
                 settings().speechFx = !settings().speechFx;
                 applySpeechFx();
                 transcript?.refresh();
+                saveSettings();
+                break;
+            case 'cutout-portraits':
+                settings().cutoutPortraits = !settings().cutoutPortraits;
+                applyCutoutPortraits();
                 saveSettings();
                 break;
             case 'music':
