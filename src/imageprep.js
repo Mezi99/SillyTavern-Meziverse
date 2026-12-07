@@ -67,6 +67,29 @@ function encode(canvas) {
 }
 
 /**
+ * A file's own bytes as the same package - no canvas, no re-encode: the
+ * raw drawing a debug period needs stays exactly as the generator left it.
+ *
+ * @param {Blob} blob
+ * @returns {Promise<{image:string, format:string}>}
+ */
+export async function blobToBase64(blob) {
+    const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(reader.error || new Error('the file could not be read'));
+        reader.readAsDataURL(blob);
+    });
+
+    const match = /^data:image\/([a-z0-9.+-]+);base64,(.+)$/i.exec(dataUrl);
+    if (!match) throw new Error('the image could not be encoded');
+    return {
+        image: match[2],
+        format: match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase(),
+    };
+}
+
+/**
  * A drawn picture as a portrait: fitted to the poster's 3:5 - a cover
  * crop when the generator answered with some other aspect - and, on
  * request, cut out: the flat backdrop keyed away so the figure stands
@@ -196,7 +219,9 @@ export function borderKey(data, width, height) {
  * stays. A soft band on the boundary turns the anti-aliased edge into
  * partial alpha instead of a scissor line - and after all that, only the
  * figure's own island survives: stray brush marks and shadow flecks the
- * style dropped on the backdrop go with it, however dark they came.
+ * style dropped on the backdrop go with it, however dark they came. One
+ * wall rule rides the fill: a pixel much darker than the key is ink, and
+ * the fill never crosses an ink line however generous the tolerance runs.
  *
  * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
  * @param {number} width
@@ -228,6 +253,13 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
         return Math.sqrt(dr * dr + dg * dg + db * db);
     };
 
+    // The wall rule: a pixel much darker than the key is an ink line, and
+    // the fill never crosses one - the best single protection for an
+    // outlined style, and free for a painterly one.
+    const keyLuma = 0.2126 * br + 0.7152 * bg + 0.0722 * bb;
+    const luma = at => 0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2];
+    const fillable = at => distance(at) <= tolerance && keyLuma - luma(at) <= 120;
+
     // The fill: from every border pixel that reads as backdrop, spread
     // through neighbours that read as backdrop. Everything reached goes
     // transparent; everything else is the figure.
@@ -238,7 +270,7 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
     const seed = (x, y) => {
         const index = y * w + x;
         if (seen[index]) return;
-        if (distance(index * 4) > tolerance) return;
+        if (!fillable(index * 4)) return;
         seen[index] = 1;
         queue[tail] = index;
         tail += 1;
@@ -267,7 +299,7 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
         ];
         for (const next of neighbours) {
             if (next < 0 || seen[next]) continue;
-            if (distance(next * 4) > tolerance) continue;
+            if (!fillable(next * 4)) continue;
             seen[next] = 1;
             queue[tail] = next;
             tail += 1;

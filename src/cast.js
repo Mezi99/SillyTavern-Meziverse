@@ -8,7 +8,7 @@
  */
 
 import { cardFields, castImages, castKey, castLooks, chatMessages, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, promptClean, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait, worldInfoBlocks } from './st.js';
-import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, storyBudget } from './portraitdata.js';
+import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, storyBudget } from './portraitdata.js';
 import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
@@ -17,7 +17,7 @@ import { notify } from './notify.js';
 import { avatarsOn, castVisibleOn, cutoutOn, entryOn, modeOn, setCastVisible, settings } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
 import { chooseLibraryFor, closeLibrary, disengageLibraryFor, groupCastLive, isLibraryOpen, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
-import { imageFileName, prepareImage, preparePortrait } from './imageprep.js';
+import { blobToBase64, imageFileName, prepareImage, preparePortrait } from './imageprep.js';
 
 const FALLBACK_FLOOR = 180;
 const FALLBACK_CEILING = 500;
@@ -850,12 +850,13 @@ async function drawPortrait(name, { fresh = false } = {}) {
         }
 
         const cutout = cutoutOn();
+        const size = parsePortraitSize(settings().portraitSize);
         const drawn = await imagine({
             prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout }),
             negative: [settings().portraitNegative, cutout ? PORTRAIT_NEGATIVE_CUTOUT : '']
                 .filter(Boolean).join(', '),
-            width: 768,
-            height: 1280,
+            width: size.width,
+            height: size.height,
             signal: controller.signal,
         });
 
@@ -972,7 +973,21 @@ async function filePortrait(source, name) {
     const response = await fetch(imageSource(source));
     if (!response.ok) throw new Error(`the drawn portrait could not be read (${response.status})`);
 
-    const prepared = await preparePortrait(await response.blob(), { cutout: cutoutOn() });
+    const blob = await response.blob();
+
+    // The debug period's raw copy: the unprocessed drawing beside its
+    // cutout, byte-for-byte as the generator left it - a key tolerance
+    // cannot be tuned without the samples.
+    if (settings().keepRawPortraits) {
+        const raw = await blobToBase64(blob);
+        await uploadChatPortrait({
+            image: raw.image,
+            format: raw.format,
+            filename: imageFileName(`${name}-raw`, raw.format),
+        });
+    }
+
+    const prepared = await preparePortrait(blob, { cutout: cutoutOn() });
     return uploadChatPortrait({
         image: prepared.image,
         format: prepared.format,

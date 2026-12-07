@@ -27,6 +27,21 @@ export function storyBudget(maxContext) {
 }
 
 /**
+ * The size the generator is asked for - a hidden setting the calibration
+ * matrix flips, parsed from "WIDTHxHEIGHT". The poster is 3:5 (768x1280)
+ * and `preparePortrait` crops anything else to it, so a less tall canvas
+ * is safe to try: it makes a waist-up figure feel complete.
+ *
+ * @param {string} value settings.portraitSize
+ * @returns {{width:number, height:number}}
+ */
+export function parsePortraitSize(value) {
+    const match = /^\s*(\d{2,5})\s*[x\u00d7]\s*(\d{2,5})\s*$/i.exec(String(value ?? ''));
+    if (!match) return { width: 768, height: 1280 };
+    return { width: Number(match[1]), height: Number(match[2]) };
+}
+
+/**
  * One request as the LLM sees it: the context wrapped in tags - the card,
  * the lore, the whole story - and the task last, the name asked for there
  * and nowhere else. Empty blocks are dropped outright: an empty tag is

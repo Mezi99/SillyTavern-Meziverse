@@ -211,6 +211,24 @@ test('a faint gradient backdrop still reaches every corner', () => {
     assert.equal(alphaOf(data, width, 9, 9), 255);
 });
 
+test('the ink wall stops the fill however generous the key runs', () => {
+    // A pale figure inside a dark outline: at a huge tolerance the key
+    // would walk straight in - the wall rule says the fill never crosses
+    // an ink line.
+    const width = 30;
+    const data = picture(width, 30, (x, y) => {
+        const inOutline = x >= 8 && x <= 21 && y >= 8 && y <= 21;
+        const inCore = x >= 10 && x <= 19 && y >= 10 && y <= 19;
+        if (inCore) return [230, 230, 230];
+        if (inOutline) return [30, 30, 30];
+        return WHITE;
+    });
+    keyOutBackdrop(data, width, 30, { tolerance: 200 });
+
+    assert.equal(alphaOf(data, width, 1, 1), 0, 'the backdrop goes');
+    assert.equal(alphaOf(data, width, 15, 15), 255, 'the figure stands behind its ink');
+});
+
 test('empty and tiny pictures are safe', () => {
     const data = picture(1, 1, () => WHITE);
     keyOutBackdrop(data, 1, 1);

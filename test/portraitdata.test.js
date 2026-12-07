@@ -15,6 +15,7 @@ import {
     buildStoryBlock,
     compilePortraitPrompt,
     parsePortraitReply,
+    parsePortraitSize,
     portraitPhrasing,
     storyBudget,
 } from '../src/portraitdata.js';
@@ -180,4 +181,12 @@ test('the story budget carries as much story as the connection can hold', () => 
     assert.equal(storyBudget(undefined), 16000, 'a floor for the quiet connection');
     assert.equal(storyBudget(8192), 24576, 'grows with the context');
     assert.equal(storyBudget(1000000), 60000, 'and never runs away');
+});
+
+test('the hidden size knob parses WIDTHxHEIGHT and falls back kindly', () => {
+    assert.deepEqual(parsePortraitSize('896x1152'), { width: 896, height: 1152 });
+    assert.deepEqual(parsePortraitSize('896 x 1152'), { width: 896, height: 1152 });
+    assert.deepEqual(parsePortraitSize('896\u00d71152'), { width: 896, height: 1152 });
+    assert.deepEqual(parsePortraitSize(undefined), { width: 768, height: 1280 }, 'the poster is the home');
+    assert.deepEqual(parsePortraitSize('banana'), { width: 768, height: 1280 });
 });
