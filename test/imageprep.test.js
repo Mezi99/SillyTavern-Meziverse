@@ -92,6 +92,21 @@ test('a figure touching the border is never keyed away', () => {
     assert.equal(alphaOf(data, width, 3, 2), 0, 'the backdrop still goes');
 });
 
+test('stray brush marks on the backdrop go with it, however dark', () => {
+    // White field, a red figure, and a dark fleck floating on the
+    // backdrop - the shadow splatter a painterly style loves to drop.
+    const width = 12;
+    const data = picture(width, 12, (x, y) => {
+        if (x >= 5 && x <= 6 && y >= 2 && y <= 9) return RED;
+        if (x === 1 && y === 1) return [30, 30, 30];
+        return WHITE;
+    });
+    keyOutBackdrop(data, width, 12);
+
+    assert.equal(alphaOf(data, width, 1, 1), 0, 'the fleck goes with the backdrop');
+    assert.equal(alphaOf(data, width, 5, 5), 255, 'the figure stays');
+});
+
 test('empty and tiny pictures are safe', () => {
     const data = picture(1, 1, () => WHITE);
     keyOutBackdrop(data, 1, 1);

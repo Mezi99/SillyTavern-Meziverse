@@ -178,17 +178,20 @@ export async function cutoutBackdrop(prepared) {
  * only background-colored pixels CONNECTED TO THE BORDER go transparent,
  * so a white kimono behind the figure's outline is the figure's own and
  * stays. A soft band on the boundary turns the anti-aliased edge into
- * partial alpha instead of a scissor line.
+ * partial alpha instead of a scissor line - and after all that, only the
+ * figure's own island survives: stray brush marks and shadow flecks the
+ * style dropped on the backdrop go with it, however dark they came.
  *
  * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
  * @param {number} width
  * @param {number} height
  * @param {{tolerance?:number, feather?:boolean}} [options]
- *        `tolerance` is a colour distance (Euclidean in RGB); `feather`
+ *        `tolerance` is a colour distance (Euclidean in RGB) - painterly
+ *        whites run warm and grey, so the key leans generous; `feather`
  *        softens the boundary band.
  * @returns {Uint8ClampedArray} the same array, for chaining
  */
-export function keyOutBackdrop(data, width, height, { tolerance = 48, feather = true } = {}) {
+export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = true } = {}) {
     const w = Math.max(0, Math.floor(width));
     const h = Math.max(0, Math.floor(height));
     if (!data || w * h === 0 || data.length < w * h * 4) return data;
@@ -275,31 +278,80 @@ export function keyOutBackdrop(data, width, height, { tolerance = 48, feather = 
         }
     }
 
-    if (!feather) return data;
+    if (feather) {
+        // The feather: a boundary pixel that is part backdrop, part figure
+        // earns partial alpha by how much of the figure is in it.
+        for (let y = 0; y < h; y += 1) {
+            for (let x = 0; x < w; x += 1) {
+                const index = y * w + x;
+                if (!seen[index]) continue;
 
-    // The feather: a boundary pixel that is part backdrop, part figure
-    // earns partial alpha by how much of the figure is in it.
-    for (let y = 0; y < h; y += 1) {
-        for (let x = 0; x < w; x += 1) {
-            const index = y * w + x;
-            if (!seen[index]) continue;
+                const neighbours = [
+                    x > 0 ? index - 1 : -1,
+                    x < w - 1 ? index + 1 : -1,
+                    y > 0 ? index - w : -1,
+                    y < h - 1 ? index + w : -1,
+                ];
+                for (const next of neighbours) {
+                    if (next < 0 || seen[next]) continue;
+                    const at = next * 4 + 3;
+                    if (data[at] === 0) continue;
 
-            const neighbours = [
-                x > 0 ? index - 1 : -1,
-                x < w - 1 ? index + 1 : -1,
-                y > 0 ? index - w : -1,
-                y < h - 1 ? index + w : -1,
-            ];
-            for (const next of neighbours) {
-                if (next < 0 || seen[next]) continue;
-                const at = next * 4 + 3;
-                if (data[at] === 0) continue;
-
-                const d = distance(next * 4);
-                if (d >= tolerance * 2) continue;
-                const alpha = Math.round(255 * (d - tolerance) / tolerance);
-                if (alpha < data[at]) data[at] = Math.max(0, alpha);
+                    const d = distance(next * 4);
+                    if (d >= tolerance * 2) continue;
+                    const alpha = Math.round(255 * (d - tolerance) / tolerance);
+                    if (alpha < data[at]) data[at] = Math.max(0, alpha);
+                }
             }
+        }
+    }
+
+    // The cleanup: label what is left standing and keep only the figure's
+    // own island (plus anything nearly as big - a held object, a wide
+    // skirt). Small floating marks are backdrop debris: the style dropped
+    // them there and the key refused them only for being dark.
+    const label = new Int32Array(w * h).fill(-1);
+    const sizes = [];
+    for (let start = 0; start < w * h; start += 1) {
+        if (label[start] >= 0 || data[start * 4 + 3] === 0) continue;
+
+        const id = sizes.length;
+        let size = 0;
+        head = 0;
+        tail = 0;
+        label[start] = id;
+        queue[tail] = start;
+        tail += 1;
+
+        while (head < tail) {
+            const index = queue[head];
+            head += 1;
+            size += 1;
+
+            const x = index % w;
+            const y = (index - x) / w;
+            for (let dy = -1; dy <= 1; dy += 1) {
+                for (let dx = -1; dx <= 1; dx += 1) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                    const next = ny * w + nx;
+                    if (label[next] >= 0 || data[next * 4 + 3] === 0) continue;
+                    label[next] = id;
+                    queue[tail] = next;
+                    tail += 1;
+                }
+            }
+        }
+        sizes.push(size);
+    }
+
+    if (sizes.length > 1) {
+        const largest = sizes.reduce((a, b) => Math.max(a, b));
+        const keep = Math.max(16, largest * 0.02);
+        for (let index = 0; index < w * h; index += 1) {
+            const id = label[index];
+            if (id >= 0 && sizes[id] < keep) data[index * 4 + 3] = 0;
         }
     }
 
