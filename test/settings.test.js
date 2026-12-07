@@ -14,7 +14,7 @@ import {
     PRIOR_PORTRAIT_STYLE_PRESETS,
     PORTRAIT_STYLE_PRESETS,
 } from '../src/prompts.js';
-import { castVisibleOn, dialogueFaceMode, setCastVisible, settings } from '../src/settings.js';
+import { castFramedOn, castVisibleOn, dialogueFaceMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
 function withStore(meziverse, fn) {
@@ -133,6 +133,22 @@ test('the negative grows its crop vocabulary forward; hands are never touched', 
 
     withStore({ portraitNegative: 'my own words' }, () => {
         assert.equal(settings().portraitNegative, 'my own words');
+    });
+});
+
+test('the frame button borders every poster or none, and the choice is saved', () => {
+    withStore({}, meziverse => {
+        assert.equal(castFramedOn(), false, 'bare art by default');
+        setCastFramed(true);
+        assert.equal(castFramedOn(), true);
+        assert.equal(meziverse.castFramed, true, 'and the store remembers');
+
+        setCastFramed(false);
+        assert.equal(castFramedOn(), false);
+    });
+
+    withStore({ castFramed: true }, () => {
+        assert.equal(castFramedOn(), true, 'a stored frame stands');
     });
 });
 

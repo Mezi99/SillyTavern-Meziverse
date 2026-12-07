@@ -14,7 +14,7 @@ import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
 import { icon } from './icons.js';
 import { notify } from './notify.js';
-import { avatarsOn, castVisibleOn, cutoutOn, entryOn, modeOn, setCastVisible, settings } from './settings.js';
+import { avatarsOn, castFramedOn, castVisibleOn, cutoutOn, entryOn, modeOn, setCastFramed, setCastVisible, settings } from './settings.js';
 import { closeFloats, placeFloat, registerFloat } from './floats.js';
 import { chooseLibraryFor, closeLibrary, disengageLibraryFor, groupCastLive, isLibraryOpen, libraryCandidatesFor, matchLibraryName, onLibraryChange, openLibrary, openLibraryForAlias, openLibraryNewFor, posterStateFor, resolvePosterPortrait, speechFaceFor } from './library.js';
 import { blobToBase64, imageFileName, prepareImage, preparePortrait } from './imageprep.js';
@@ -115,9 +115,18 @@ export function mountCast(element) {
     next.setAttribute('aria-label', 'Scroll avatars right');
     next.append(icon('mz-i-next'));
 
-    host.append(track, prev, next, glyph, mask, picker);
+    // The frame button beside the mask: the theme's border around every
+    // poster, or none - the user's call, never automatic.
+    const frame = document.createElement('button');
+    frame.type = 'button';
+    frame.className = 'mz-cast-frame';
+    frame.dataset.mzCastFrame = '';
+    frame.append(icon('mz-i-frame'));
+
+    host.append(track, prev, next, glyph, mask, frame, picker);
     host.hidden = true;
     paintMask();
+    applyCastFrame();
 
     host.addEventListener('click', onClick);
     picker.addEventListener('change', onFileChosen);
@@ -561,6 +570,23 @@ function paintMask() {
 
     mask.title = castVisibleOn() ? 'Hide Avatar Strip' : 'Show Avatar Strip';
     mask.setAttribute('aria-label', mask.title);
+}
+
+/** The frame button's press: every poster wears the theme's border, or none. */
+function applyCastFrame() {
+    if (!host) return;
+
+    host.classList.toggle('is-framed', castFramedOn());
+    paintFrame();
+}
+
+/** The frame's face: the one thing its press will do. */
+function paintFrame() {
+    const frame = host?.querySelector('[data-mz-cast-frame]');
+    if (!frame) return;
+
+    frame.title = castFramedOn() ? 'Unframe portraits' : 'Frame portraits';
+    frame.setAttribute('aria-label', frame.title);
 }
 
 /* ---------- the strip's walk (the arrows) ---------- */
@@ -1275,6 +1301,14 @@ function onClick(event) {
         event.preventDefault();
         setCastVisible(!castVisibleOn());
         applyCastVisibility();
+        return;
+    }
+
+    const frame = event.target.closest('[data-mz-cast-frame]');
+    if (frame) {
+        event.preventDefault();
+        setCastFramed(!castFramedOn());
+        applyCastFrame();
         return;
     }
 

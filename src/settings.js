@@ -26,6 +26,10 @@ const DEFAULTS = {
     // the door and the mask stay, and nothing underneath is switched off.
     // Not the Avatars master switch above - this one only hides faces.
     castVisible: true,
+    // The frame button's press: every poster on the strip wears the
+    // theme's border, or none of them do. The user's call, never
+    // automatic and never per picture.
+    castFramed: false,
     // The background master switch: the whole image-generation side. Off
     // means the watcher never runs - the brush included - and the stage
     // shows the chat's own pictures or SillyTavern's background. Weather
@@ -303,6 +307,17 @@ export function castVisibleOn() {
 /** The mask button's press: the strip's faces in or out of sight. Saved. */
 export function setCastVisible(on) {
     settings().castVisible = !!on;
+    saveSettings();
+}
+
+/** Whether the strip's posters wear a frame. Off: bare art. */
+export function castFramedOn() {
+    return settings().castFramed === true;
+}
+
+/** The frame button's press: the poster border in or out of sight. Saved. */
+export function setCastFramed(on) {
+    settings().castFramed = !!on;
     saveSettings();
 }
 

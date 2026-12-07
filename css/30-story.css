@@ -1260,6 +1260,21 @@
     margin-top: 8px;
 }
 
+/* ---------- the frame (the strip's frame button) ---------- */
+
+/* The frame button's press: every poster wears the theme's border or
+   none of them do - never automatic, never per picture. The rings ride
+   the box-shadow so the poster's 3:5 box never changes and the strip's
+   height never depends on the frame. */
+.mz-cast.is-framed .mz-port {
+    border-radius: 6px;
+    box-shadow:
+        0 0 0 1px var(--mz-accent-line),
+        0 0 0 2px color-mix(in srgb, var(--mz-line-strong) 70%, transparent),
+        inset 0 0 0 1px var(--mz-line-strong),
+        0 22px 50px -22px rgba(0, 0, 0, .85);
+}
+
 /* ---------- small screens ---------- */
 
 @media (max-width: 759px) {

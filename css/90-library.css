@@ -11,7 +11,8 @@
    floating above it - anchored just above the pane line where the
    posters stand. */
 .mz-cast-lib,
-.mz-cast-mask {
+.mz-cast-mask,
+.mz-cast-frame {
     position: absolute;
     z-index: 3;
     right: 12px;
@@ -31,23 +32,27 @@
     transition: opacity var(--mz-dur) var(--mz-ease), background var(--mz-dur-fast), color var(--mz-dur-fast);
 }
 
-/* the mask stands left of the door */
+/* the mask stands left of the door, the frame left of the mask */
 .mz-cast-mask { right: 44px; }
+.mz-cast-frame { right: 76px; }
 
 .mz-cast-lib:hover,
 .mz-cast-lib:focus-visible,
 .mz-cast-mask:hover,
-.mz-cast-mask:focus-visible {
+.mz-cast-mask:focus-visible,
+.mz-cast-frame:hover,
+.mz-cast-frame:focus-visible {
     opacity: 1;
     background: color-mix(in srgb, var(--mz-scrim-ink) 72%, transparent);
     color: #fff;
 }
 
 .mz-cast-lib .ico,
-.mz-cast-mask .ico { width: 13px; height: 13px; }
+.mz-cast-mask .ico,
+.mz-cast-frame .ico { width: 13px; height: 13px; }
 
 @media (hover: none) {
-    .mz-cast-lib, .mz-cast-mask { opacity: 1; }
+    .mz-cast-lib, .mz-cast-mask, .mz-cast-frame { opacity: 1; }
 }
 
 /* the poster's library button: lit while the character is saved, dim
