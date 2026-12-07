@@ -1,5 +1,46 @@
 # Meziverse — version log
 
+## 2.16.0 - 2026-12-07
+
+The portrait maker grows up: the crop becomes the task, the cutout learns the pockets the border fill could never reach, the wardrobe splits into two shelves, and a frame button dresses the posters on request.
+
+### The crop is the task
+- The appearance line is asked **identity first and collar to the waist** - face shape and a distinctive feature before hair, the outfit as its top and two or three style words - and never below the waist, never weapons, never poses. A full outfit is what dragged every figure past the poster's crop. `portraitPhrasing` keeps the promise at compile time too: a phrase the model wrote about skirts, boots or a sword at the hip is dropped from the image prompt (the saved look stays whole).
+- The framing and the ground moved out of the style texts into one **code-owned frame clause**, appended LAST where models weigh hardest: upper body only, cropped at the waist, arms relaxed close to the body - the last words also shrink the arm gaps the cutout has to clean. The cutout frame demands the flat white ground; the scene frame leaves the ground to the style's own clause. The negative grew the crop's vocabulary (full body, legs, feet, wide shot, scenery...).
+
+### The pocket pass
+- `clearPockets` takes the enclosed backdrop the border fill can never reach - the gap between arm and torso, the sliver beside a hip. The key observation from real pictures: the generator's flat backdrop is EXACTLY one colour and the figure's whites are not, so a pocket reads as a small exact-key island near the outside. Small, shallow and exact only; the growth eats the ragged rim but stops at ink lines; a painted backdrop (a border that spreads) makes the pass bow out. White clothing behind the figure's outline stays - the white-kimono rule.
+- The whole cutout now runs on **one canvas, encoded once** - the old decode-after-encode round trip was nudging flat areas off the exact key colour.
+- The fill gained the **ink wall**: a pixel much darker than the key is a line, and the fill never crosses one however generous the tolerance runs.
+
+### The wardrobe, two shelves
+- Fifteen styles, each `{id, name, text, cutout, cutoutTolerance, scene}` - medium and palette ONLY, no framing or backdrop words. The cutout shelf carries eleven keys (outlined styles at tolerance 30, storybook and the retro cel at 45, watercolor at 55 - the soft one); the scene shelf carries gothic, noir, ukiyoe and the new dark fantasy, each with its own painted ground. Chinese fairytale, Realistic, Dark horror ink and Western comic join; painterly became **Anime**, the retro cel became **Retro 90s anime**, cyberpunk became **Neon cyberpunk**. The cutout switch lists a shelf, and moves a style the new shelf lacks to its head with a toast; hand-written styles never move. Superseded texts (both generations) follow their preset forward.
+
+### The frame, and the instruments
+- The **frame button** beside the theatre mask: the theme's accent ring and hairline around every poster, or none - `castFramed`, a saved global, never automatic and never per picture. The rings ride the box-shadow, so the poster's 3:5 box never changes.
+- Hidden debug flags for the calibration period: `keepRawPortraits` files the unprocessed drawing beside its cutout (a tolerance cannot be tuned without the samples) and `portraitSize` flips the canvas the generator is asked for.
+
+### Housekeeping
+- `manifest.json` and the top-bar version both read 2.16.0; the synthetic suite stands at 456 tests.
+
+## 2.15.0 - 2026-12-07
+
+The cutout: drawn portraits key their flat backdrop away and the figure stands alone on the poster - a character cutout over the scene, not a pasted card.
+
+- `keyOutBackdrop` (pure pixels): the backdrop floods transparent from the border through pixels near the dominant border cluster's colour - only what the border reaches, so white clothing behind the figure's outline is the figure's own and stays. The boundary feathers into partial alpha instead of a scissor line, and only the figure's own island survives: stray brush marks and shadow flecks the style dropped on the backdrop go with it, however dark they came.
+- Calibrated against real drawings: the dominant border cluster keys the colour (a figure reaching the edge cannot tilt it), and the tolerance landed at 75 from side-by-side runs - 60 leaves grey patches, 96 adds nothing.
+- Every wardrobe style now demands the strict flat white backdrop the key needs; superseded style texts follow forward. The **Cutout portraits** switch (Settings > Avatars, on by default) turns the whole thing off - the flat-card look comes back.
+
+## 2.14.0 - 2026-12-06
+
+Create portrait: the poster's brush button describes a character, draws their face and makes it the chat's portrait. Chat-temp characters get a face in seconds; the Library keeps its own hands.
+
+- **One ask, one draw.** The Portrait agent (its own door on the Connections tab) answers ONE plain line - the character's appearance as prose, never of a drawing - and that line is both the saved look and the image prompt's heart. The ask happens only when no look is saved; the picture rides ST's own Image Generation and files to the tidy home `characters/Meziverse/Chat Characters/` (the sprites route - the only one that nests), attached as the CHAT's portrait (`chatMetadata.meziverse.cast`), never a library record. The busy label "Drawing..." is its own stop button.
+- **The request wraps the context and asks last.** `<character_card>`, `<lore>` (the world info ST's OWN scan activates - a dry run of `getWorldInfoPrompt`) and `<chat>` (the whole story) arrive as reference material, and the task comes LAST with `{{subject}}` naming its subject - a thin character never borrows the card's face. The persona is a scan surface and never sent. The task is a tunable setting behind the debug gate, with a **Last request** viewer beside it.
+- **The look** (`chatMetadata.meziverse.looks`) is the character's appearance prose kept per chat - the Storybook's seed. The look panel sees and mends it: redraw from it (no ask), save an edit and draw from the edit, or describe anew.
+- **Settings, restaged.** Stage became **Stage Effects** (atmosphere only); the new **Avatars** section keeps the master switch, dialogue faces, speech bubbles, and the Prompts fold - style wardrobe dropdown, negative, and the appearance task.
+- Fixed along the way: the empty poster's draw button read `engaged` before its time and died the render chain on every portrait-less face.
+
 ## 2.13.1 - 2026-12-06
 
 A code-review pass over the background chain: the brush joins the queue like every other job, and the name matcher stops rubber-stamping careless folds.
