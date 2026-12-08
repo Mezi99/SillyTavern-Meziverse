@@ -1,5 +1,13 @@
 # Meziverse — version log
 
+## 2.16.1 - 2026-12-09
+
+The look writer stops guessing: the request now carries the lore about the character asked for - found by NAME, not by whatever the keyword scan happened to fire.
+
+### The subject's own lore
+- The keyword scan only sees the last messages (SillyTavern's own scan depth) and many cards opt out of its surface entirely, so the entry a portrait needed most - the character's own file - was the one the request least likely carried. Measured on a live chat: the ask arrived with an EMPTY `<lore>`, and the looks came back invented ("18 years old, blue eyes"), littered with empty slots ("young woman, , , , , casual partywear") or contradicting the lore outright.
+- `worldInfoEntries` reads every ACTIVE lorebook whole - global books, the character's book and its extras, the chat's book, the persona book - through SillyTavern's own `loadWorldInfo`, and `subjectLore` picks the entries about the character asked for by NAME (whole words, every name the subject answers to): keyed first, then titled, then written-about; the subject's own entries never give up their seat. The request carries them in `<character_lore>`, each under its entry title, so the model knows what is authoritative about the subject. The activated world/rules lore and the whole story stay exactly as they were - nothing is stripped from the user's own content.
+
 ## 2.16.0 - 2026-12-07
 
 The portrait maker grows up: the crop becomes the task, the cutout learns the pockets the border fill could never reach, the wardrobe splits into two shelves, and a frame button dresses the posters on request.

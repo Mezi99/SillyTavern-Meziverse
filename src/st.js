@@ -1359,6 +1359,86 @@ export async function worldInfoBlocks({ messages = [], globalScanData = {} } = {
 }
 
 /**
+ * Every entry of every ACTIVE lorebook - the whole shelf, not only what
+ * the keyword scan happened to fire. The scan only sees the last messages
+ * and many cards opt out of its surface entirely, so a subject's own entry
+ * can be absent from the activated lore at draw time however rich it is.
+ * Here the NAME decides instead: the caller matches entries against the
+ * subject asked for. The active set is SillyTavern's own (global books,
+ * the character's book and its extra books, the chat's book, the persona
+ * book) and each book arrives whole through `loadWorldInfo`, macros left
+ * as written - the caller expands what it keeps.
+ *
+ * @returns {Promise<Array<{world:string, uid:number|string, comment:string, key:string[], keysecondary:string[], content:string, constant:boolean, order:number}>>}
+ */
+export async function worldInfoEntries() {
+    const context = ctx();
+    const names = [];
+    const push = value => {
+        const name = String(value ?? '').trim();
+        if (name && !names.includes(name)) names.push(name);
+    };
+
+    let wi = null;
+    try {
+        wi = await import('/scripts/world-info.js');
+    } catch (error) {
+        console.warn('[Meziverse] could not reach the world info index', error);
+    }
+
+    const character = context?.characters?.[context?.characterId];
+    try {
+        if (Array.isArray(wi?.selected_world_info)) wi.selected_world_info.forEach(push);
+        const charLore = wi?.world_info?.charLore;
+        const fileName = String(character?.avatar ?? '').replace(/\.[^.]+$/, '');
+        const extra = Array.isArray(charLore) ? charLore.find(row => row?.name === fileName) : null;
+        if (Array.isArray(extra?.extraBooks)) extra.extraBooks.forEach(push);
+    } catch (error) {
+        console.warn('[Meziverse] could not read the world info index', error);
+    }
+
+    push(character?.data?.extensions?.world || character?.world);
+    push(context?.chatMetadata?.[wi?.METADATA_KEY || 'world_info']);
+    push(context?.powerUserSettings?.persona_description_lorebook);
+
+    const entries = [];
+    for (const name of names) {
+        const book = await loadWorldInfoBook(context, wi, name);
+        for (const raw of Object.values(book?.entries ?? {})) {
+            if (!raw || raw.disable) continue;
+            entries.push({
+                world: name,
+                uid: raw.uid,
+                comment: String(raw.comment ?? ''),
+                key: Array.isArray(raw.key) ? raw.key.map(item => String(item)) : [],
+                keysecondary: Array.isArray(raw.keysecondary) ? raw.keysecondary.map(item => String(item)) : [],
+                content: String(raw.content ?? ''),
+                constant: !!raw.constant,
+                order: Number(raw.order) || 0,
+            });
+        }
+    }
+    return entries;
+}
+
+/** One lorebook, whole - the context seam first, the endpoint as fallback. */
+async function loadWorldInfoBook(context, wi, name) {
+    try {
+        if (typeof context?.loadWorldInfo === 'function') return await context.loadWorldInfo(name);
+        if (typeof wi?.loadWorldInfo === 'function') return await wi.loadWorldInfo(name);
+        const response = await fetch('/api/worldinfo/get', {
+            method: 'POST',
+            headers: { ...(context?.getRequestHeaders?.() ?? {}), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+        });
+        return response.ok ? await response.json() : null;
+    } catch (error) {
+        console.warn(`[Meziverse] could not load the lorebook ${name}`, error);
+        return null;
+    }
+}
+
+/**
  * One quiet call to the main connection's LLM - the watcher's question about
  * where the story is now. Only what we pass goes over the wire: no card, no
  * chat history, so the caller decides exactly what the LLM sees. Structured

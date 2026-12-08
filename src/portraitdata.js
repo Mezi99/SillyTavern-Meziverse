@@ -43,16 +43,17 @@ export function parsePortraitSize(value) {
 
 /**
  * One request as the LLM sees it: the context wrapped in tags - the card,
- * the lore, the whole story - and the task last, the name asked for there
- * and nowhere else. Empty blocks are dropped outright: an empty tag is
- * just noise to the reader.
+ * the subject's own lore, the lore, the whole story - and the task last,
+ * the name asked for there and nowhere else. Empty blocks are dropped
+ * outright: an empty tag is just noise to the reader.
  *
- * @param {{subject?:string, fields?:{description?:string, personality?:string, scenario?:string}, worldInfo?:{before?:string, after?:string}, story?:string, task?:string}} input
+ * @param {{subject?:string, fields?:{description?:string, personality?:string, scenario?:string}, subjectLore?:Array<{title?:string, content?:string}>, worldInfo?:{before?:string, after?:string}, story?:string, task?:string}} input
  * @returns {{systemPrompt:string, prompt:string}}
  */
 export function buildPortraitRequest({
     subject = '',
     fields = {},
+    subjectLore = [],
     worldInfo = {},
     story = '',
     task = '',
@@ -71,6 +72,10 @@ export function buildPortraitRequest({
     const joined = parts => parts.map(part => String(part ?? '').trim()).filter(Boolean).join('\n\n');
 
     block('character_card', joined([fields.description, fields.personality, fields.scenario]));
+    block('character_lore', (Array.isArray(subjectLore) ? subjectLore : [])
+        .filter(entry => String(entry?.content ?? '').trim())
+        .map(entry => `### ${String(entry?.title ?? 'Entry').trim()}\n${String(entry.content).trim()}`)
+        .join('\n\n'));
     block('lore', joined([worldInfo.before, worldInfo.after]));
     block('chat', story);
     lines.push('</context>');
@@ -124,6 +129,89 @@ export async function buildStoryBlock(messages, { budget = storyBudget(), clean 
         used += cost;
     }
     return picked.join('\n\n');
+}
+
+/**
+ * The entries about one subject - the portrait's missing half. The keyword
+ * scan only sees the last messages and many cards opt out of its surface
+ * entirely, so the subject's own entry can be absent from the activated
+ * lore at draw time however rich it is. Here the NAME decides: every
+ * active-book entry keyed, titled or written about the subject goes in -
+ * the subject's own entries first, and never cut by the budget.
+ *
+ * @param {string} subject the character asked for ("Mike", "Anna Astor")
+ * @param {Array<{comment?:string, key?:string[], keysecondary?:string[], content?:string, order?:number}>} entries
+ * @param {{budget?:number}} [options] `budget` caps the written-about
+ *        extras; keyed and titled entries are immune.
+ * @returns {Array<{title:string, content:string, rank:number}>}
+ */
+export function subjectLore(subject, entries, { budget = 12000 } = {}) {
+    const aliases = subjectAliases(subject);
+    if (!aliases.length || !Array.isArray(entries)) return [];
+
+    const picked = [];
+    for (const entry of entries) {
+        const content = String(entry?.content ?? '').trim();
+        if (!content) continue;
+
+        const keys = [...(entry?.key ?? []), ...(entry?.keysecondary ?? [])];
+        const title = String(entry?.comment ?? '').trim();
+        let rank = -1;
+        if (keys.some(key => mentions(key, aliases))) rank = 0;
+        else if (mentions(title, aliases)) rank = 1;
+        else if (mentions(content, aliases)) rank = 2;
+        if (rank < 0) continue;
+
+        picked.push({ title: title || 'Entry', content, rank, order: Number(entry?.order) || 0 });
+    }
+
+    picked.sort((a, b) => a.rank - b.rank || b.order - a.order);
+
+    const kept = [];
+    let used = 0;
+    for (const item of picked) {
+        const cost = item.title.length + item.content.length + 2;
+        if (item.rank <= 1 || used + cost <= budget) {
+            kept.push(item);
+            used += cost;
+        }
+    }
+    return kept;
+}
+
+/**
+ * The names one subject answers to: the whole name, every word of it, and
+ * any quoted nickname inside it ("Michael 'Mike' Johanson" answers to all
+ * three). Two letters or more - a one-letter alias matches everything.
+ *
+ * @param {string} subject
+ * @returns {string[]}
+ */
+function subjectAliases(subject) {
+    const text = String(subject ?? '').trim();
+    if (!text) return [];
+
+    const aliases = new Set();
+    const add = value => {
+        const word = String(value ?? '').trim();
+        if (word.length >= 2) aliases.add(word);
+    };
+
+    add(text);
+    for (const match of text.matchAll(/['"\u2018\u2019\u201C\u201D]([^'"\u2018\u2019\u201C\u201D]{2,})['"\u2018\u2019\u201C\u201D]/g)) add(match[1]);
+    for (const word of text.split(/[^\p{L}\p{N}]+/u)) add(word);
+
+    return [...aliases];
+}
+
+/** Does this text say any of the subject's names - as whole words? */
+function mentions(text, aliases) {
+    const body = String(text ?? '');
+    if (!body) return false;
+    return aliases.some(alias => {
+        const safe = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(^|[^\\p{L}\\p{N}])${safe}(?![\\p{L}\\p{N}])`, 'iu').test(body);
+    });
 }
 
 /**

@@ -7,8 +7,8 @@
  * file only prepares a small WebP and then hands it over.
  */
 
-import { cardFields, castImages, castKey, castLooks, chatMessages, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, promptClean, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait, worldInfoBlocks } from './st.js';
-import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord, storyBudget } from './portraitdata.js';
+import { cardFields, castImages, castKey, castLooks, chatMessages, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, promptClean, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait, worldInfoBlocks, worldInfoEntries } from './st.js';
+import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord, storyBudget, subjectLore } from './portraitdata.js';
 import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
@@ -949,8 +949,9 @@ async function askLook(name, signal) {
 
 /**
  * The request behind the ask: the subject, then the card's fields, the
- * world info SillyTavern's own scan activates, and the whole story - the
- * main prompt's own variables, minus the preset and the persona.
+ * subject's own lore found by name, the world info SillyTavern's own scan
+ * activates, and the whole story - the main prompt's own variables, minus
+ * the preset and the persona.
  */
 async function portraitContext(name) {
     const fields = cardFields() || {};
@@ -977,6 +978,11 @@ async function portraitContext(name) {
         clean: promptClean,
     });
 
+    // The subject's own lore, found by NAME: the scan above only sees the
+    // last messages and the card opts out of its surface, so the entry a
+    // portrait needs most is the one it is least likely to carry.
+    const about = subjectLore(subject, await worldInfoEntries());
+
     return buildPortraitRequest({
         subject,
         fields: {
@@ -984,6 +990,7 @@ async function portraitContext(name) {
             personality: fields.personality,
             scenario: fields.scenario,
         },
+        subjectLore: about,
         worldInfo,
         story,
         task: settings().portraitPrompt,

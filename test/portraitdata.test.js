@@ -21,6 +21,7 @@ import {
     portraitPhrasing,
     portraitStyleRecord,
     storyBudget,
+    subjectLore,
 } from '../src/portraitdata.js';
 
 test('the context comes wrapped first and the question comes last', () => {
@@ -61,6 +62,60 @@ test('the task names its subject everywhere it stands', () => {
     // A hand-edited task without the macro still asks for the name.
     const bare = buildPortraitRequest({ subject: 'Kika', task: 'Describe them.' });
     assert.match(bare.prompt, /The character to describe: Kika$/);
+});
+
+test('the subject lore finds what the keyword scan would miss', () => {
+    const book = [
+        { comment: '<Important Characters> Michael \'Mike\' Johanson', key: ['mike', 'mike johanson', 'best friend'], keysecondary: [], content: 'Dark blonde hair, intense hazel eyes, a trimmed beard.', order: 95 },
+        { comment: '<Important Characters> Elijah \'Eli\' Jameson', key: ['eli', 'elijah'], keysecondary: [], content: 'A pretty baby face, striking blue eyes, chestnut hair.', order: 90 },
+        { comment: '<Important Characters> Secondary Characters', key: ['anna', 'luke', 'cheerleader'], keysecondary: [], content: 'Luke Adams: lanky, tall with blue hair and brown eyes. Megan Reeves: brown hair in a messy bun, glasses.', order: 40 },
+        { comment: '<Locations> Key Locations', key: ['locker room', 'cafe'], keysecondary: [], content: 'Mike\'s bedroom is messier, filled with bike parts.', order: 30 },
+        { comment: '<Metadata> Placement and Tone', key: ['world', 'setting'], keysecondary: [], content: 'Modern, gritty New York City.', order: 300 },
+    ];
+
+    const forMike = subjectLore('Mike', book);
+    assert.equal(forMike[0].title, '<Important Characters> Michael \'Mike\' Johanson', 'the keyed entry comes first');
+    assert.ok(forMike.some(entry => entry.title === '<Locations> Key Locations'), 'a written-about entry follows');
+    assert.ok(!forMike.some(entry => entry.title === '<Metadata> Placement and Tone'), 'an entry saying nothing of the subject stays out');
+
+    const forMegan = subjectLore('Megan', book);
+    assert.deepEqual(forMegan.map(entry => entry.title), ['<Important Characters> Secondary Characters'], 'a name inside an entry\'s content is enough');
+
+    const forEli = subjectLore('eli', book);
+    assert.equal(forEli[0].title, '<Important Characters> Elijah \'Eli\' Jameson', 'the name is matched whole and case-folded');
+});
+
+test('the subject answers to every name it has', () => {
+    const book = [{ comment: 'Mike\'s file', key: ['mike'], content: 'Nothing else.' }];
+    assert.equal(subjectLore('Michael \'Mike\' Johanson', book)[0].title, 'Mike\'s file', 'a quoted nickname is an alias');
+    assert.equal(subjectLore('mike johanson', book)[0].title, 'Mike\'s file', 'and so is each word of the name');
+
+    const near = [{ comment: 'Random', key: [], content: 'An elimination round and a banana.' }];
+    assert.deepEqual(subjectLore('Eli', near), [], 'a name is a whole word, never a fragment');
+});
+
+test('the subject\'s own entries never give up their seat', () => {
+    const keyed = { comment: 'The subject', key: ['kika'], content: 'x'.repeat(4000), order: 1 };
+    const written = Array.from({ length: 10 }, (_, i) => ({ comment: `Side ${i}`, key: [], content: 'kika walked by. ' + 'y'.repeat(900), order: i }));
+    const kept = subjectLore('Kika', [...written, keyed], { budget: 8000 });
+
+    assert.equal(kept[0].title, 'The subject', 'the keyed entry is first and kept whole');
+    assert.equal(kept.length, 5, 'the written-about extras fill what the budget allows');
+    assert.ok(kept.slice(1).every(entry => entry.title.startsWith('Side ')), 'and they are the ones cut when it runs out');
+});
+
+test('the request carries the subject\'s lore under its own tag', () => {
+    const request = buildPortraitRequest({
+        subject: 'Mike',
+        fields: { description: 'A story.' },
+        subjectLore: [{ title: '<Important Characters> Michael \'Mike\' Johanson', content: '<MIKE>\nDark blonde hair.\n</MIKE>' }],
+        story: 'Mike: waves.',
+        task: 'Describe {{subject}}.',
+    });
+    assert.match(request.prompt, /<character_card>\nA story\.\n<\/character_card>\n<character_lore>\n### <Important Characters> Michael 'Mike' Johanson\n<MIKE>\nDark blonde hair\.\n<\/MIKE>\n<\/character_lore>/);
+
+    const bare = buildPortraitRequest({ subject: 'Mike', subjectLore: [], task: 'X' });
+    assert.doesNotMatch(bare.prompt, /character_lore/, 'an empty shelf is dropped like every empty block');
 });
 
 test('the answer reader takes the one line through fences, quotes and labels', () => {
