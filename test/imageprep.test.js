@@ -68,14 +68,15 @@ test('JPEG noise rides along with the backdrop; real colours do not', () => {
 test('the feather softens the boundary instead of scissoring it', () => {
     // White field with a small grey figure in the middle: its edge pixel
     // is a half blend of figure and backdrop - the anti-aliased seam of a
-    // real drawing - and earns partial alpha.
+    // real drawing - and earns partial alpha. A narrow band only: a
+    // garment's edge is not a seam.
     const width = 5;
     const data = picture(width, 5, (x, y) => {
         if (x === 3 && y >= 1 && y <= 3) return [170, 170, 170]; // the figure's core
         if (x === 2 && y >= 1 && y <= 3) return [213, 213, 213]; // its blended edge
         return WHITE;
     });
-    keyOutBackdrop(data, width, 5, { tolerance: 48 });
+    keyOutBackdrop(data, width, 5, { tolerance: 60 });
 
     assert.equal(alphaOf(data, width, 0, 2), 0, 'the backdrop goes');
     const edge = alphaOf(data, width, 2, 2);
@@ -211,22 +212,54 @@ test('a faint gradient backdrop still reaches every corner', () => {
     assert.equal(alphaOf(data, width, 9, 9), 255);
 });
 
-test('the ink wall stops the fill however generous the key runs', () => {
-    // A pale figure inside a dark outline: at a huge tolerance the key
-    // would walk straight in - the wall rule says the fill never crosses
-    // an ink line.
+test('the ink wall stops the fill however light the line and however near the white', () => {
+    // A near-white figure (well inside the fill's tight band) inside a
+    // LIGHT pastel outline: only the wall saves it. The old dark-only
+    // wall let light lines leak whole garments.
     const width = 30;
     const data = picture(width, 30, (x, y) => {
         const inOutline = x >= 8 && x <= 21 && y >= 8 && y <= 21;
         const inCore = x >= 10 && x <= 19 && y >= 10 && y <= 19;
-        if (inCore) return [230, 230, 230];
-        if (inOutline) return [30, 30, 30];
+        if (inCore) return [250, 250, 250];
+        if (inOutline) return [190, 160, 160];
         return WHITE;
     });
     keyOutBackdrop(data, width, 30, { tolerance: 200 });
 
     assert.equal(alphaOf(data, width, 1, 1), 0, 'the backdrop goes');
-    assert.equal(alphaOf(data, width, 15, 15), 255, 'the figure stands behind its ink');
+    assert.equal(alphaOf(data, width, 15, 15), 255, 'the figure stands behind its pale ink');
+});
+
+test('a figure standing on the bottom edge keeps its feet', () => {
+    // A bust crop cuts THROUGH the figure: the bottom row is garment, not
+    // backdrop, and must never seed the fill. Near-white garment, drawn
+    // outline on three sides, cropped flat at the bottom - exactly the
+    // apron-on-the-bottom-row case.
+    const width = 20;
+    const data = picture(width, 20, (x, y) => {
+        const inFigure = x >= 8 && x <= 11 && y >= 6;
+        const inOutline = (x === 7 || x === 12) && y >= 6 && y <= 19;
+        if (inOutline) return [60, 60, 60];
+        if (y === 5 && x >= 7 && x <= 12) return [60, 60, 60];
+        return inFigure ? WHITE : [252, 252, 252];
+    });
+    keyOutBackdrop(data, width, 20, { tolerance: 30 });
+
+    assert.equal(alphaOf(data, width, 9, 15), 255, 'the white garment keeps standing');
+    assert.equal(alphaOf(data, width, 1, 1), 0, 'the backdrop still goes');
+});
+
+test('a white garment on a chroma ground keeps every thread', () => {
+    // The Mocha case, solved at the prompt: white apron on pale mint is a
+    // distance no flood can mistake.
+    const width = 30;
+    const data = picture(width, 30, (x, y) => (
+        x >= 10 && x <= 19 && y >= 6 && y <= 29 ? WHITE : [185, 230, 205]
+    ));
+    keyOutBackdrop(data, width, 30, { tolerance: 30 });
+
+    assert.equal(alphaOf(data, width, 15, 15), 255, 'the apron is whole');
+    assert.equal(alphaOf(data, width, 2, 2), 0, 'the mint goes');
 });
 
 test('empty and tiny pictures are safe', () => {

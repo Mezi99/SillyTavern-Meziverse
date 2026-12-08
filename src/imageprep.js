@@ -215,26 +215,32 @@ export function borderKey(data, width, height) {
 }
 
 /**
- * The cutout's heart - pure pixels in, pixels out (in place). The rule:
- * only background-colored pixels CONNECTED TO THE BORDER go transparent,
- * so a white kimono behind the figure's outline is the figure's own and
- * stays. A soft band on the boundary turns the anti-aliased edge into
- * partial alpha instead of a scissor line - and after all that, only the
- * figure's own island survives: stray brush marks and shadow flecks the
- * style dropped on the backdrop go with it, however dark they came. One
- * wall rule rides the fill: a pixel much darker than the key is ink, and
- * the fill never crosses an ink line however generous the tolerance runs.
+ * The cutout's heart - pure pixels in, pixels out (in place). Three rules
+ * keep the figure dressed:
+ *
+ * 1. The fill is TIGHT - it only ever walks through pixels very near the
+ *    backdrop's own colour, so a white apron twenty shades away keeps its
+ *    cloth however thin the seam between them (the white-kimono rule).
+ * 2. The peel cleans the fringe the tight fill left behind, but only
+ *    outward from the keyed sea and only a few pixels deep - a painted
+ *    vignette goes, a garment never does.
+ * 3. A pixel meaningfully darker than the key is an ink line, and neither
+ *    the fill nor the peel ever crosses one.
+ *
+ * The boundary feathers into partial alpha instead of a scissor line -
+ * and after all that, only the figure's own island survives: stray brush
+ * marks and shadow flecks the style dropped on the backdrop go with it,
+ * however dark they came.
  *
  * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
  * @param {number} width
  * @param {number} height
- * @param {{tolerance?:number, feather?:boolean}} [options]
- *        `tolerance` is a colour distance (Euclidean in RGB) - painterly
- *        whites run warm and grey, so the key leans generous; `feather`
- *        softens the boundary band.
+ * @param {{tolerance?:number, tight?:number, peel?:number, feather?:boolean}} [options]
+ *        `tight` is the fill's own narrow band; `tolerance` is the fringe
+ *        the peel may clear; `peel` is its depth in pixels.
  * @returns {Uint8ClampedArray} the same array, for chaining
  */
-export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = true } = {}) {
+export function keyOutBackdrop(data, width, height, { tolerance = 75, tight = 15, peel = 8, feather = true } = {}) {
     const w = Math.max(0, Math.floor(width));
     const h = Math.max(0, Math.floor(height));
     if (!data || w * h === 0 || data.length < w * h * 4) return data;
@@ -255,31 +261,62 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
         return Math.sqrt(dr * dr + dg * dg + db * db);
     };
 
-    // The wall rule: a pixel much darker than the key is an ink line, and
-    // the fill never crosses one - the best single protection for an
-    // outlined style, and free for a painterly one.
+    // The wall rule: a pixel meaningfully darker than the key is ink, and
+    // SO IS any pixel sitting on a visible step - light pastel outlines
+    // count twice over. Nothing crosses an ink line.
     const keyLuma = 0.2126 * br + 0.7152 * bg + 0.0722 * bb;
-    const luma = at => 0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2];
-    const fillable = at => distance(at) <= tolerance && keyLuma - luma(at) <= 120;
+    const lumaAt = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i += 1) {
+        lumaAt[i] = 0.2126 * data[i * 4] + 0.7152 * data[i * 4 + 1] + 0.0722 * data[i * 4 + 2];
+    }
+    const wall = index => {
+        if (keyLuma - lumaAt[index] > 35) return true;
+        const x = index % w;
+        const y = (index - x) / w;
+        const here = lumaAt[index];
+        if (x > 0 && Math.abs(here - lumaAt[index - 1]) > 12) return true;
+        if (x < w - 1 && Math.abs(here - lumaAt[index + 1]) > 12) return true;
+        if (y > 0 && Math.abs(here - lumaAt[index - w]) > 12) return true;
+        if (y < h - 1 && Math.abs(here - lumaAt[index + w]) > 12) return true;
+        return false;
+    };
 
     // The fill: from every border pixel that reads as backdrop, spread
-    // through neighbours that read as backdrop. Everything reached goes
-    // transparent; everything else is the figure.
+    // through neighbours that read as backdrop - the TIGHT band only, and
+    // 8-connected so a thin diagonal line can never leak a flood.
     const seen = new Uint8Array(w * h);
     const queue = new Int32Array(w * h);
     let head = 0;
     let tail = 0;
+    const fillable = index => distance(index * 4) <= tight && !wall(index);
+    const around = index => {
+        const x = index % w;
+        const y = (index - x) / w;
+        const list = [];
+        for (let dy = -1; dy <= 1; dy += 1) {
+            for (let dx = -1; dx <= 1; dx += 1) {
+                const nx = x + dx;
+                const ny = y + dy;
+                if ((dx === 0 && dy === 0) || nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                list.push(ny * w + nx);
+            }
+        }
+        return list;
+    };
     const seed = (x, y) => {
         const index = y * w + x;
         if (seen[index]) return;
-        if (!fillable(index * 4)) return;
+        if (!fillable(index)) return;
         seen[index] = 1;
         queue[tail] = index;
         tail += 1;
     };
+    // The bottom edge is never a seed: a bust crop cuts THROUGH the
+    // figure, and a white apron standing on the bottom row would seed the
+    // fill from inside the garment. The sides reach any real background
+    // down there.
     for (let x = 0; x < w; x += 1) {
         seed(x, 0);
-        if (h > 1) seed(x, h - 1);
     }
     for (let y = 1; y < h - 1; y += 1) {
         seed(0, y);
@@ -291,26 +328,69 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
         head += 1;
         data[index * 4 + 3] = 0;
 
-        const x = index % w;
-        const y = (index - x) / w;
-        const neighbours = [
-            x > 0 ? index - 1 : -1,
-            x < w - 1 ? index + 1 : -1,
-            y > 0 ? index - w : -1,
-            y < h - 1 ? index + w : -1,
-        ];
-        for (const next of neighbours) {
-            if (next < 0 || seen[next]) continue;
-            if (!fillable(next * 4)) continue;
+        for (const next of around(index)) {
+            if (seen[next]) continue;
+            if (!fillable(next)) continue;
             seen[next] = 1;
             queue[tail] = next;
             tail += 1;
         }
     }
 
+    // The seam: a near-key pixel sitting on a visible step is the
+    // anti-aliased ramp around an outline - backdrop, not walkway. It goes
+    // transparent but never carries the flood: the ramp plugs every leak
+    // between line and cloth, and no white rim is left standing.
+    head = 0;
+    tail = 0;
+    const seam = index => distance(index * 4) <= tight && wall(index);
+    for (let i = 0; i < w * h; i += 1) {
+        if (seen[i] || !seam(i)) continue;
+        if (!around(i).some(next => seen[next])) continue;
+        seen[i] = 1;
+        data[i * 4 + 3] = 0;
+        queue[tail] = i;
+        tail += 1;
+    }
+    while (head < tail) {
+        const index = queue[head];
+        head += 1;
+        for (const next of around(index)) {
+            if (seen[next] || !seam(next)) continue;
+            seen[next] = 1;
+            data[next * 4 + 3] = 0;
+            queue[tail] = next;
+            tail += 1;
+        }
+    }
+
+    // The peel: the fringe the tight fill left behind - warm or grey
+    // backdrop wander - goes too, but only outward from the keyed sea and
+    // only a few pixels deep. A garment sits deeper than that.
+    const fringe = index => distance(index * 4) <= tolerance && !wall(index);
+    let frontier = [];
+    for (let i = 0; i < w * h; i += 1) {
+        if (seen[i]) frontier.push(i);
+    }
+    for (let round = 0; round < Math.max(0, Math.floor(peel)) && frontier.length; round += 1) {
+        const nextFrontier = [];
+        for (const index of frontier) {
+            for (const next of around(index)) {
+                if (seen[next]) continue;
+                if (!fringe(next)) continue;
+                seen[next] = 1;
+                data[next * 4 + 3] = 0;
+                nextFrontier.push(next);
+            }
+        }
+        frontier = nextFrontier;
+    }
+
     if (feather) {
         // The feather: a boundary pixel that is part backdrop, part figure
-        // earns partial alpha by how much of the figure is in it.
+        // earns partial alpha by how much of the figure is in it. A narrow
+        // band - a garment's edge is not an anti-aliased seam.
+        const edge = tolerance * 1.4;
         for (let y = 0; y < h; y += 1) {
             for (let x = 0; x < w; x += 1) {
                 const index = y * w + x;
@@ -327,9 +407,12 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, feather = 
                     const at = next * 4 + 3;
                     if (data[at] === 0) continue;
 
+                    // Only the true seam band earns partial alpha: a
+                    // pixel closer than the peel's reach is figure, not
+                    // seam, and keeps every bit of its cloth.
                     const d = distance(next * 4);
-                    if (d >= tolerance * 2) continue;
-                    const alpha = Math.round(255 * (d - tolerance) / tolerance);
+                    if (d <= tolerance || d >= edge) continue;
+                    const alpha = Math.round(255 * (d - tolerance) / Math.max(1, edge - tolerance));
                     if (alpha < data[at]) data[at] = Math.max(0, alpha);
                 }
             }
@@ -410,7 +493,7 @@ export function clearPockets(data, width, height, {
     maxFrac = 0.06,
     reach = 0.16,
     grow = 8,
-    growTol = 70,
+    growTol = 45,
     flatShare = 0.85,
 } = {}) {
     const w = Math.max(0, Math.floor(width));
