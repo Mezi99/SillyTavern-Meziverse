@@ -152,6 +152,17 @@ test('the frame button borders every poster or none, and the choice is saved', (
     });
 });
 
+test('the calibration matrix size follows forward', () => {
+    withStore({ portraitSize: '768x1280' }, meziverse => {
+        assert.equal(settings().portraitSize, '896x1152', 'the less tall canvas won the matrix');
+        assert.equal(meziverse.portraitSize, '896x1152');
+    });
+
+    withStore({ portraitSize: '1024x1024' }, () => {
+        assert.equal(settings().portraitSize, '1024x1024', 'a hand-set size stays');
+    });
+});
+
 test('every superseded style wardrobe follows its new text; hands are never touched', () => {
     for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
         const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.to);

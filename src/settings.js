@@ -66,9 +66,11 @@ const DEFAULTS = {
     // Hidden debug flags - no settings rows, they serve the calibration
     // period: the raw drawing is filed beside its cutout (a tolerance
     // cannot be tuned without the samples), and the size the generator is
-    // asked for can be flipped for the matrix ("WIDTHxHEIGHT").
+    // asked for can be flipped for the matrix ("WIDTHxHEIGHT"). The
+    // matrix chose 896x1152: the less tall canvas fills a bust better and
+    // the 3:5 crop absorbs the difference.
     keepRawPortraits: true,
-    portraitSize: '768x1280',
+    portraitSize: '896x1152',
     // Weather effects on the background stage: the scene tag's weatherTag
     // names the state, locationTag gates it to outdoors, and the free-text
     // weather's tone words tune its strength. Off leaves the scene still.
@@ -252,6 +254,11 @@ export function settings() {
     // The negative grew the crop's own vocabulary the same way.
     if (store.meziverse.portraitNegative === PRIOR_DEFAULT_PORTRAIT_NEGATIVE) {
         store.meziverse.portraitNegative = DEFAULT_PORTRAIT_NEGATIVE;
+    }
+
+    // The calibration matrix chose the less tall canvas.
+    if (store.meziverse.portraitSize === '768x1280') {
+        store.meziverse.portraitSize = '896x1152';
     }
 
     // Every style now requests the flat white backdrop the cutout keys

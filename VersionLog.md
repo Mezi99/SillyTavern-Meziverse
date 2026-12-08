@@ -20,6 +20,9 @@ The portrait maker grows up: the crop becomes the task, the cutout learns the po
 - The **frame button** beside the theatre mask: the theme's accent ring and hairline around every poster, or none - `castFramed`, a saved global, never automatic and never per picture. The rings ride the box-shadow, so the poster's 3:5 box never changes.
 - Hidden debug flags for the calibration period: `keepRawPortraits` files the unprocessed drawing beside its cutout (a tolerance cannot be tuned without the samples) and `portraitSize` flips the canvas the generator is asked for.
 
+### The calibration matrix
+- Twenty-four real draws (two characters - a long kimono and a knight in armour - across four styles, four prompt variants each) settled the arguments. The old pipeline drew full-body figures every time; the new look alone pulled them to the hips; the frame clause LAST held a clean bust in every cell. The less tall canvas (896x1152) composed the bust best and the 3:5 crop absorbed the difference - it is the default now. The cutout keyed clean everywhere except watercolor's loose washes, whose bleed past the silhouette is connected to the figure and no key can reach it - the style keeps its "soft edges" name. And the old sexualized full-clothing look tripped the free source's safety filter outright (the anime cell never drew); the collar-to-waist task passed every cell.
+
 ### Housekeeping
 - `manifest.json` and the top-bar version both read 2.16.0; the synthetic suite stands at 456 tests.
 
