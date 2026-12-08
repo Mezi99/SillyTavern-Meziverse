@@ -90,12 +90,13 @@ export async function blobToBase64(blob) {
 }
 
 /**
- * A drawn picture as a portrait: fitted to the poster's 3:5 - a cover
- * crop when the generator answered with some other aspect - and, on
- * request, cut out: the flat backdrop keyed away so the figure stands
- * alone. Everything happens on ONE canvas and the file is encoded once:
- * a lossy round-trip nudges flat areas off the exact key colour and
- * softens the edges the key needs.
+ * A drawn picture as a portrait, prepared EXACTLY like the library's and
+ * the upload's avatars: source aspect kept, longest edge capped, one
+ * small WebP - the established convention, so every avatar in the
+ * extension is sized alike. On request the cutout runs too: the ground
+ * keyed away so the figure stands alone. Everything happens on ONE
+ * canvas and the file is encoded once - a lossy round-trip nudges flat
+ * areas off the exact key colour and softens the edges the key needs.
  *
  * @param {File|Blob} file
  * @param {{cutout?:boolean, tolerance?:number}} [options]
@@ -122,17 +123,12 @@ export async function preparePortrait(file, { cutout = false, tolerance = 75 } =
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
 
-    if (cutout || Math.abs(width / height - 3 / 5) <= 0.05) {
-        // Cutout art stands WHOLE - a cover crop would amputate a hand or
-        // a sleeve, and transparent margins are invisible anyway. Poster-
-        // shaped art needs no crop either.
-        const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
-        canvas.width = Math.max(1, Math.round(width * scale));
-        canvas.height = Math.max(1, Math.round(height * scale));
-        context.drawImage(source, 0, 0, canvas.width, canvas.height);
-    } else {
-        drawPosterCrop(source, context, canvas, width, height);
-    }
+    // The plain preparation, exactly as prepareImage makes it: the whole
+    // source, scaled to the cap.
+    const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
     source.close?.();
 
     if (cutout) {
@@ -143,24 +139,6 @@ export async function preparePortrait(file, { cutout = false, tolerance = 75 } =
     }
 
     return encode(canvas);
-}
-
-/** The cover crop: one 3:5 window over the picture, the face riding high. */
-function drawPosterCrop(source, context, canvas, width, height) {
-    const target = 3 / 5;
-    let cropWidth = width;
-    let cropHeight = width / target;
-    if (cropHeight > height) {
-        cropHeight = height;
-        cropWidth = height * target;
-    }
-    const sx = (width - cropWidth) / 2;
-    const sy = Math.max(0, (height - cropHeight) * 0.22);
-
-    const outHeight = Math.min(MAX_EDGE, Math.round(cropHeight));
-    canvas.width = Math.max(1, Math.round(outHeight * target));
-    canvas.height = outHeight;
-    context.drawImage(source, sx, sy, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
 }
 
 /**
@@ -474,24 +452,78 @@ export function keyOutBackdrop(data, width, height, { tolerance = 75, tight = 15
 }
 
 /**
+ * Groundness for the pocket pass. On a CHROMA ground the figure is a mile
+ * from the key and hue is the true test: ground keeps the key's hue
+ * however its brightness runs - shadowed ground is still ground - while a
+ * pale garment of another hue is never ground. On a flat white key there
+ * is no hue to trust and only the strictest colour distance counts (a
+ * white garment sits AT the key).
+ */
+export function makeGround(data, key) {
+    const kr = key.r;
+    const kg = key.g;
+    const kb = key.b;
+    const kMax = Math.max(kr, kg, kb);
+    const kMin = Math.min(kr, kg, kb);
+    const kSat = kMax ? (kMax - kMin) / kMax : 0;
+    const chromatic = kSat >= 0.08;
+
+    const hueOf = (r, g, b) => {
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const d = max - min;
+        if (!d) return { hue: 0, sat: 0 };
+        let hue;
+        if (max === r) hue = ((g - b) / d) % 6;
+        else if (max === g) hue = (b - r) / d + 2;
+        else hue = (r - g) / d + 4;
+        hue *= 60;
+        if (hue < 0) hue += 360;
+        return { hue, sat: max ? d / max : 0 };
+    };
+    const keyHue = hueOf(kr, kg, kb).hue;
+
+    return at => {
+        const r = data[at];
+        const g = data[at + 1];
+        const b = data[at + 2];
+        const dr = r - kr;
+        const dg = g - kg;
+        const db = b - kb;
+        const d = Math.sqrt(dr * dr + dg * dg + db * db);
+
+        // The pale fringe: so near the key it is the key, whatever its hue
+        // says (near-white pixels have no honest hue). Only on a chroma
+        // key - on white, a pale garment sits exactly here.
+        if (d <= (chromatic ? 15 : 3)) return true;
+        if (!chromatic) return false;
+
+        // The shadow family: ground keeps the key's hue family and some
+        // saturation however its brightness runs - and no garment of any
+        // other hue can join it, however pale.
+        const hs = hueOf(r, g, b);
+        const gap = Math.abs(hs.hue - keyHue);
+        return hs.sat >= 0.06 && Math.min(gap, 360 - gap) <= 40 && d <= 160;
+    };
+}
+
+/**
  * The pocket pass: the bits of backdrop the border fill could never
  * reach - the gap between arm and torso, a sliver beside the hip - go
- * now. The key observation from real pictures: the generator's flat
- * backdrop is EXACTLY one colour and the figure's whites are not, so a
- * pocket reads as a small exact-key island near the outside, however
- * bright the figure's own whites run. A painted backdrop (a border that
- * spreads across colours) is not ours to key: the pass bows out.
+ * now. The key observation from real pictures: the generator's ground is
+ * recognisably ground (exact at its centre, the same hue through its
+ * shadows) and the figure is not. A painted backdrop (a border that
+ * spreads across hues) is not ours to key: the pass bows out.
  *
  * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
  * @param {number} width
  * @param {number} height
- * @param {{key?:object, exact?:number, minArea?:number, maxFrac?:number, reach?:number, grow?:number, growTol?:number, flatShare?:number}} [options]
+ * @param {{key?:object, minArea?:number, maxFrac?:number, reach?:number, grow?:number, growTol?:number, flatShare?:number, loose?:number}} [options]
  * @returns {Uint8ClampedArray} the same array, for chaining
  */
 export function clearPockets(data, width, height, {
     key = null,
-    exact = 3,
-    minArea = 10,
+    minArea = 4,
     maxFrac = 0.06,
     reach = 0.16,
     grow = 8,
@@ -504,6 +536,8 @@ export function clearPockets(data, width, height, {
 
     const back = key || borderKey(data, w, h);
     if (!back || back.share < flatShare) return data;
+
+    const ground = makeGround(data, back);
 
     const distance = at => {
         const dr = data[at] - back.r;
@@ -551,12 +585,12 @@ export function clearPockets(data, width, height, {
         if (data[i * 4 + 3] !== 0) figure += 1;
     }
 
-    // Exact-key islands: label them, 8-connected like a real pocket.
+    // Ground islands: label them, 8-connected like a real pocket.
     const label = new Int32Array(w * h).fill(-1);
     const sizes = [];
     const deepest = [];
     for (let start = 0; start < w * h; start += 1) {
-        if (label[start] >= 0 || data[start * 4 + 3] === 0 || distance(start * 4) > exact) continue;
+        if (label[start] >= 0 || data[start * 4 + 3] === 0 || !ground(start * 4)) continue;
 
         const id = sizes.length;
         let size = 0;
@@ -581,7 +615,7 @@ export function clearPockets(data, width, height, {
                     const ny = y + dy;
                     if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                     const next = ny * w + nx;
-                    if (label[next] >= 0 || data[next * 4 + 3] === 0 || distance(next * 4) > exact) continue;
+                    if (label[next] >= 0 || data[next * 4 + 3] === 0 || !ground(next * 4)) continue;
                     label[next] = id;
                     queue[tail] = next;
                     tail += 1;

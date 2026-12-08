@@ -262,6 +262,56 @@ test('a white garment on a chroma ground keeps every thread', () => {
     assert.equal(alphaOf(data, width, 2, 2), 0, 'the mint goes');
 });
 
+test('the pocket key follows the ground - hue on chroma, strict on white', () => {
+    // Shaded ground (~15 from its own key) goes where the ground is
+    // chromatic - a shadow keeps the key's hue - and stays where the key
+    // is white, because a pale garment is indistinguishable there.
+    const width = 60;
+    const chroma = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inPocket = x >= 5 && x <= 12 && y >= 5 && y <= 12;
+        return inSquare && !inPocket ? RED : (inPocket ? [175, 222, 196] : [185, 230, 205]);
+    });
+    keyOutBackdrop(chroma, width, 60);
+    clearPockets(chroma, width, 60);
+    assert.equal(alphaOf(chroma, width, 8, 8), 0, 'shaded ground is still ground');
+    assert.equal(alphaOf(chroma, width, 30, 30), 255, 'and the figure stands');
+
+    // The shadow family: darker, hue-drifted ground (~20 off the key's
+    // hue, far in brightness) is still ground.
+    const shadowed = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inPocket = x >= 5 && x <= 12 && y >= 5 && y <= 12;
+        return inSquare && !inPocket ? RED : (inPocket ? [140, 190, 180] : [185, 230, 205]);
+    });
+    keyOutBackdrop(shadowed, width, 60);
+    clearPockets(shadowed, width, 60);
+    assert.equal(alphaOf(shadowed, width, 8, 8), 0, 'a shadow keeps the ground family');
+
+    const onWhite = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inPocket = x >= 5 && x <= 12 && y >= 5 && y <= 12;
+        return inSquare && !inPocket ? RED : (inPocket ? [242, 242, 242] : WHITE);
+    });
+    keyOutBackdrop(onWhite, width, 60);
+    clearPockets(onWhite, width, 60);
+    assert.equal(alphaOf(onWhite, width, 8, 8), 255, 'a pale garment keeps its cloth on a white key');
+});
+
+test('ink speckle no longer shields tiny pockets', () => {
+    // A 3x3 pocket - speckled styles shatter pockets into fragments this
+    // small - used to slip under the area floor.
+    const width = 60;
+    const data = picture(width, 60, (x, y) => {
+        const inSquare = x >= 4 && x <= 55 && y >= 4 && y <= 55;
+        const inPocket = x >= 6 && x <= 8 && y >= 6 && y <= 8;
+        return inSquare && !inPocket ? RED : WHITE;
+    });
+    keyOutBackdrop(data, width, 60);
+    clearPockets(data, width, 60);
+    assert.equal(alphaOf(data, width, 7, 7), 0, 'nine pixels of backdrop are still backdrop');
+});
+
 test('empty and tiny pictures are safe', () => {
     const data = picture(1, 1, () => WHITE);
     keyOutBackdrop(data, 1, 1);
