@@ -181,16 +181,33 @@ export function borderKey(data, width, height) {
     }
 
     let best = null;
-    for (const bucket of buckets.values()) {
-        if (!best || bucket.n > best.n) best = bucket;
+    let bestId = -1;
+    for (const [id, bucket] of buckets.entries()) {
+        if (!best || bucket.n > best.n) {
+            best = bucket;
+            bestId = id;
+        }
     }
     if (!best) return null;
+
+    // The top edge tells flat from painted: figures do not reach the sky,
+    // so a dominant cluster covering the top row is a real ground, while
+    // a painted backdrop spreads its colours everywhere.
+    let topTotal = 0;
+    let topBest = 0;
+    for (let x = 0; x < w; x += 1) {
+        const at = x * 4;
+        const id = ((data[at] >> 5) * 1024) + ((data[at + 1] >> 5) * 32) + (data[at + 2] >> 5);
+        topTotal += 1;
+        if (id === bestId) topBest += 1;
+    }
 
     return {
         r: best.r / best.n,
         g: best.g / best.n,
         b: best.b / best.n,
         share: best.n / (total || 1),
+        topShare: topBest / (topTotal || 1),
     };
 }
 
@@ -535,7 +552,7 @@ export function clearPockets(data, width, height, {
     if (!data || w * h === 0 || data.length < w * h * 4) return data;
 
     const back = key || borderKey(data, w, h);
-    if (!back || back.share < flatShare) return data;
+    if (!back || (back.topShare ?? back.share) < flatShare) return data;
 
     const ground = makeGround(data, back);
 
