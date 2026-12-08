@@ -1045,6 +1045,14 @@
 
 .mz-port--cast.is-loaded .mz-port-img { opacity: 1; }
 
+/* Cutout art stands WHOLE on the poster, feet on the floor - a cover
+   crop would amputate a hand or a sleeve. Photos and flat cards keep the
+   cover crop above; the corner sniff says which is which. */
+.mz-port--cast.is-cutout .mz-port-img {
+    object-fit: contain;
+    object-position: 50% 100%;
+}
+
 .mz-port-scrim {
     position: absolute;
     inset: auto 0 0;

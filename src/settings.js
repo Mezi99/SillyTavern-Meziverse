@@ -63,14 +63,11 @@ const DEFAULTS = {
     // the figure stands alone on the poster. On by default - the styles
     // all request the flat white backdrop it keys on. New draws only.
     cutoutPortraits: true,
-    // Hidden debug flags - no settings rows, they serve the calibration
-    // period: the raw drawing is filed beside its cutout (a tolerance
-    // cannot be tuned without the samples), and the size the generator is
-    // asked for can be flipped for the matrix ("WIDTHxHEIGHT"). The
-    // matrix chose 896x1152: the less tall canvas fills a bust better and
-    // the 3:5 crop absorbs the difference.
+    // The calibration matrix settled it and the amputation bug seconded
+    // it: the exact 3:5 poster canvas. The less tall 896x1152 composed
+    // beautifully and then the cover crop took hands off at the sides.
     keepRawPortraits: true,
-    portraitSize: '896x1152',
+    portraitSize: '768x1280',
     // Weather effects on the background stage: the scene tag's weatherTag
     // names the state, locationTag gates it to outdoors, and the free-text
     // weather's tone words tune its strength. Off leaves the scene still.
@@ -256,9 +253,10 @@ export function settings() {
         store.meziverse.portraitNegative = DEFAULT_PORTRAIT_NEGATIVE;
     }
 
-    // The calibration matrix chose the less tall canvas.
-    if (store.meziverse.portraitSize === '768x1280') {
-        store.meziverse.portraitSize = '896x1152';
+    // The matrix's less tall canvas amputated hands at the crop; the exact
+    // 3:5 poster canvas stands again.
+    if (store.meziverse.portraitSize === '896x1152') {
+        store.meziverse.portraitSize = '768x1280';
     }
 
     // Every style now requests the flat white backdrop the cutout keys

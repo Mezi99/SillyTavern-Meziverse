@@ -628,6 +628,40 @@ function walkCast(direction) {
 
 /* ---------- building one poster ---------- */
 
+// Which picture sources stand free - the corner sniff's one answer each.
+const cutoutCache = new Map();
+
+/**
+ * Does the picture stand free? A 16x16 corner sniff says art from photo:
+ * cutouts show WHOLE on the poster - a cover crop would amputate a hand -
+ * while photos and flat cards keep the cover crop. One sniff per source,
+ * remembered.
+ */
+function markCutout(src, figure, image) {
+    const known = cutoutCache.get(src);
+    if (known !== undefined) {
+        figure.classList.toggle('is-cutout', known);
+        return;
+    }
+
+    try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 16;
+        canvas.height = 16;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        if (!context) return;
+
+        context.drawImage(image, 0, 0, 16, 16);
+        const { data } = context.getImageData(0, 0, 16, 16);
+        const corners = [0, 15, 15 * 16, 15 * 16 + 15];
+        const free = corners.every(at => data[at * 4 + 3] <= 8);
+        cutoutCache.set(src, free);
+        figure.classList.toggle('is-cutout', free);
+    } catch {
+        // An unreadable corner is not a cutout.
+    }
+}
+
 function poster(name, path) {
     const figure = document.createElement('figure');
     figure.className = 'mz-port mz-port--cast';
@@ -659,6 +693,7 @@ function poster(name, path) {
         image.addEventListener('load', () => {
             figure.classList.add('is-loaded');
             refreshCastSizing();
+            markCutout(source, figure, image);
         });
         image.addEventListener('error', () => {
             // The path outlived its file: show the plate and offer to replace it.

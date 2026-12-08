@@ -152,10 +152,10 @@ test('the frame button borders every poster or none, and the choice is saved', (
     });
 });
 
-test('the calibration matrix size follows forward', () => {
-    withStore({ portraitSize: '768x1280' }, meziverse => {
-        assert.equal(settings().portraitSize, '896x1152', 'the less tall canvas won the matrix');
-        assert.equal(meziverse.portraitSize, '896x1152');
+test('the less tall canvas follows forward to the poster size', () => {
+    withStore({ portraitSize: '896x1152' }, meziverse => {
+        assert.equal(settings().portraitSize, '768x1280', 'the amputating canvas was undone');
+        assert.equal(meziverse.portraitSize, '768x1280');
     });
 
     withStore({ portraitSize: '1024x1024' }, () => {

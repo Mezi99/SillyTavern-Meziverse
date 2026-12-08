@@ -122,8 +122,10 @@ export async function preparePortrait(file, { cutout = false, tolerance = 75 } =
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
 
-    if (Math.abs(width / height - 3 / 5) <= 0.05) {
-        // Poster-shaped already: the plain preparation, scaled to the cap.
+    if (cutout || Math.abs(width / height - 3 / 5) <= 0.05) {
+        // Cutout art stands WHOLE - a cover crop would amputate a hand or
+        // a sleeve, and transparent margins are invisible anyway. Poster-
+        // shaped art needs no crop either.
         const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(height * scale));
