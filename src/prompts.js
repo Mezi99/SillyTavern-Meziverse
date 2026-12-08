@@ -329,8 +329,8 @@ export const PORTRAIT_STYLE_PRESETS = [
         id: 'realistic',
         name: 'Realistic',
         text: 'Realistic digital portrait, natural proportions and skin, soft detail, neutral even lighting.',
-        cutout: true,
-        cutoutTolerance: 30,
+        cutout: false,
+        cutoutTolerance: null,
         scene: 'Plain studio grey ground, even, no scenery, no props.',
     },
     {

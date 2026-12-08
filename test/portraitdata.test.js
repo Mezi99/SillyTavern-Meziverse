@@ -158,9 +158,10 @@ test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
         }
     }
     assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
-    assert.ok(PORTRAIT_STYLE_PRESETS.filter(item => item.cutout).length >= 9, 'the cutout shelf is the bigger half');
+    assert.ok(PORTRAIT_STYLE_PRESETS.filter(item => item.cutout).length >= 8, 'the cutout shelf is the bigger half');
     assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'watercolor').cutout, false, 'watercolor keeps to the scene shelf');
     assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'xianxia').cutout, false, 'and so does the Chinese fairytale');
+    assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'realistic').cutout, false, 'and the realistic gradient grounds with them');
 
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
     assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
