@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, PRIOR_DEFAULT_PORTRAIT_PROMPTS, PRIOR_DEFAULT_PORTRAIT_NEGATIVE, PRIOR_PORTRAIT_STYLE_PRESETS, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -26,6 +26,10 @@ const DEFAULTS = {
     // the door and the mask stay, and nothing underneath is switched off.
     // Not the Avatars master switch above - this one only hides faces.
     castVisible: true,
+    // The frame button's press: every poster on the strip wears the
+    // theme's border, or none of them do. The user's call, never
+    // automatic and never per picture.
+    castFramed: false,
     // The background master switch: the whole image-generation side. Off
     // means the watcher never runs - the brush included - and the stage
     // shows the chat's own pictures or SillyTavern's background. Weather
@@ -47,6 +51,23 @@ const DEFAULTS = {
     bgStyle: 'Anime visual novel background art, soft cinematic lighting',
     bgNegative: 'people, characters, crowd, portrait, text, watermark, logo, signature, blurry, low quality, silhouette, figure',
     bgSize: 'landscape',
+    // The portrait maker behind the cast strip's draw button: the style
+    // sets the picture's wardrobe (the presets end in "Character:"), the
+    // negative keeps the junk out, and the prompt is the look writer's
+    // creative core - tunable behind the debug gate like the background
+    // watcher's. Not a watcher itself: it only speaks when a hand asks.
+    portraitStyle: DEFAULT_PORTRAIT_STYLE,
+    portraitNegative: DEFAULT_PORTRAIT_NEGATIVE,
+    portraitPrompt: DEFAULT_PORTRAIT_PROMPT,
+    // The cutout: drawn portraits get their flat backdrop keyed away so
+    // the figure stands alone on the poster. On by default - the styles
+    // all request the flat white backdrop it keys on. New draws only.
+    cutoutPortraits: true,
+    // The calibration matrix settled it and the amputation bug seconded
+    // it: the exact 3:5 poster canvas. The less tall 896x1152 composed
+    // beautifully and then the cover crop took hands off at the sides.
+    keepRawPortraits: true,
+    portraitSize: '768x1280',
     // Weather effects on the background stage: the scene tag's weatherTag
     // names the state, locationTag gates it to outdoors, and the free-text
     // weather's tone words tune its strength. Off leaves the scene still.
@@ -219,6 +240,35 @@ export function settings() {
         store.meziverse.dialogueFaces = 'immersiveA';
     }
 
+    // The portrait maker's task changed shape more than once (one line
+    // in, one line out; then upper body only). A stored copy of any
+    // superseded default follows the newest one; a task the user wrote is
+    // theirs and never touched.
+    if (PRIOR_DEFAULT_PORTRAIT_PROMPTS.includes(store.meziverse.portraitPrompt)) {
+        store.meziverse.portraitPrompt = DEFAULT_PORTRAIT_PROMPT;
+    }
+
+    // The negative grew the crop's own vocabulary the same way.
+    if (store.meziverse.portraitNegative === PRIOR_DEFAULT_PORTRAIT_NEGATIVE) {
+        store.meziverse.portraitNegative = DEFAULT_PORTRAIT_NEGATIVE;
+    }
+
+    // The matrix's less tall canvas amputated hands at the crop; the exact
+    // 3:5 poster canvas stands again.
+    if (store.meziverse.portraitSize === '896x1152') {
+        store.meziverse.portraitSize = '768x1280';
+    }
+
+    // Every style now requests the flat white backdrop the cutout keys
+    // on; a stored copy of a superseded preset follows its new text. A
+    // style the user wrote is theirs and never touched.
+    for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
+        if (store.meziverse.portraitStyle !== prior.text) continue;
+        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.to);
+        if (fresh) store.meziverse.portraitStyle = fresh.text;
+        break;
+    }
+
     return store.meziverse;
 }
 
@@ -249,6 +299,11 @@ export function avatarsOn() {
     return settings().avatars !== false;
 }
 
+/** Whether drawn portraits get their flat backdrop cut away. */
+export function cutoutOn() {
+    return settings().cutoutPortraits !== false;
+}
+
 /** Whether the avatar strip shows its faces. Off: hidden, still working. */
 export function castVisibleOn() {
     return settings().castVisible !== false;
@@ -257,6 +312,17 @@ export function castVisibleOn() {
 /** The mask button's press: the strip's faces in or out of sight. Saved. */
 export function setCastVisible(on) {
     settings().castVisible = !!on;
+    saveSettings();
+}
+
+/** Whether the strip's posters wear a frame. Off: bare art. */
+export function castFramedOn() {
+    return settings().castFramed === true;
+}
+
+/** The frame button's press: the poster border in or out of sight. Saved. */
+export function setCastFramed(on) {
+    settings().castFramed = !!on;
     saveSettings();
 }
 

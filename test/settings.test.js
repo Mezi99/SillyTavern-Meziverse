@@ -6,8 +6,15 @@ import {
     DEFAULT_BG_PROMPT_ON,
     DEFAULT_BG_TRANSPORT_PROMPT,
     DEFAULT_DJ_PROMPT,
+    DEFAULT_PORTRAIT_PROMPT,
+    DEFAULT_PORTRAIT_NEGATIVE,
+    DEFAULT_PORTRAIT_STYLE,
+    PRIOR_DEFAULT_PORTRAIT_PROMPTS,
+    PRIOR_DEFAULT_PORTRAIT_NEGATIVE,
+    PRIOR_PORTRAIT_STYLE_PRESETS,
+    PORTRAIT_STYLE_PRESETS,
 } from '../src/prompts.js';
-import { castVisibleOn, dialogueFaceMode, setCastVisible, settings } from '../src/settings.js';
+import { castFramedOn, castVisibleOn, dialogueFaceMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
 function withStore(meziverse, fn) {
@@ -88,5 +95,84 @@ test('the avatar strip wears a mask: hidden by hand, remembered for good', () =>
 
     withStore({ castVisible: false }, () => {
         assert.equal(castVisibleOn(), false, 'a stored hidden reads hidden');
+    });
+});
+
+test('the portrait maker wears the shipped wardrobe until told otherwise', () => {
+    withStore({}, () => {
+        assert.equal(settings().portraitStyle, DEFAULT_PORTRAIT_STYLE);
+        assert.equal(settings().portraitNegative, DEFAULT_PORTRAIT_NEGATIVE);
+        assert.equal(settings().portraitPrompt, DEFAULT_PORTRAIT_PROMPT);
+    });
+
+    withStore({ portraitStyle: 'My own ink.', portraitPrompt: 'My own rules.' }, () => {
+        assert.equal(settings().portraitStyle, 'My own ink.');
+        assert.equal(settings().portraitPrompt, 'My own rules.');
+    });
+});
+
+test('the portrait task of any old shape follows the new default; hands are never touched', () => {
+    for (const prior of PRIOR_DEFAULT_PORTRAIT_PROMPTS) {
+        withStore({ portraitPrompt: prior }, meziverse => {
+            assert.equal(settings().portraitPrompt, DEFAULT_PORTRAIT_PROMPT, 'an old default moves forward');
+            assert.equal(meziverse.portraitPrompt, DEFAULT_PORTRAIT_PROMPT, 'and the store remembers');
+        });
+    }
+
+    withStore({ portraitPrompt: 'My own look writer.' }, meziverse => {
+        assert.equal(settings().portraitPrompt, 'My own look writer.', 'a written task stays as written');
+        assert.equal(meziverse.portraitPrompt, 'My own look writer.');
+    });
+});
+
+test('the negative grows its crop vocabulary forward; hands are never touched', () => {
+    withStore({ portraitNegative: PRIOR_DEFAULT_PORTRAIT_NEGATIVE }, meziverse => {
+        assert.equal(settings().portraitNegative, DEFAULT_PORTRAIT_NEGATIVE);
+        assert.equal(meziverse.portraitNegative, DEFAULT_PORTRAIT_NEGATIVE);
+    });
+
+    withStore({ portraitNegative: 'my own words' }, () => {
+        assert.equal(settings().portraitNegative, 'my own words');
+    });
+});
+
+test('the frame button borders every poster or none, and the choice is saved', () => {
+    withStore({}, meziverse => {
+        assert.equal(castFramedOn(), false, 'bare art by default');
+        setCastFramed(true);
+        assert.equal(castFramedOn(), true);
+        assert.equal(meziverse.castFramed, true, 'and the store remembers');
+
+        setCastFramed(false);
+        assert.equal(castFramedOn(), false);
+    });
+
+    withStore({ castFramed: true }, () => {
+        assert.equal(castFramedOn(), true, 'a stored frame stands');
+    });
+});
+
+test('the less tall canvas follows forward to the poster size', () => {
+    withStore({ portraitSize: '896x1152' }, meziverse => {
+        assert.equal(settings().portraitSize, '768x1280', 'the amputating canvas was undone');
+        assert.equal(meziverse.portraitSize, '768x1280');
+    });
+
+    withStore({ portraitSize: '1024x1024' }, () => {
+        assert.equal(settings().portraitSize, '1024x1024', 'a hand-set size stays');
+    });
+});
+
+test('every superseded style wardrobe follows its new text; hands are never touched', () => {
+    for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
+        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.to);
+        withStore({ portraitStyle: prior.text }, meziverse => {
+            assert.equal(settings().portraitStyle, fresh.text, `${prior.to} carries its past forward`);
+            assert.equal(meziverse.portraitStyle, fresh.text);
+        });
+    }
+
+    withStore({ portraitStyle: 'My own grey backdrop. Character:' }, meziverse => {
+        assert.equal(settings().portraitStyle, 'My own grey backdrop. Character:', 'a written style stays as written');
     });
 });

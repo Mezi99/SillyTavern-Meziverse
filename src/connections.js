@@ -2,8 +2,9 @@
  * The Connections tab: where each watcher agent's LLM calls ride.
  *
  * One engine, many doors. Every watcher agent - the background watcher and
- * the Music DJ today, the map watcher as it learns to ride one - picks its
- * own connection here and asks through the same `generateOn`: the connection
+ * the Music DJ today, the map watcher as it learns to ride one - and the
+ * portrait maker (a hand-triggered look writer, no automation) pick their
+ * own connection here and ask through the same `generateOn`: the connection
  * SillyTavern is talking through now, one of SillyTavern's own Connection
  * Manager profiles, or a custom OpenAI-compatible endpoint. The agent id is
  * the only thing that differs between watchers, so a new agent's section is
@@ -38,6 +39,11 @@ export const CONNECTION_AGENTS = [
         id: 'musicAgent',
         label: 'Music agent',
         icon: 'music',
+    },
+    {
+        id: 'portraitAgent',
+        label: 'Portrait agent',
+        icon: 'camera',
     },
 ];
 

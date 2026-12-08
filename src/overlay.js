@@ -7,7 +7,7 @@
  */
 
 import { chatMessages, currentChatId, errorText, imageGenerationStatus, on, sendUserMessage, stopGeneration, clickComposerControl, clickOptionsMenu, hasParentChat, stComposer, stDefaultBackground } from './st.js';
-import { settings, saveSettings, avatarsOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
+import { settings, saveSettings, avatarsOn, cutoutOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
 import { getLastDjRequest } from './musicdj.js';
 import {
     forceBackground,
@@ -21,10 +21,10 @@ import {
     uiOpened,
 } from './bgchain.js';
 import { sceneUrl, isNoPicture } from './backgrounds.js';
-import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
-import { mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
+import { getLastPortraitRequest, mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
 import { resolveLedger } from './ledger.js';
 import { parseMessage } from './tags.js';
 import { weatherPlan, indoorPlan, describeSpeeches, climatePlan, daypart, locationTagValue, moonShape, skyBody, skyStateOf, windowWeather } from './scene.js';
@@ -33,6 +33,7 @@ import { mountCues, closeMemory } from './cues.js';
 import { closeFloats } from './floats.js';
 import { mountMusic, musicUiClosed, musicUiOpened, refreshMusic } from './music.js';
 import { mountConnections } from './connections.js';
+import { nearestListedStyle } from './portraitdata.js';
 import { mountMap, mapUiClosed, mapUiOpened, refreshMap, isMapWinOpen, openMapWin, closeMapWin, terrainRecordView, writeTerrainRecord, reseedTerrainRecord, rederiveTerrainRecord } from './map.js';
 import { closeLibrary, isLibraryOpen, libraryUiClosed, mountLibrary, primeSprites, refreshLibrary } from './library.js';
 import {
@@ -46,7 +47,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.13.1';
+const VERSION = '2.16.0';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -342,13 +343,9 @@ const FRAME_HTML = `
             </div>
         </div>
 
-        <div class="mz-set-group" data-mz-pane="image" data-mz-section="stage">
-            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('spark')}<h3>Stage</h3>${svg('chevdown')}</button></div>
+        <div class="mz-set-group" data-mz-pane="image" data-mz-section="avatars">
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('face')}<h3>Avatars</h3>${svg('chevdown')}</button><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Avatars" data-mz-action="avatars" data-mz-avatars-master><i></i></button></div>
             <div class="mz-set-card">
-                <div class="mz-set-row">
-                    <span class="mz-set-label"><b>Avatars</b></span>
-                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Avatars" data-mz-action="avatars"><i></i></button>
-                </div>
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Dialogue faces</b><button type="button" class="mz-hint" data-tip="How spoken lines wear faces: none, a round face by the bubble, or a dialogue band per line - A hugs the words on the speaker's side, B is one centred measure. Avatars off turns every face off." aria-label="How spoken lines wear faces: none, a round face by the bubble, or a dialogue band per line - A hugs the words on the speaker's side, B is one centred measure. Avatars off turns every face off.">i</button></span>
                     <div class="mz-seg" role="group" aria-label="Dialogue faces">
@@ -362,6 +359,40 @@ const FRAME_HTML = `
                     <span class="mz-set-label"><b>Speech bubbles</b></span>
                     <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Speech bubbles" data-mz-action="speech-fx"><i></i></button>
                 </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Cutout portraits</b><button type="button" class="mz-hint" data-tip="Drawn portraits get their flat backdrop cut away, so the figure stands alone on the poster. The styles request the flat white backdrop it keys on. New draws only." aria-label="Drawn portraits get their flat backdrop cut away, so the figure stands alone on the poster. The styles request the flat white backdrop it keys on. New draws only.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Cutout portraits" data-mz-action="cutout-portraits"><i></i></button>
+                </div>
+                <div class="mz-adv">
+                    <button type="button" class="mz-adv-head" data-mz-adv aria-expanded="false">Prompts ${svg('chevdown')}</button>
+                    <div class="mz-adv-inner">
+                        <div class="mz-adv-field">
+                            <div class="mz-adv-label"><span>Style</span></div>
+                            <select class="mz-select" data-mz="portrait-style-preset" aria-label="Portrait style preset"></select>
+                            <input class="mz-select" data-mz="portrait-style" aria-label="Portrait style">
+                        </div>
+                        <div class="mz-adv-field">
+                            <div class="mz-adv-label"><span>Negative</span></div>
+                            <input class="mz-select" data-mz="portrait-negative" aria-label="Portrait negative prompt">
+                        </div>${DEV_EXTRAS ? `
+                        <div class="mz-adv-debug">
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Appearance task <button type="button" class="mz-hint" data-tip="The task the look writer answers, sent last after the wrapped context. {{subject}} stands for the character's name." aria-label="The task the look writer answers, sent last after the wrapped context. {{subject}} stands for the character's name.">i</button></span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-prompt-reset">Restore default</button></div>
+                                <textarea class="mz-textarea" rows="5" data-mz="portrait-prompt" aria-label="Portrait appearance task"></textarea>
+                            </div>
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Last request</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-show-request">Show</button></div>
+                                <pre class="mz-bg-request" data-mz="portrait-request" hidden></pre>
+                            </div>
+                        </div>` : ''}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mz-set-group" data-mz-pane="image" data-mz-section="stage">
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('spark')}<h3>Stage Effects</h3>${svg('chevdown')}</button></div>
+            <div class="mz-set-card">
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Weather effects</b><button type="button" class="mz-hint" data-tip="Outdoor scenes only." aria-label="Outdoor scenes only.">i</button></span>
                     <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Weather effects" data-mz-action="weather-fx"><i></i></button>
@@ -700,6 +731,11 @@ export function mount() {
         bgStyle: root.querySelector('[data-mz="bg-style"]'),
         bgStylePreset: root.querySelector('[data-mz="bg-style-preset"]'),
         bgNegative: root.querySelector('[data-mz="bg-negative"]'),
+        portraitStyle: root.querySelector('[data-mz="portrait-style"]'),
+        portraitStylePreset: root.querySelector('[data-mz="portrait-style-preset"]'),
+        portraitNegative: root.querySelector('[data-mz="portrait-negative"]'),
+        portraitPrompt: root.querySelector('[data-mz="portrait-prompt"]'),
+        portraitRequest: root.querySelector('[data-mz="portrait-request"]'),
         bgPromptOn: root.querySelector('[data-mz="bg-prompt-on"]'),
         bgPromptOff: root.querySelector('[data-mz="bg-prompt-off"]'),
         bgPromptTransport: root.querySelector('[data-mz="bg-prompt-transport"]'),
@@ -820,6 +856,8 @@ export function mount() {
     applyMotion();
     applyMode();
     applyAvatars();
+    applyCutoutPortraits();
+    applyPortraitControls();
     applyBgAuto();
     applyBgImages();
     applyBgControls();
@@ -1004,6 +1042,15 @@ function applyAvatars() {
     }
 }
 
+/** Syncs the cutout switch with the setting. */
+function applyCutoutPortraits() {
+    const on = cutoutOn();
+    for (const button of root.querySelectorAll('[data-mz-action="cutout-portraits"]')) {
+        button.classList.toggle('is-on', on);
+        button.setAttribute('aria-checked', String(on));
+    }
+}
+
 /** Syncs the follow-the-story switch - header pill and settings row - with the setting. */
 function applyBgAuto() {
     const on = bgAutoOn();
@@ -1041,9 +1088,9 @@ function applyBgImages() {
  * Which preset the stored style string is - a preset id when the field holds
  * that preset's text verbatim, 'custom' once the user made it their own.
  */
-function presetIdFor(value) {
+function presetIdFor(value, presets = BG_STYLE_PRESETS) {
     const text = String(value ?? '').trim();
-    return BG_STYLE_PRESETS.find(item => item.text.trim() === text)?.id ?? 'custom';
+    return presets.find(item => item.text.trim() === text)?.id ?? 'custom';
 }
 
 /** Syncs the background settings rows with the settings they edit. */
@@ -1061,6 +1108,34 @@ function applyBgControls() {
         button.classList.toggle('is-on', isOn);
         button.setAttribute('aria-pressed', String(isOn));
     });
+}
+
+/** The styles the current mode lists: the cutout's shelf, or the whole wardrobe. */
+function listedStyles() {
+    return PORTRAIT_STYLE_PRESETS.filter(item => (cutoutOn() ? item.cutout : true));
+}
+
+/** Syncs the portrait maker's rows with the settings they edit. */
+function applyPortraitControls() {
+    const listed = listedStyles();
+    if (els.portraitStylePreset) {
+        const options = listed.map(item => {
+            const option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = item.name;
+            return option;
+        });
+        const custom = document.createElement('option');
+        custom.value = 'custom';
+        custom.textContent = 'Custom';
+        options.push(custom);
+
+        els.portraitStylePreset.replaceChildren(...options);
+        els.portraitStylePreset.value = presetIdFor(settings().portraitStyle, listed);
+    }
+    if (els.portraitStyle) els.portraitStyle.value = settings().portraitStyle ?? '';
+    if (els.portraitNegative) els.portraitNegative.value = settings().portraitNegative ?? '';
+    if (els.portraitPrompt) els.portraitPrompt.value = settings().portraitPrompt ?? DEFAULT_PORTRAIT_PROMPT;
 }
 
 /* ---------- weather on the background stage ---------- */
@@ -3133,6 +3208,21 @@ function wireActions() {
                 transcript?.refresh();
                 saveSettings();
                 break;
+            case 'cutout-portraits': {
+                settings().cutoutPortraits = !settings().cutoutPortraits;
+                // The mode keeps its own shelf: a style the new mode does
+                // not list moves to the nearest listed one and says so.
+                const moved = nearestListedStyle(settings().portraitStyle, settings().cutoutPortraits);
+                if (moved !== settings().portraitStyle) {
+                    settings().portraitStyle = moved;
+                    const record = PORTRAIT_STYLE_PRESETS.find(item => item.text === moved);
+                    notify(`The style moved to ${record?.name ?? 'the wardrobe'} for this mode.`, 'info');
+                }
+                applyCutoutPortraits();
+                applyPortraitControls();
+                saveSettings();
+                break;
+            }
             case 'music':
                 settings().music = !settings().music;
                 applyMusic();
@@ -3262,6 +3352,20 @@ function wireActions() {
                     els.bgRequest.hidden = !els.bgRequest.hidden;
                 }
                 break;
+            case 'portrait-prompt-reset':
+                settings().portraitPrompt = DEFAULT_PORTRAIT_PROMPT;
+                applyPortraitControls();
+                saveSettings();
+                break;
+            case 'portrait-show-request':
+                if (els.portraitRequest) {
+                    const request = getLastPortraitRequest();
+                    els.portraitRequest.textContent = request
+                        ? requestText(request)
+                        : 'Nothing has been asked yet in this session.';
+                    els.portraitRequest.hidden = !els.portraitRequest.hidden;
+                }
+                break;
             case 'reset-pane':
                 applyPaneHeight(PANE_DEFAULT, true);
                 break;
@@ -3322,6 +3426,32 @@ function wireActions() {
 
     els.bgNegative?.addEventListener('change', () => {
         settings().bgNegative = els.bgNegative.value.trim();
+        saveSettings();
+    });
+
+    els.portraitStyle?.addEventListener('change', () => {
+        settings().portraitStyle = els.portraitStyle.value.trim();
+        if (els.portraitStylePreset) els.portraitStylePreset.value = presetIdFor(settings().portraitStyle, PORTRAIT_STYLE_PRESETS);
+        saveSettings();
+    });
+
+    // The dropdown is a lens on the one stored string, the background's own
+    // rule: picking a preset fills the field, "Custom" only marks it.
+    els.portraitStylePreset?.addEventListener('change', () => {
+        const pick = PORTRAIT_STYLE_PRESETS.find(item => item.id === els.portraitStylePreset.value);
+        if (!pick) return;
+        settings().portraitStyle = pick.text;
+        if (els.portraitStyle) els.portraitStyle.value = pick.text;
+        saveSettings();
+    });
+
+    els.portraitNegative?.addEventListener('change', () => {
+        settings().portraitNegative = els.portraitNegative.value.trim();
+        saveSettings();
+    });
+
+    els.portraitPrompt?.addEventListener('input', () => {
+        settings().portraitPrompt = els.portraitPrompt.value;
         saveSettings();
     });
 

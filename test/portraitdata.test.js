@@ -1,0 +1,232 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    DEFAULT_PORTRAIT_PROMPT,
+    DEFAULT_PORTRAIT_NEGATIVE,
+    DEFAULT_PORTRAIT_STYLE,
+    PORTRAIT_FRAME_SCENE,
+    PORTRAIT_STYLE_PRESETS,
+    PORTRAIT_SYSTEM_PROMPT,
+    portraitCutoutFrame,
+} from '../src/prompts.js';
+import {
+    buildPortraitRequest,
+    buildStoryBlock,
+    compilePortraitPrompt,
+    nearestListedStyle,
+    parsePortraitReply,
+    parsePortraitSize,
+    portraitGround,
+    portraitPhrasing,
+    portraitStyleRecord,
+    storyBudget,
+} from '../src/portraitdata.js';
+
+test('the context comes wrapped first and the question comes last', () => {
+    const request = buildPortraitRequest({
+        subject: 'Kika',
+        fields: { description: 'A retired boxer.' },
+        worldInfo: { after: 'The docks are loud.' },
+        story: 'Kika: waves.',
+        task: 'Describe the appearance of {{subject}}.',
+    });
+
+    assert.equal(request.systemPrompt, PORTRAIT_SYSTEM_PROMPT);
+    assert.match(request.prompt, /^<context>\n<character_card>\nA retired boxer\.\n<\/character_card>/);
+    assert.match(request.prompt, /<lore>\nThe docks are loud\.\n<\/lore>/);
+    assert.match(request.prompt, /<chat>\nKika: waves\.\n<\/chat>\n<\/context>/);
+    assert.match(request.prompt, /Describe the appearance of Kika\.$/, 'the task closes the request');
+    assert.doesNotMatch(request.prompt, /<subject>/, 'the name is asked for once, in the task');
+});
+
+test('empty blocks are dropped outright', () => {
+    const request = buildPortraitRequest({ subject: 'Kika', task: 'Describe {{subject}}.' });
+    assert.doesNotMatch(request.prompt, /character_card/);
+    assert.doesNotMatch(request.prompt, /<lore>/);
+    assert.doesNotMatch(request.prompt, /<chat>/);
+
+    const card = buildPortraitRequest({ subject: 'Kika', fields: { personality: 'quiet' }, task: 'X' });
+    assert.match(card.prompt, /<character_card>\nquiet\n<\/character_card>/, 'one card field is enough');
+});
+
+test('the task names its subject everywhere it stands', () => {
+    const request = buildPortraitRequest({
+        subject: 'Kika',
+        task: 'Describe {{subject}}. Describe {{ Subject }} only. Never borrow for {{SUBJECT}}.',
+    });
+    assert.doesNotMatch(request.prompt, /\{\{/);
+    assert.equal((request.prompt.match(/Kika/g) || []).length, 3, 'every stand-in becomes the name');
+
+    // A hand-edited task without the macro still asks for the name.
+    const bare = buildPortraitRequest({ subject: 'Kika', task: 'Describe them.' });
+    assert.match(bare.prompt, /The character to describe: Kika$/);
+});
+
+test('the answer reader takes the one line through fences, quotes and labels', () => {
+    assert.equal(parsePortraitReply('mid-twenties, slender, dark hair').look, 'mid-twenties, slender, dark hair');
+
+    const fenced = parsePortraitReply('```\nmid-twenties, slender, dark hair\n```');
+    assert.equal(fenced.look, 'mid-twenties, slender, dark hair');
+
+    const quoted = parsePortraitReply('"mid-twenties, slender, dark hair"');
+    assert.equal(quoted.look, 'mid-twenties, slender, dark hair');
+
+    const labelled = parsePortraitReply('Look: mid-twenties, slender, dark hair');
+    assert.equal(labelled.look, 'mid-twenties, slender, dark hair');
+
+    const named = parsePortraitReply('Kika: mid-twenties, slender, dark hair');
+    assert.equal(named.look, 'mid-twenties, slender, dark hair');
+
+    const wrapped = parsePortraitReply('```\nLook: "mid-twenties,\nslender, dark hair,"\n```');
+    assert.equal(wrapped.look, 'mid-twenties, slender, dark hair', 'fences, label, quotes and line joins all shed');
+});
+
+test('a runaway answer is cut at the last comma near the cap', () => {
+    const long = Array.from({ length: 40 }, (_, i) => `phrase number ${i}`).join(', ');
+    const answer = parsePortraitReply(long);
+    assert.equal(answer.ok, true);
+    assert.ok(answer.look.length <= 600, 'the cap holds');
+    assert.doesNotMatch(answer.look, /,\s*$/, 'cut at a comma, never mid-phrase');
+});
+
+test('an empty answer is refused with a reason', () => {
+    assert.equal(parsePortraitReply('').ok, false);
+    assert.equal(parsePortraitReply('```').ok, false);
+    assert.equal(parsePortraitReply('   \n\n  ').ok, false);
+});
+
+test('the prompt reads style, look, frame - and the frame is last', () => {
+    const style = 'Gritty manga ink: sketchy black linework, flat tonal shading.';
+
+    const cutout = compilePortraitPrompt('young woman, long dark hair', style, { cutout: true });
+    assert.match(cutout, /^Gritty manga ink: sketchy black linework, flat tonal shading\. Character: young woman, long dark hair\./);
+    assert.ok(cutout.endsWith(portraitCutoutFrame('pale mint green')), 'the cutout frame closes the prompt');
+    assert.match(cutout, /pale mint green background/);
+
+    const scene = compilePortraitPrompt('young woman, long dark hair', style, {
+        cutout: false,
+        scene: 'soft grey paper ground.',
+    });
+    assert.ok(scene.includes(PORTRAIT_FRAME_SCENE), 'the scene frame carries the framing');
+    assert.ok(scene.endsWith('soft grey paper ground.'), 'the style backdrop closes it instead');
+    assert.doesNotMatch(scene, /pure white background/, 'scene mode never demands the key');
+
+    // A line already wearing its style is never dressed twice.
+    const twice = compilePortraitPrompt(
+        'Gritty manga ink: sketchy black linework, flat tonal shading Character: young woman, long dark hair',
+        style,
+        { cutout: true },
+    );
+    assert.equal((twice.match(/Gritty manga ink/g) || []).length, 1, 'the style rides once');
+});
+
+test('the ground is chosen against the look', () => {
+    assert.equal(portraitGround('young woman, white apron dress, pink paw prints'), 'pale mint green', 'white cloth wants a ground it cannot be');
+    assert.equal(portraitGround('woman with green eyes, freckles'), 'soft magenta', 'the eyes keep the green off the table');
+    assert.equal(portraitGround('man in a purple tunic'), 'pale mint green', 'and the first free ground wins');
+    assert.equal(portraitGround('green, pink, blue, orange and purple all over'), 'pure white', 'when every ground is taken, white stands');
+});
+
+test('the phrase guard drops below-the-waist phrases and never the line', () => {
+    const dressed = 'young woman, long dark hair, dark eyes, pale lavender kimono, calf-length skirt, leather boots, sword at her hip';
+    assert.equal(
+        portraitPhrasing(dressed),
+        'young woman, long dark hair, dark eyes, pale lavender kimono',
+        'skirt, boots and the sword bow out; the rest stands',
+    );
+
+    const faceOnly = 'oval face, freckled skin, green eyes';
+    assert.equal(portraitPhrasing(faceOnly), faceOnly, 'a clean line passes through');
+
+    const allMatch = 'leather boots, sword at her hip, standing';
+    assert.equal(portraitPhrasing(allMatch), allMatch, 'when almost nothing would remain, the line is kept whole');
+});
+
+test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
+    const ids = PORTRAIT_STYLE_PRESETS.map(item => item.id);
+    assert.equal(new Set(ids).size, PORTRAIT_STYLE_PRESETS.length, 'the ids are their own');
+    assert.ok(PORTRAIT_STYLE_PRESETS.length >= 15, 'the wardrobe is stocked');
+
+    for (const item of PORTRAIT_STYLE_PRESETS) {
+        assert.ok(item.scene, `${item.name} knows its scene ground`);
+        assert.doesNotMatch(item.text, /waist-up|Character:|background|backdrop/i, `${item.name} is medium and palette only`);
+        if (item.cutout) {
+            assert.ok(item.cutoutTolerance >= 20 && item.cutoutTolerance <= 70, `${item.name} keys at a sane tolerance`);
+        } else {
+            assert.equal(item.cutoutTolerance, null, `${item.name} never cuts out`);
+        }
+    }
+    assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
+    assert.ok(PORTRAIT_STYLE_PRESETS.filter(item => item.cutout).length >= 8, 'the cutout shelf is the bigger half');
+    assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'watercolor').cutout, false, 'watercolor keeps to the scene shelf');
+    assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'xianxia').cutout, false, 'and so does the Chinese fairytale');
+    assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'realistic').cutout, false, 'and the realistic gradient grounds with them');
+
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist only/, 'the crop is the task, not an afterthought');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /Never describe anything below the waist/);
+    assert.match(DEFAULT_PORTRAIT_NEGATIVE, /full body/);
+    assert.match(DEFAULT_PORTRAIT_NEGATIVE, /wide shot/);
+    assert.match(PORTRAIT_SYSTEM_PROMPT, /image generator/);
+});
+
+test('the mode keeps its own shelf of styles', () => {
+    const linework = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'linework');
+    const gothic = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'gothic');
+
+    assert.equal(nearestListedStyle(linework.text, true), linework.text, 'a cutout style stands while the cutout is on');
+    assert.equal(nearestListedStyle(gothic.text, false), gothic.text, 'and any style stands in scene mode');
+    assert.equal(nearestListedStyle(gothic.text, true), linework.text, 'a scene-only style moves to the head of the cutout shelf');
+    assert.equal(nearestListedStyle('My own ink. Character:', true), 'My own ink. Character:', 'a hand-written style is never moved');
+});
+
+test('the style record answers for hands with a plain fallback', () => {
+    const anime = PORTRAIT_STYLE_PRESETS.find(item => item.id === 'anime');
+    assert.equal(portraitStyleRecord(anime.text), anime);
+
+    const custom = portraitStyleRecord('My own ink.');
+    assert.equal(custom.scene, '', 'a hand style brings no ground of its own');
+    assert.equal(custom.cutoutTolerance, 45);
+});
+
+test('the story block keeps whole turns and drops the oldest under budget', async () => {
+    const messages = [
+        { name: 'Mara', mes: 'Mara steps in.' },
+        { name: 'You', mes: 'Hello there.', is_user: true },
+        { is_system: true, mes: 'hidden scaffolding' },
+        { name: 'Mara', mes: 'Mara waves, her green eyes bright.' },
+    ];
+
+    const whole = await buildStoryBlock(messages, { budget: 10000 });
+    assert.equal(whole, [
+        'Mara: Mara steps in.',
+        'You: Hello there.',
+        'Mara: Mara waves, her green eyes bright.',
+    ].join('\n\n'), 'the system turn never rides along');
+
+    const trimmed = await buildStoryBlock(messages, { budget: 60 });
+    assert.match(trimmed, /Mara waves/, 'the newest turn always speaks');
+    assert.doesNotMatch(trimmed, /steps in/, 'the oldest turns bow out whole');
+
+    const cleaned = await buildStoryBlock([{ name: 'A', mes: 'raw' }], {
+        budget: 1000,
+        clean: async text => text.toUpperCase(),
+    });
+    assert.equal(cleaned, 'A: RAW', 'the chat cleaner runs per turn');
+});
+
+test('the story budget carries as much story as the connection can hold', () => {
+    assert.equal(storyBudget(undefined), 16000, 'a floor for the quiet connection');
+    assert.equal(storyBudget(8192), 24576, 'grows with the context');
+    assert.equal(storyBudget(1000000), 60000, 'and never runs away');
+});
+
+test('the hidden size knob parses WIDTHxHEIGHT and falls back kindly', () => {
+    assert.deepEqual(parsePortraitSize('896x1152'), { width: 896, height: 1152 });
+    assert.deepEqual(parsePortraitSize('896 x 1152'), { width: 896, height: 1152 });
+    assert.deepEqual(parsePortraitSize('896\u00d71152'), { width: 896, height: 1152 });
+    assert.deepEqual(parsePortraitSize(undefined), { width: 768, height: 1280 }, 'the poster is the home');
+    assert.deepEqual(parsePortraitSize('banana'), { width: 768, height: 1280 });
+});
