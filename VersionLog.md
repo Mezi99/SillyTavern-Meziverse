@@ -11,6 +11,7 @@ The look writer stops guessing: the request now carries the lore about the chara
 ### The ask: the informed slots only
 - The task is the user's own hand-tuned line, made the default: one line of comma-separated phrases answered ONLY for what the context knows - gender and species; age and build; personality; face shape and distinctive features; hair; eyes; clothing collar to the waist; the outfit's style in two or three words; lasting marks. An unstated slot is SKIPPED, never left a bare comma ("young woman, , , , , casual partywear" was seven fixed slots meeting a thin context), and an inexact age is assumed from the story. An example line teaches the register: identity, personality, presence and expression belong; below the waist, weapons and poses never do.
 - The picture keeps its compile-time guard: `portraitPhrasing` drops below-the-waist, held-object and pose clauses (comma, semicolon and sentence pieces alike) from the IMAGE prompt only - a hand-edited look that carries them still draws within the bust crop and the silhouette the key needs. A runaway answer now cuts at a sentence end, never mid-thought at a comma.
+- The tuning-step archives are gone: the PRIOR chains (the task's four generations, the negative's one, the wardrobe's two) and the migrations that consulted them are deleted - there was never another install to migrate. A stored task, negative or style is the user's own, used exactly as written.
 
 ## 2.16.0 - 2026-12-07
 

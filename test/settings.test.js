@@ -9,10 +9,6 @@ import {
     DEFAULT_PORTRAIT_PROMPT,
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
-    PRIOR_DEFAULT_PORTRAIT_PROMPTS,
-    PRIOR_DEFAULT_PORTRAIT_NEGATIVE,
-    PRIOR_PORTRAIT_STYLE_PRESETS,
-    PORTRAIT_STYLE_PRESETS,
 } from '../src/prompts.js';
 import { castFramedOn, castVisibleOn, dialogueFaceMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
 
@@ -111,28 +107,17 @@ test('the portrait maker wears the shipped wardrobe until told otherwise', () =>
     });
 });
 
-test('the portrait task of any old shape follows the new default; hands are never touched', () => {
-    for (const prior of PRIOR_DEFAULT_PORTRAIT_PROMPTS) {
-        withStore({ portraitPrompt: prior }, meziverse => {
-            assert.equal(settings().portraitPrompt, DEFAULT_PORTRAIT_PROMPT, 'an old default moves forward');
-            assert.equal(meziverse.portraitPrompt, DEFAULT_PORTRAIT_PROMPT, 'and the store remembers');
-        });
-    }
-
-    withStore({ portraitPrompt: 'My own look writer.' }, meziverse => {
-        assert.equal(settings().portraitPrompt, 'My own look writer.', 'a written task stays as written');
-        assert.equal(meziverse.portraitPrompt, 'My own look writer.');
-    });
-});
-
-test('the negative grows its crop vocabulary forward; hands are never touched', () => {
-    withStore({ portraitNegative: PRIOR_DEFAULT_PORTRAIT_NEGATIVE }, meziverse => {
-        assert.equal(settings().portraitNegative, DEFAULT_PORTRAIT_NEGATIVE);
-        assert.equal(meziverse.portraitNegative, DEFAULT_PORTRAIT_NEGATIVE);
-    });
-
-    withStore({ portraitNegative: 'my own words' }, () => {
+test('a stored task, negative or style is the user\'s own - used as written', () => {
+    withStore({ portraitPrompt: 'My own look writer.', portraitNegative: 'my own words', portraitStyle: 'My own grey backdrop. Character:' }, () => {
+        assert.equal(settings().portraitPrompt, 'My own look writer.');
         assert.equal(settings().portraitNegative, 'my own words');
+        assert.equal(settings().portraitStyle, 'My own grey backdrop. Character:');
+    });
+
+    // Even text that LOOKS like an old default is nobody's to rewrite:
+    // there is no archive of tuning steps to match against.
+    withStore({ portraitNegative: 'text, watermark, logo, signature, frame, border, multiple people, low quality' }, () => {
+        assert.equal(settings().portraitNegative, 'text, watermark, logo, signature, frame, border, multiple people, low quality');
     });
 });
 
@@ -160,19 +145,5 @@ test('the less tall canvas follows forward to the poster size', () => {
 
     withStore({ portraitSize: '1024x1024' }, () => {
         assert.equal(settings().portraitSize, '1024x1024', 'a hand-set size stays');
-    });
-});
-
-test('every superseded style wardrobe follows its new text; hands are never touched', () => {
-    for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
-        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.to);
-        withStore({ portraitStyle: prior.text }, meziverse => {
-            assert.equal(settings().portraitStyle, fresh.text, `${prior.to} carries its past forward`);
-            assert.equal(meziverse.portraitStyle, fresh.text);
-        });
-    }
-
-    withStore({ portraitStyle: 'My own grey backdrop. Character:' }, meziverse => {
-        assert.equal(settings().portraitStyle, 'My own grey backdrop. Character:', 'a written style stays as written');
     });
 });
