@@ -253,8 +253,9 @@ test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
     assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'realistic').cutout, false, 'and the realistic gradient grounds with them');
 
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
-    assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
-    assert.match(DEFAULT_PORTRAIT_PROMPT, /fill it with a plain, plausible value/, 'unknown features get filled, never left empty');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /Describe \{\{subject\}\} only/);
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /skip it/, 'an uninformed slot is skipped, never a bare comma');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /assume from <context>/, 'an inexact age is assumed from the story');
     assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist/, 'the crop is the task, not an afterthought');
     assert.match(DEFAULT_PORTRAIT_PROMPT, /Never describe anything below the waist/);
     assert.match(DEFAULT_PORTRAIT_NEGATIVE, /full body/);
