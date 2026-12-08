@@ -271,11 +271,29 @@ Answer with one line of comma-separated phrases, in exactly this order: age and 
 /**
  * The frame clauses - code-owned, not a setting, and always LAST in the
  * prompt: models weigh the closing words hardest, so framing and backdrop
- * live here and nowhere else. The cutout frame demands the flat white
- * ground the key can eat; the scene frame leaves the ground to the
- * style's own backdrop words.
+ * live here and nowhere else. The cutout frame names its GROUND - a
+ * chroma colour chosen against the look, because white garments defeat a
+ * white ground (the matrix proved it) and white on mint is a distance no
+ * flood can mistake. The scene frame leaves the ground to the style's own
+ * backdrop words.
  */
-export const PORTRAIT_FRAME_CUTOUT = 'Bust portrait of a single character, upper body only, cropped at the waist, nothing below the waist, centered, facing the viewer, arms relaxed close to the body. Plain flat pure white background, even flat lighting, no shadows, no gradient, no floor, no props, no other objects.';
+export function portraitCutoutFrame(ground) {
+    return `Bust portrait of a single character, upper body only, cropped at the waist, nothing below the waist, centered, facing the viewer, arms relaxed close to the body. Plain flat ${ground} background, even flat lighting, no shadows, no gradient, no floor, no props, no other objects.`;
+}
+
+/**
+ * The chroma grounds, in preference order: flat colours no garment
+ * shares. The look line decides - a ground the look mentions by colour is
+ * not a ground for it ("green eyes" keeps the green off the table) - and
+ * when every ground is taken, plain white stands as the fallback.
+ */
+export const PORTRAIT_GROUNDS = [
+    { name: 'pale mint green', avoid: /\b(green|mint|teal|emerald|jade|lime|olive)\b/i },
+    { name: 'soft magenta', avoid: /\b(magenta|pink|rose|red|crimson|scarlet|fuchsia|maroon|raspberry)\b/i },
+    { name: 'pale cyan blue', avoid: /\b(blue|cyan|azure|navy|indigo|teal)\b/i },
+    { name: 'warm sandy orange', avoid: /\b(orange|amber|tan|sand|copper|bronze)\b/i },
+    { name: 'soft violet', avoid: /\b(purple|violet|lavender|lilac|plum|mauve)\b/i },
+];
 
 export const PORTRAIT_FRAME_SCENE = 'Bust portrait of a single character, upper body only, cropped at the waist, nothing below the waist, centered, facing the viewer, arms relaxed close to the body.';
 
@@ -319,8 +337,8 @@ export const PORTRAIT_STYLE_PRESETS = [
         id: 'xianxia',
         name: 'Chinese fairytale',
         text: 'Chinese fantasy illustration: fine gongbi ink outlines, flowing silk and layered robes, jade, vermilion and gold palette, delicate face.',
-        cutout: true,
-        cutoutTolerance: 30,
+        cutout: false,
+        cutoutTolerance: null,
         scene: 'Pale silk-white ground, plain and even, no scenery, no props.',
     },
     {
@@ -373,11 +391,11 @@ export const PORTRAIT_STYLE_PRESETS = [
     },
     {
         id: 'watercolor',
-        name: 'Watercolor (soft edges)',
+        name: 'Watercolor',
         text: 'Soft watercolor: delicate pencil linework, pale washes, gentle blush, warm pastel palette.',
-        cutout: true,
-        cutoutTolerance: 55,
-        scene: 'Soft white paper wash ground, plain, no scenery, no props.',
+        cutout: false,
+        cutoutTolerance: null,
+        scene: 'Plain flat white background, no shadows, no floor, no props.',
     },
     {
         id: 'gothic',

@@ -5,10 +5,10 @@ import {
     DEFAULT_PORTRAIT_PROMPT,
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
-    PORTRAIT_FRAME_CUTOUT,
     PORTRAIT_FRAME_SCENE,
     PORTRAIT_STYLE_PRESETS,
     PORTRAIT_SYSTEM_PROMPT,
+    portraitCutoutFrame,
 } from '../src/prompts.js';
 import {
     buildPortraitRequest,
@@ -17,6 +17,7 @@ import {
     nearestListedStyle,
     parsePortraitReply,
     parsePortraitSize,
+    portraitGround,
     portraitPhrasing,
     portraitStyleRecord,
     storyBudget,
@@ -100,8 +101,8 @@ test('the prompt reads style, look, frame - and the frame is last', () => {
 
     const cutout = compilePortraitPrompt('young woman, long dark hair', style, { cutout: true });
     assert.match(cutout, /^Gritty manga ink: sketchy black linework, flat tonal shading\. Character: young woman, long dark hair\./);
-    assert.ok(cutout.endsWith(PORTRAIT_FRAME_CUTOUT), 'the cutout frame closes the prompt');
-    assert.match(cutout, /pure white background/);
+    assert.ok(cutout.endsWith(portraitCutoutFrame('pale mint green')), 'the cutout frame closes the prompt');
+    assert.match(cutout, /pale mint green background/);
 
     const scene = compilePortraitPrompt('young woman, long dark hair', style, {
         cutout: false,
@@ -118,6 +119,13 @@ test('the prompt reads style, look, frame - and the frame is last', () => {
         { cutout: true },
     );
     assert.equal((twice.match(/Gritty manga ink/g) || []).length, 1, 'the style rides once');
+});
+
+test('the ground is chosen against the look', () => {
+    assert.equal(portraitGround('young woman, white apron dress, pink paw prints'), 'pale mint green', 'white cloth wants a ground it cannot be');
+    assert.equal(portraitGround('woman with green eyes, freckles'), 'soft magenta', 'the eyes keep the green off the table');
+    assert.equal(portraitGround('man in a purple tunic'), 'pale mint green', 'and the first free ground wins');
+    assert.equal(portraitGround('green, pink, blue, orange and purple all over'), 'pure white', 'when every ground is taken, white stands');
 });
 
 test('the phrase guard drops below-the-waist phrases and never the line', () => {
@@ -150,7 +158,9 @@ test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
         }
     }
     assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
-    assert.ok(PORTRAIT_STYLE_PRESETS.filter(item => item.cutout).length >= 10, 'the cutout shelf is the bigger half');
+    assert.ok(PORTRAIT_STYLE_PRESETS.filter(item => item.cutout).length >= 9, 'the cutout shelf is the bigger half');
+    assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'watercolor').cutout, false, 'watercolor keeps to the scene shelf');
+    assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'xianxia').cutout, false, 'and so does the Chinese fairytale');
 
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
     assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);

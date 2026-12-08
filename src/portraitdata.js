@@ -11,7 +11,7 @@
  * Library's appearance tab will read it when that day comes.
  */
 
-import { PORTRAIT_FRAME_CUTOUT, PORTRAIT_FRAME_SCENE, PORTRAIT_STYLE_PRESETS, PORTRAIT_SYSTEM_PROMPT } from './prompts.js';
+import { PORTRAIT_FRAME_SCENE, PORTRAIT_GROUNDS, PORTRAIT_STYLE_PRESETS, PORTRAIT_SYSTEM_PROMPT, portraitCutoutFrame } from './prompts.js';
 
 /**
  * The story's share of one portrait request, in characters. The request
@@ -221,6 +221,24 @@ export function nearestListedStyle(styleText, cutout, presets = PORTRAIT_STYLE_P
 }
 
 /**
+ * The cutout's ground, chosen AGAINST the look line: a ground the look
+ * mentions by colour is not a ground for it ("green eyes" keeps the green
+ * off the table). White garments defeat a white ground - a chroma ground
+ * gives the key a distance no flood can mistake - and when every ground
+ * is taken, plain white stands.
+ *
+ * @param {string} look the saved look line
+ * @returns {string} the ground's name
+ */
+export function portraitGround(look) {
+    const text = String(look ?? '');
+    for (const ground of PORTRAIT_GROUNDS) {
+        if (!ground.avoid.test(text)) return ground.name;
+    }
+    return 'pure white';
+}
+
+/**
  * The final image prompt, in the order the model weighs best: the style's
  * medium, then the look, then the frame clause LAST - framing and
  * backdrop belong to the closing words. The cutout frame demands the flat
@@ -247,7 +265,7 @@ export function compilePortraitPrompt(look, style = '', { cutout = true, scene =
     const body = lead && !line.toLowerCase().startsWith(bare) ? `${lead} ${line}` : line;
 
     const frame = cutout
-        ? PORTRAIT_FRAME_CUTOUT
+        ? portraitCutoutFrame(portraitGround(String(look ?? '')))
         : [PORTRAIT_FRAME_SCENE, String(scene ?? '').trim()].filter(Boolean).join(' ');
 
     return body ? `${body}. ${frame}` : frame;
