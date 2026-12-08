@@ -20,11 +20,17 @@ The portrait maker grows up: the crop becomes the task, the cutout learns the po
 - The **frame button** beside the theatre mask: the theme's accent ring and hairline around every poster, or none - `castFramed`, a saved global, never automatic and never per picture. The rings ride the box-shadow, so the poster's 3:5 box never changes.
 - Hidden debug flags for the calibration period: `keepRawPortraits` files the unprocessed drawing beside its cutout (a tolerance cannot be tuned without the samples) and `portraitSize` flips the canvas the generator is asked for.
 
-### The calibration matrix
-- Twenty-four real draws (two characters - a long kimono and a knight in armour - across four styles, four prompt variants each) settled the arguments. The old pipeline drew full-body figures every time; the new look alone pulled them to the hips; the frame clause LAST held a clean bust in every cell. The less tall canvas (896x1152) composed the bust best and the 3:5 crop absorbed the difference - it is the default now. The cutout keyed clean everywhere except watercolor's loose washes, whose bleed past the silhouette is connected to the figure and no key can reach it - the style keeps its "soft edges" name. And the old sexualized full-clothing look tripped the free source's safety filter outright (the anime cell never drew); the collar-to-waist task passed every cell.
+### The calibration matrix, and the bugs it hid
+- Twenty-four real draws (two characters - a long kimono and a knight in armour - across four styles, four prompt variants each) settled the arguments. The old pipeline drew full-body figures every time; the new look alone pulled them to the hips; the frame clause LAST held a clean bust in every cell. But the matrix judged from thumbnails, and its "less tall canvas wins" verdict was wrong: 896x1152 is not the poster's 3:5, and the cover crop amputated hands and sleeves at the sides - real avatars came back fingerless. The size returned to the exact 3:5 (768x1280) and, better, cutout art is now NEVER cover-cropped: a per-image corner sniff (the sprite convention) shows cutouts whole on the poster and keeps the cover crop for photos and flat cards.
+- The white-garment cases the matrix flagged became a proper hunt: the flood walked into aprons and dresses through anti-aliased seams, and one round of fixes made it worse (a feather guard gone missing ate whole garments). The rebuilt key runs a TIGHT fill, treats near-key pixels on a visible step as SEAM - backdrop, never walkway - plugging every leak without leaving a white rim, keeps pastel light lines as walls, and never seeds from the bottom edge (a bust crop cuts through the figure). White garments on white grounds survive; the scars that remain are hairline.
+- The white-on-white ceiling is real, so the cutout draws its ground on a CHROMA colour chosen AGAINST the look line - white cloth gets pale mint, green eyes get magenta, and every colour in the look keeps its ground off the table. White stands only when every ground is taken. The look-aware ground is the end of the garment problem: white on mint is a distance no flood can mistake.
+- Watercolor and the Chinese fairytale keep to the non-cutout list (loose washes bleed past the silhouette in connected strokes no key can reach); the other nine styles stay cutout-capable and prove themselves by drawing.
+- Proven for the road: an in-browser AI matte (transformers.js + MODNet, one-time ~45MB model download) runs client-side and edges hair smoother than the key. Parked as the opt-in precision cutout - it needs no install and fits the AGPL repo.
+
+- The old sexualized full-clothing look tripped the free source's safety filter outright (one matrix cell never drew, five attempts); the collar-to-waist task passed every cell - the framing fix is also a safety fix.
 
 ### Housekeeping
-- `manifest.json` and the top-bar version both read 2.16.0; the synthetic suite stands at 456 tests.
+- `manifest.json` and the top-bar version both read 2.16.0; the synthetic suite stands at 460 tests.
 
 ## 2.15.0 - 2026-12-07
 
