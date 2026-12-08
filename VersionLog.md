@@ -9,12 +9,12 @@ The portrait maker grows up: the crop becomes the task, the cutout learns the po
 - The framing and the ground moved out of the style texts into one **code-owned frame clause**, appended LAST where models weigh hardest: upper body only, cropped at the waist, arms relaxed close to the body - the last words also shrink the arm gaps the cutout has to clean. The cutout frame demands the flat white ground; the scene frame leaves the ground to the style's own clause. The negative grew the crop's vocabulary (full body, legs, feet, wide shot, scenery...).
 
 ### The pocket pass
-- `clearPockets` takes the enclosed backdrop the border fill can never reach - the gap between arm and torso, the sliver beside a hip. The key observation from real pictures: the generator's flat backdrop is EXACTLY one colour and the figure's whites are not, so a pocket reads as a small exact-key island near the outside. Small, shallow and exact only; the growth eats the ragged rim but stops at ink lines; a painted backdrop (a border that spreads) makes the pass bow out. White clothing behind the figure's outline stays - the white-kimono rule.
+- `clearPockets` takes the enclosed backdrop the border fill can never reach - the gap between arm and torso, the sliver beside a hip. The key observation from real pictures: the ground keeps the key's HUE however its brightness runs (a shadowed pocket is still ground), while the figure's whites, creams and skin sit in other hue families and never qualify - so the pocket test is hue-keyed, and a pale garment keeps its cloth whatever the light does to it. Small and near the outside only (four pixels up), and the pass bows out on painted backdrops - the top edge tells flat from painted, since figures never reach the sky. White clothing behind the figure's outline stays - the white-kimono rule.
 - The whole cutout now runs on **one canvas, encoded once** - the old decode-after-encode round trip was nudging flat areas off the exact key colour.
 - The fill gained the **ink wall**: a pixel much darker than the key is a line, and the fill never crosses one however generous the tolerance runs.
 
 ### The wardrobe, two shelves
-- Fifteen styles, each `{id, name, text, cutout, cutoutTolerance, scene}` - medium and palette ONLY, no framing or backdrop words. The cutout shelf carries eleven keys (outlined styles at tolerance 30, storybook and the retro cel at 45, watercolor at 55 - the soft one); the scene shelf carries gothic, noir, ukiyoe and the new dark fantasy, each with its own painted ground. Chinese fairytale, Realistic, Dark horror ink and Western comic join; painterly became **Anime**, the retro cel became **Retro 90s anime**, cyberpunk became **Neon cyberpunk**. The cutout switch lists a shelf, and moves a style the new shelf lacks to its head with a toast; hand-written styles never move. Superseded texts (both generations) follow their preset forward.
+- Fifteen styles, each `{id, name, text, cutout, cutoutTolerance, scene}` - medium and palette ONLY, no framing or backdrop words. The cutout shelf carries eight keys (outlined styles at tolerance 30, storybook and the retro cel at 45); the scene shelf carries seven - gothic, noir, ukiyoe, the new dark fantasy, watercolor, the Chinese fairytale and Realistic - each with its own backdrop wording. Chinese fairytale, Realistic, Dark horror ink and Western comic join; painterly became **Anime**, the retro cel became **Retro 90s anime**, cyberpunk became **Neon cyberpunk**. The cutout switch lists a shelf, and moves a style the new shelf lacks to its head with a toast; hand-written styles never move. Superseded texts (both generations) follow their preset forward.
 
 ### The frame, and the instruments
 - The **frame button** beside the theatre mask: the theme's accent ring and hairline around every poster, or none - `castFramed`, a saved global, never automatic and never per picture. The rings ride the box-shadow, so the poster's 3:5 box never changes.
@@ -30,7 +30,7 @@ The portrait maker grows up: the crop becomes the task, the cutout learns the po
 - The old sexualized full-clothing look tripped the free source's safety filter outright (one matrix cell never drew, five attempts); the collar-to-waist task passed every cell - the framing fix is also a safety fix.
 
 ### Housekeeping
-- `manifest.json` and the top-bar version both read 2.16.0; the synthetic suite stands at 460 tests.
+- `manifest.json` and the top-bar version both read 2.16.0; the synthetic suite stands at 462 tests.
 
 ## 2.15.0 - 2026-12-07
 
