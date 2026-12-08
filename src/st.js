@@ -1367,9 +1367,11 @@ export async function worldInfoBlocks({ messages = [], globalScanData = {} } = {
  * subject asked for. The active set is SillyTavern's own (global books,
  * the character's book and its extra books, the chat's book, the persona
  * book) and each book arrives whole through `loadWorldInfo`, macros left
- * as written - the caller expands what it keeps.
+ * as written - the caller expands what it keeps. Disabled entries come
+ * along FLAGGED, never silently dropped: the matcher decides what a draft
+ * may contribute.
  *
- * @returns {Promise<Array<{world:string, uid:number|string, comment:string, key:string[], keysecondary:string[], content:string, constant:boolean, order:number}>>}
+ * @returns {Promise<Array<{world:string, uid:number|string, comment:string, key:string[], keysecondary:string[], content:string, constant:boolean, order:number, disabled:boolean}>>}
  */
 export async function worldInfoEntries() {
     const context = ctx();
@@ -1405,7 +1407,7 @@ export async function worldInfoEntries() {
     for (const name of names) {
         const book = await loadWorldInfoBook(context, wi, name);
         for (const raw of Object.values(book?.entries ?? {})) {
-            if (!raw || raw.disable) continue;
+            if (!raw) continue;
             entries.push({
                 world: name,
                 uid: raw.uid,
@@ -1415,6 +1417,7 @@ export async function worldInfoEntries() {
                 content: String(raw.content ?? ''),
                 constant: !!raw.constant,
                 order: Number(raw.order) || 0,
+                disabled: !!raw.disable,
             });
         }
     }

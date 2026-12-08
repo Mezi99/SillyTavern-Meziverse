@@ -104,6 +104,20 @@ test('the subject\'s own entries never give up their seat', () => {
     assert.ok(kept.slice(1).every(entry => entry.title.startsWith('Side ')), 'and they are the ones cut when it runs out');
 });
 
+test('a switched-off entry joins only when nothing live is the subject\'s own', () => {
+    const draft = { comment: 'Tyler Carter', key: ['tyler'], content: 'Tall, lanky, always grinning.', order: 40, disabled: true };
+    const shared = { comment: 'Secondary Characters', key: ['anna'], content: 'Tyler drifts through the party.', order: 40 };
+
+    // Nothing live claims Tyler: the draft file is better than no file.
+    assert.equal(subjectLore('Tyler', [draft, shared])[0].title, 'Tyler Carter', 'the draft covers him');
+
+    const live = { comment: 'Tyler Carter', key: ['tyler'], content: 'Tall, lanky, sandy hair.', order: 50 };
+    const both = subjectLore('Tyler', [draft, live]);
+    assert.equal(both.length, 1, 'the draft never shadows the live file');
+    assert.equal(both[0].title, 'Tyler Carter');
+    assert.equal(both[0].content, 'Tall, lanky, sandy hair.');
+});
+
 test('the request carries the subject\'s lore under its own tag', () => {
     const request = buildPortraitRequest({
         subject: 'Mike',
@@ -137,12 +151,17 @@ test('the answer reader takes the one line through fences, quotes and labels', (
     assert.equal(wrapped.look, 'mid-twenties, slender, dark hair', 'fences, label, quotes and line joins all shed');
 });
 
-test('a runaway answer is cut at the last comma near the cap', () => {
-    const long = Array.from({ length: 40 }, (_, i) => `phrase number ${i}`).join(', ');
-    const answer = parsePortraitReply(long);
+test('a runaway answer is cut at a boundary near the cap', () => {
+    const phrases = Array.from({ length: 40 }, (_, i) => `phrase number ${i}`).join(', ');
+    const answer = parsePortraitReply(phrases);
     assert.equal(answer.ok, true);
-    assert.ok(answer.look.length <= 600, 'the cap holds');
-    assert.doesNotMatch(answer.look, /,\s*$/, 'cut at a comma, never mid-phrase');
+    assert.ok(answer.look.length <= 700, 'the cap holds');
+    assert.doesNotMatch(answer.look, /,\s*$/, 'a phrase list cuts at a comma, never mid-phrase');
+
+    const prose = Array.from({ length: 12 }, (_, i) => `Sentence number ${i} carries detail about the face and the hair`).join('. ');
+    const cut = parsePortraitReply(prose);
+    assert.ok(cut.look.length <= 700, 'the cap holds for prose too');
+    assert.match(cut.look, /\.$/, 'prose cuts at a sentence end');
 });
 
 test('an empty answer is refused with a reason', () => {
@@ -198,6 +217,21 @@ test('the phrase guard drops below-the-waist phrases and never the line', () => 
     assert.equal(portraitPhrasing(allMatch), allMatch, 'when almost nothing would remain, the line is kept whole');
 });
 
+test('the look keeps its flavor and the picture sheds it', () => {
+    // Free text now: sentences and held objects ride the SAVED look and
+    // bow out of the image prompt - a posed arm breaks the bust crop and
+    // the tight silhouette the key needs.
+    const flavor = 'Tall and lanky with a wide grinning face. Short tousled sandy hair, freckled nose. Wearing a team hoodie with the sleeves pushed up, holding a red plastic cup. Goofy golden-retriever energy.';
+    assert.equal(
+        portraitPhrasing(flavor),
+        'Tall and lanky with a wide grinning face, Short tousled sandy hair, freckled nose, Wearing a team hoodie with the sleeves pushed up, Goofy golden-retriever energy',
+        'the cup and its hands bow out; the face, the hair, the hoodie and the energy stay',
+    );
+
+    const posed = 'lean, dark hair, dark eyes, black jacket, leaning against a wall with arms crossed, dry wit';
+    assert.doesNotMatch(portraitPhrasing(posed), /leaning|arms crossed/, 'pose words are picture-side only');
+});
+
 test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
     const ids = PORTRAIT_STYLE_PRESETS.map(item => item.id);
     assert.equal(new Set(ids).size, PORTRAIT_STYLE_PRESETS.length, 'the ids are their own');
@@ -220,7 +254,8 @@ test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
 
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
     assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
-    assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist only/, 'the crop is the task, not an afterthought');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /fill it with a plain, plausible value/, 'unknown features get filled, never left empty');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist/, 'the crop is the task, not an afterthought');
     assert.match(DEFAULT_PORTRAIT_PROMPT, /Never describe anything below the waist/);
     assert.match(DEFAULT_PORTRAIT_NEGATIVE, /full body/);
     assert.match(DEFAULT_PORTRAIT_NEGATIVE, /wide shot/);

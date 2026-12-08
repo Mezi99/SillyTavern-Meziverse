@@ -140,7 +140,7 @@ export async function buildStoryBlock(messages, { budget = storyBudget(), clean 
  * the subject's own entries first, and never cut by the budget.
  *
  * @param {string} subject the character asked for ("Mike", "Anna Astor")
- * @param {Array<{comment?:string, key?:string[], keysecondary?:string[], content?:string, order?:number}>} entries
+ * @param {Array<{comment?:string, key?:string[], keysecondary?:string[], content?:string, order?:number, disabled?:boolean}>} entries
  * @param {{budget?:number}} [options] `budget` caps the written-about
  *        extras; keyed and titled entries are immune.
  * @returns {Array<{title:string, content:string, rank:number}>}
@@ -162,14 +162,20 @@ export function subjectLore(subject, entries, { budget = 12000 } = {}) {
         else if (mentions(content, aliases)) rank = 2;
         if (rank < 0) continue;
 
-        picked.push({ title: title || 'Entry', content, rank, order: Number(entry?.order) || 0 });
+        picked.push({ title: title || 'Entry', content, rank, order: Number(entry?.order) || 0, disabled: !!entry?.disabled });
     }
 
-    picked.sort((a, b) => a.rank - b.rank || b.order - a.order);
+    // A disabled entry is a draft, never the live file: it joins only when
+    // nothing enabled is the subject's OWN file (keyed or titled for them) -
+    // so a character whose cast entry sits switched off still gets drawn,
+    // and a live file always wins over a draft one.
+    const covered = picked.some(item => !item.disabled && item.rank <= 1);
+    const usable = picked.filter(item => !item.disabled || (!covered && item.rank <= 1));
+    usable.sort((a, b) => a.rank - b.rank || Number(a.disabled) - Number(b.disabled) || b.order - a.order);
 
     const kept = [];
     let used = 0;
-    for (const item of picked) {
+    for (const item of usable) {
         const cost = item.title.length + item.content.length + 2;
         if (item.rank <= 1 || used + cost <= budget) {
             kept.push(item);
@@ -215,9 +221,10 @@ function mentions(text, aliases) {
 }
 
 /**
- * Reads the LLM's answer: the one appearance line. Fences, wrapping
- * quotes and any leading label ("Look:", "Kika:") are shed; lines join
- * with a space. A runaway answer is cut at the last comma near the cap.
+ * Reads the LLM's answer: the one description. Fences, wrapping quotes
+ * and any leading label ("Look:", "Kika:") are shed; lines join with a
+ * space. A runaway answer is cut at the last sentence end near the cap -
+ * a comma serves when the answer is one long phrase list - never mid-word.
  *
  * @param {string} text the raw answer
  * @returns {{ok:true, look:string}|{ok:false, error:string}}
@@ -237,9 +244,12 @@ export function parsePortraitReply(text) {
     if (/^(["'])[\s\S]*\1$/.test(line)) line = line.slice(1, -1).trim();
     line = line.replace(/[,;]+$/, '');
 
-    if (line.length > 600) {
-        const cut = line.lastIndexOf(',', 600);
-        line = (cut > 200 ? line.slice(0, cut) : line.slice(0, 600)).trim().replace(/[,;]+$/, '');
+    if (line.length > 700) {
+        const head = line.slice(0, 700);
+        const sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('; '));
+        const comma = head.lastIndexOf(', ');
+        const cut = sentence > 250 ? sentence + 1 : comma > 250 ? comma : 700;
+        line = head.slice(0, cut).trim().replace(/[,;]+$/, '');
     }
 
     if (!line) return { ok: false, error: 'the answer came back empty' };
@@ -257,24 +267,36 @@ const PHRASE_STOPWORDS = [
     'hem', 'kilt', 'boots', 'shoes', 'sandals', 'geta', 'zori', 'heels', 'barefoot', 'feet', 'foot',
     'legs', 'thighs', 'knees', 'hip', 'hips',
     'sword at', 'dagger at', 'holster', 'scabbard', 'sheath', 'cane', 'staff', 'bag', 'basket',
-    'standing', 'walking', 'sitting', 'kneeling',
+    // The flavor the look keeps and the picture cannot show: what sits in
+    // the hands and how the body stands - the crop is a bust, and a posed
+    // arm breaks the tight silhouette the cutout keys.
+    'standing', 'stands', 'walking', 'sitting', 'kneeling', 'leaning', 'leans', 'perched',
+    'crouching', 'crouched', 'reclining', 'lying', 'arms crossed', 'arms folded',
+    'hands on hips', 'hand on hip',
+    'holding', 'holds', 'held', 'carry', 'carries', 'carrying', 'carried', 'clutching', 'clutches',
+    'gripping', 'grips', 'grasping', 'wielding',
+    'in his hand', 'in her hand', 'in one hand', 'in their hands',
+    'from his hand', 'from her hand',
+    'around his neck', 'around her neck', 'under his arm', 'under her arm',
+    'at his side', 'at her side', 'slung',
 ];
 
 const STOPWORD_RE = PHRASE_STOPWORDS.map(word => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'));
 
 /**
- * The look line as the image prompt wears it: any comma phrase the model
- * would draw below the waist (or in the hands) is dropped, never the
- * whole line. The saved look stays whole - this is phrasing for the
+ * The look as the image prompt wears it: any clause the model would draw
+ * below the waist, in the hands or in a pose is dropped, never the whole
+ * look. Clauses are comma, semicolon and sentence pieces alike - the look
+ * is free text now. The saved look stays whole - this is phrasing for the
  * picture, not a rewrite of the character. When the filter would leave
- * almost nothing standing, the line comes back untouched.
+ * almost nothing standing, the look comes back untouched.
  *
- * @param {string} look the saved look line
+ * @param {string} look the saved look
  * @returns {string}
  */
 export function portraitPhrasing(look) {
     const text = String(look ?? '').trim();
-    const phrases = text.split(',').map(part => part.trim()).filter(Boolean);
+    const phrases = text.split(/[,;.]+/).map(part => part.trim()).filter(Boolean);
     const kept = phrases.filter(part => !STOPWORD_RE.some(pattern => pattern.test(part)));
     return kept.length >= 3 ? kept.join(', ') : text;
 }
