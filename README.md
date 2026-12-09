@@ -55,6 +55,8 @@ Nothing in `css/` or `src/` is shared with other extensions, and SillyTavern's o
 ## Credits
 
 - Moon texture © Solar System Scope, CC BY 4.0 (https://www.solarsystemscope.com/textures/, https://creativecommons.org/licenses/by/4.0/). Changes: projected to a disc, levels adjusted, resized.
+- MODNet portrait matting © Zhanghan Ke and MODNet contributors, Apache License 2.0 (https://github.com/ZHKKKe/MODNet). Model: Xenova/modnet (quantized ONNX), bundled unchanged in `models/modnet/`.
+- Transformers.js © Hugging Face, Apache License 2.0 (https://github.com/huggingface/transformers.js); ONNX Runtime Web © Microsoft Corporation, MIT License (https://github.com/microsoft/onnxruntime). Both bundled unchanged in `vendor/`.
 
 ## Licence
 

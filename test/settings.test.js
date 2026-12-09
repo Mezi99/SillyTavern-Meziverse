@@ -147,3 +147,7 @@ test('the less tall canvas follows forward to the poster size', () => {
         assert.equal(settings().portraitSize, '1024x1024', 'a hand-set size stays');
     });
 });
+
+test('the cutout ground colour defaults to charcoal', () => {
+    assert.equal(settings().portraitGround, 'dark charcoal gray');
+});
