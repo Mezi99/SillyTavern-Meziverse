@@ -237,7 +237,7 @@ export const DEFAULT_PORTRAIT_PROMPT = `Describe the appearance of {{subject}} f
 
 Answer with one line of comma-separated phrases, for any you have information based on <context>: Gender and species; age and build; personality; face shape/appeal, distinctive face or skin features(if any); hair colour, length, style; eye colour; clothing from the collar to the waist only, with colours and materials; the outfit's general style in two or three words (for example "casual modern", "worn medieval peasant", "formal court dress"); lasting marks on the face, neck or arms.
 
-- Describe {{subject}} only. If something is not stated about {{subject}}, skip it.
+- Describe {{subject}} only. If something is not stated about {{subject}}, invent it logically from <context>.
 - Never describe anything below the waist (skirts, trousers, shoes, boots, legs), never carried or worn weapons and objects, never poses. If the story names a long garment, give only its top (collar, sleeves, bodice) and the style.
 - If no exact age, assume from <context>. Period-consistent words.
 - If the context disagrees with itself, the latest description wins.

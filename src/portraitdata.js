@@ -12,19 +12,7 @@
  */
 
 import { PORTRAIT_FRAME_SCENE, PORTRAIT_GROUNDS, PORTRAIT_STYLE_PRESETS, PORTRAIT_SYSTEM_PROMPT, portraitCutoutFrame } from './prompts.js';
-
-/**
- * The story's share of one portrait request, in characters. The request
- * carries the whole story when it can - a character mentioned only in old
- * turns matters - and drops the oldest turns only when the budget says so.
- *
- * @param {number} [maxContext] the connection's context size in tokens
- * @returns {number}
- */
-export function storyBudget(maxContext) {
-    const tokens = Number(maxContext) || 4096;
-    return Math.min(60000, Math.max(16000, Math.round(tokens * 3)));
-}
+import { buildContextRequest } from './storycontext.js';
 
 /**
  * The size the generator is asked for - a hidden setting the calibration
@@ -42,182 +30,16 @@ export function parsePortraitSize(value) {
 }
 
 /**
- * One request as the LLM sees it: the context wrapped in tags - the card,
- * the subject's own lore, the lore, the whole story - and the task last,
- * the name asked for there and nowhere else. Empty blocks are dropped
- * outright: an empty tag is just noise to the reader.
+ * The portrait's own request: the story context with the look writer's
+ * task and system prompt attached. A thin dress over
+ * `buildContextRequest` - gathering and wiring are `storycontext.js`'s to
+ * own, document and lend to other agents.
  *
- * @param {{subject?:string, fields?:{description?:string, personality?:string, scenario?:string}, subjectLore?:Array<{title?:string, content?:string}>, worldInfo?:{before?:string, after?:string}, story?:string, task?:string}} input
+ * @param {{subject?:string, fields?:object, subjectLore?:Array<object>, worldInfo?:object, story?:string, task?:string}} input
  * @returns {{systemPrompt:string, prompt:string}}
  */
-export function buildPortraitRequest({
-    subject = '',
-    fields = {},
-    subjectLore = [],
-    worldInfo = {},
-    story = '',
-    task = '',
-} = {}) {
-    const name = String(subject ?? '').trim();
-    const lines = ['<context>'];
-
-    const block = (tag, value) => {
-        const text = String(value ?? '').trim();
-        if (!text) return;
-        lines.push(`<${tag}>`);
-        lines.push(text);
-        lines.push(`</${tag}>`);
-    };
-
-    const joined = parts => parts.map(part => String(part ?? '').trim()).filter(Boolean).join('\n\n');
-
-    block('character_card', joined([fields.description, fields.personality, fields.scenario]));
-    block('character_lore', (Array.isArray(subjectLore) ? subjectLore : [])
-        .filter(entry => String(entry?.content ?? '').trim())
-        .map(entry => `### ${String(entry?.title ?? 'Entry').trim()}\n${String(entry.content).trim()}`)
-        .join('\n\n'));
-    block('lore', joined([worldInfo.before, worldInfo.after]));
-    block('chat', story);
-    lines.push('</context>');
-
-    // The task comes last and names its subject - the one question the
-    // long context above must not bury. A hand-edited task that forgot
-    // the macro still gets the name asked for.
-    let tail = String(task ?? '');
-    if (!/\{\{\s*subject\s*\}\}/i.test(tail)) tail += `\n\nThe character to describe: ${name}`;
-    tail = tail.replace(/\{\{\s*subject\s*\}\}/gi, name);
-
-    return {
-        systemPrompt: PORTRAIT_SYSTEM_PROMPT,
-        prompt: `${lines.join('\n')}\n\n${tail}`.trim(),
-    };
-}
-
-/**
- * The story as the request's story block: every turn with its speaker's
- * name, cleaned the way the chat cleans it. Whole turns only - the budget
- * drops the oldest, never a slice.
- *
- * @param {Array<{name?:string, mes?:string, is_user?:boolean, is_system?:boolean}>} messages
- * @param {{budget?:number, clean?:Function|null}} [options]
- *        `clean` runs per turn the way the chat does (async is fine).
- * @returns {Promise<string>}
- */
-export async function buildStoryBlock(messages, { budget = storyBudget(), clean = null } = {}) {
-    const entries = [];
-    for (const message of Array.isArray(messages) ? messages : []) {
-        if (!message || typeof message !== 'object' || message.is_system) continue;
-
-        let text = String(message.mes ?? '');
-        if (typeof clean === 'function') {
-            text = String(await clean(text, { isUser: !!message.is_user }) ?? text);
-        }
-        text = text.trim();
-        if (!text) continue;
-
-        const name = String(message.name ?? '').trim() || (message.is_user ? 'User' : 'Narrator');
-        entries.push(`${name}: ${text}`);
-    }
-
-    const ceiling = Math.max(0, Number(budget) || 0);
-    const picked = [];
-    let used = 0;
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-        const cost = entries[i].length + 2;
-        if (picked.length && used + cost > ceiling) break;
-        picked.unshift(entries[i]);
-        used += cost;
-    }
-    return picked.join('\n\n');
-}
-
-/**
- * The entries about one subject - the portrait's missing half. The keyword
- * scan only sees the last messages and many cards opt out of its surface
- * entirely, so the subject's own entry can be absent from the activated
- * lore at draw time however rich it is. Here the NAME decides: every
- * active-book entry keyed, titled or written about the subject goes in -
- * the subject's own entries first, and never cut by the budget.
- *
- * @param {string} subject the character asked for ("Mike", "Anna Astor")
- * @param {Array<{comment?:string, key?:string[], keysecondary?:string[], content?:string, order?:number, disabled?:boolean}>} entries
- * @param {{budget?:number}} [options] `budget` caps the written-about
- *        extras; keyed and titled entries are immune.
- * @returns {Array<{title:string, content:string, rank:number}>}
- */
-export function subjectLore(subject, entries, { budget = 12000 } = {}) {
-    const aliases = subjectAliases(subject);
-    if (!aliases.length || !Array.isArray(entries)) return [];
-
-    const picked = [];
-    for (const entry of entries) {
-        const content = String(entry?.content ?? '').trim();
-        if (!content) continue;
-
-        const keys = [...(entry?.key ?? []), ...(entry?.keysecondary ?? [])];
-        const title = String(entry?.comment ?? '').trim();
-        let rank = -1;
-        if (keys.some(key => mentions(key, aliases))) rank = 0;
-        else if (mentions(title, aliases)) rank = 1;
-        else if (mentions(content, aliases)) rank = 2;
-        if (rank < 0) continue;
-
-        picked.push({ title: title || 'Entry', content, rank, order: Number(entry?.order) || 0, disabled: !!entry?.disabled });
-    }
-
-    // A disabled entry is a draft, never the live file: it joins only when
-    // nothing enabled is the subject's OWN file (keyed or titled for them) -
-    // so a character whose cast entry sits switched off still gets drawn,
-    // and a live file always wins over a draft one.
-    const covered = picked.some(item => !item.disabled && item.rank <= 1);
-    const usable = picked.filter(item => !item.disabled || (!covered && item.rank <= 1));
-    usable.sort((a, b) => a.rank - b.rank || Number(a.disabled) - Number(b.disabled) || b.order - a.order);
-
-    const kept = [];
-    let used = 0;
-    for (const item of usable) {
-        const cost = item.title.length + item.content.length + 2;
-        if (item.rank <= 1 || used + cost <= budget) {
-            kept.push(item);
-            used += cost;
-        }
-    }
-    return kept;
-}
-
-/**
- * The names one subject answers to: the whole name, every word of it, and
- * any quoted nickname inside it ("Michael 'Mike' Johanson" answers to all
- * three). Two letters or more - a one-letter alias matches everything.
- *
- * @param {string} subject
- * @returns {string[]}
- */
-function subjectAliases(subject) {
-    const text = String(subject ?? '').trim();
-    if (!text) return [];
-
-    const aliases = new Set();
-    const add = value => {
-        const word = String(value ?? '').trim();
-        if (word.length >= 2) aliases.add(word);
-    };
-
-    add(text);
-    for (const match of text.matchAll(/['"\u2018\u2019\u201C\u201D]([^'"\u2018\u2019\u201C\u201D]{2,})['"\u2018\u2019\u201C\u201D]/g)) add(match[1]);
-    for (const word of text.split(/[^\p{L}\p{N}]+/u)) add(word);
-
-    return [...aliases];
-}
-
-/** Does this text say any of the subject's names - as whole words? */
-function mentions(text, aliases) {
-    const body = String(text ?? '');
-    if (!body) return false;
-    return aliases.some(alias => {
-        const safe = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return new RegExp(`(^|[^\\p{L}\\p{N}])${safe}(?![\\p{L}\\p{N}])`, 'iu').test(body);
-    });
+export function buildPortraitRequest(input = {}) {
+    return buildContextRequest({ ...input, systemPrompt: PORTRAIT_SYSTEM_PROMPT });
 }
 
 /**

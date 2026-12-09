@@ -7,8 +7,9 @@
  * file only prepares a small WebP and then hands it over.
  */
 
-import { cardFields, castImages, castKey, castLooks, chatMessages, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, promptClean, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait, worldInfoBlocks, worldInfoEntries } from './st.js';
-import { buildPortraitRequest, buildStoryBlock, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord, storyBudget, subjectLore } from './portraitdata.js';
+import { castImages, castKey, castLooks, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait } from './st.js';
+import { buildPortraitRequest, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord } from './portraitdata.js';
+import { storyContext } from './storycontext.js';
 import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
@@ -948,53 +949,14 @@ async function askLook(name, signal) {
 }
 
 /**
- * The request behind the ask: the subject, then the card's fields, the
- * subject's own lore found by name, the world info SillyTavern's own scan
- * activates, and the whole story - the main prompt's own variables, minus
- * the preset and the persona.
+ * The request behind the ask: the story context gathered once
+ * (`storycontext.js` - the subject's own lore found by name, the card, the
+ * activated lore and the whole story) with the look writer's own task on
+ * top. The gathering is shared; only the task is the portrait's.
  */
 async function portraitContext(name) {
-    const fields = cardFields() || {};
-    const messages = chatMessages();
-    const subject = String(name ?? '').trim();
-
-    const worldInfo = await worldInfoBlocks({
-        messages,
-        // The persona stays in the scan surface - the lorebook fires where
-        // it fires in the chat - but never rides the request itself.
-        globalScanData: {
-            personaDescription: String(fields.persona ?? ''),
-            characterDescription: String(fields.description ?? ''),
-            characterPersonality: String(fields.personality ?? ''),
-            characterDepthPrompt: String(fields.charDepthPrompt ?? ''),
-            scenario: String(fields.scenario ?? ''),
-            creatorNotes: String(fields.creatorNotes ?? ''),
-            trigger: 'normal',
-        },
-    });
-
-    const story = await buildStoryBlock(messages, {
-        budget: storyBudget(ctx()?.maxContext),
-        clean: promptClean,
-    });
-
-    // The subject's own lore, found by NAME: the scan above only sees the
-    // last messages and the card opts out of its surface, so the entry a
-    // portrait needs most is the one it is least likely to carry.
-    const about = subjectLore(subject, await worldInfoEntries());
-
-    return buildPortraitRequest({
-        subject,
-        fields: {
-            description: fields.description,
-            personality: fields.personality,
-            scenario: fields.scenario,
-        },
-        subjectLore: about,
-        worldInfo,
-        story,
-        task: settings().portraitPrompt,
-    });
+    const context = await storyContext(name);
+    return buildPortraitRequest({ ...context, task: settings().portraitPrompt });
 }
 
 /**
