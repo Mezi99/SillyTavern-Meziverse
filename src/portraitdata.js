@@ -12,19 +12,7 @@
  */
 
 import { PORTRAIT_FRAME_SCENE, PORTRAIT_GROUNDS, PORTRAIT_STYLE_PRESETS, PORTRAIT_SYSTEM_PROMPT, portraitCutoutFrame } from './prompts.js';
-
-/**
- * The story's share of one portrait request, in characters. The request
- * carries the whole story when it can - a character mentioned only in old
- * turns matters - and drops the oldest turns only when the budget says so.
- *
- * @param {number} [maxContext] the connection's context size in tokens
- * @returns {number}
- */
-export function storyBudget(maxContext) {
-    const tokens = Number(maxContext) || 4096;
-    return Math.min(60000, Math.max(16000, Math.round(tokens * 3)));
-}
+import { buildContextRequest } from './storycontext.js';
 
 /**
  * The size the generator is asked for - a hidden setting the calibration
@@ -42,94 +30,23 @@ export function parsePortraitSize(value) {
 }
 
 /**
- * One request as the LLM sees it: the context wrapped in tags - the card,
- * the lore, the whole story - and the task last, the name asked for there
- * and nowhere else. Empty blocks are dropped outright: an empty tag is
- * just noise to the reader.
+ * The portrait's own request: the story context with the look writer's
+ * task and system prompt attached. A thin dress over
+ * `buildContextRequest` - gathering and wiring are `storycontext.js`'s to
+ * own, document and lend to other agents.
  *
- * @param {{subject?:string, fields?:{description?:string, personality?:string, scenario?:string}, worldInfo?:{before?:string, after?:string}, story?:string, task?:string}} input
+ * @param {{subject?:string, fields?:object, subjectLore?:Array<object>, worldInfo?:object, story?:string, task?:string}} input
  * @returns {{systemPrompt:string, prompt:string}}
  */
-export function buildPortraitRequest({
-    subject = '',
-    fields = {},
-    worldInfo = {},
-    story = '',
-    task = '',
-} = {}) {
-    const name = String(subject ?? '').trim();
-    const lines = ['<context>'];
-
-    const block = (tag, value) => {
-        const text = String(value ?? '').trim();
-        if (!text) return;
-        lines.push(`<${tag}>`);
-        lines.push(text);
-        lines.push(`</${tag}>`);
-    };
-
-    const joined = parts => parts.map(part => String(part ?? '').trim()).filter(Boolean).join('\n\n');
-
-    block('character_card', joined([fields.description, fields.personality, fields.scenario]));
-    block('lore', joined([worldInfo.before, worldInfo.after]));
-    block('chat', story);
-    lines.push('</context>');
-
-    // The task comes last and names its subject - the one question the
-    // long context above must not bury. A hand-edited task that forgot
-    // the macro still gets the name asked for.
-    let tail = String(task ?? '');
-    if (!/\{\{\s*subject\s*\}\}/i.test(tail)) tail += `\n\nThe character to describe: ${name}`;
-    tail = tail.replace(/\{\{\s*subject\s*\}\}/gi, name);
-
-    return {
-        systemPrompt: PORTRAIT_SYSTEM_PROMPT,
-        prompt: `${lines.join('\n')}\n\n${tail}`.trim(),
-    };
+export function buildPortraitRequest(input = {}) {
+    return buildContextRequest({ ...input, systemPrompt: PORTRAIT_SYSTEM_PROMPT });
 }
 
 /**
- * The story as the request's story block: every turn with its speaker's
- * name, cleaned the way the chat cleans it. Whole turns only - the budget
- * drops the oldest, never a slice.
- *
- * @param {Array<{name?:string, mes?:string, is_user?:boolean, is_system?:boolean}>} messages
- * @param {{budget?:number, clean?:Function|null}} [options]
- *        `clean` runs per turn the way the chat does (async is fine).
- * @returns {Promise<string>}
- */
-export async function buildStoryBlock(messages, { budget = storyBudget(), clean = null } = {}) {
-    const entries = [];
-    for (const message of Array.isArray(messages) ? messages : []) {
-        if (!message || typeof message !== 'object' || message.is_system) continue;
-
-        let text = String(message.mes ?? '');
-        if (typeof clean === 'function') {
-            text = String(await clean(text, { isUser: !!message.is_user }) ?? text);
-        }
-        text = text.trim();
-        if (!text) continue;
-
-        const name = String(message.name ?? '').trim() || (message.is_user ? 'User' : 'Narrator');
-        entries.push(`${name}: ${text}`);
-    }
-
-    const ceiling = Math.max(0, Number(budget) || 0);
-    const picked = [];
-    let used = 0;
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-        const cost = entries[i].length + 2;
-        if (picked.length && used + cost > ceiling) break;
-        picked.unshift(entries[i]);
-        used += cost;
-    }
-    return picked.join('\n\n');
-}
-
-/**
- * Reads the LLM's answer: the one appearance line. Fences, wrapping
- * quotes and any leading label ("Look:", "Kika:") are shed; lines join
- * with a space. A runaway answer is cut at the last comma near the cap.
+ * Reads the LLM's answer: the one description. Fences, wrapping quotes
+ * and any leading label ("Look:", "Kika:") are shed; lines join with a
+ * space. A runaway answer is cut at the last sentence end near the cap -
+ * a comma serves when the answer is one long phrase list - never mid-word.
  *
  * @param {string} text the raw answer
  * @returns {{ok:true, look:string}|{ok:false, error:string}}
@@ -149,9 +66,12 @@ export function parsePortraitReply(text) {
     if (/^(["'])[\s\S]*\1$/.test(line)) line = line.slice(1, -1).trim();
     line = line.replace(/[,;]+$/, '');
 
-    if (line.length > 600) {
-        const cut = line.lastIndexOf(',', 600);
-        line = (cut > 200 ? line.slice(0, cut) : line.slice(0, 600)).trim().replace(/[,;]+$/, '');
+    if (line.length > 700) {
+        const head = line.slice(0, 700);
+        const sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('; '));
+        const comma = head.lastIndexOf(', ');
+        const cut = sentence > 250 ? sentence + 1 : comma > 250 ? comma : 700;
+        line = head.slice(0, cut).trim().replace(/[,;]+$/, '');
     }
 
     if (!line) return { ok: false, error: 'the answer came back empty' };
@@ -169,24 +89,36 @@ const PHRASE_STOPWORDS = [
     'hem', 'kilt', 'boots', 'shoes', 'sandals', 'geta', 'zori', 'heels', 'barefoot', 'feet', 'foot',
     'legs', 'thighs', 'knees', 'hip', 'hips',
     'sword at', 'dagger at', 'holster', 'scabbard', 'sheath', 'cane', 'staff', 'bag', 'basket',
-    'standing', 'walking', 'sitting', 'kneeling',
+    // The flavor the look keeps and the picture cannot show: what sits in
+    // the hands and how the body stands - the crop is a bust, and a posed
+    // arm breaks the tight silhouette the cutout keys.
+    'standing', 'stands', 'walking', 'sitting', 'kneeling', 'leaning', 'leans', 'perched',
+    'crouching', 'crouched', 'reclining', 'lying', 'arms crossed', 'arms folded',
+    'hands on hips', 'hand on hip',
+    'holding', 'holds', 'held', 'carry', 'carries', 'carrying', 'carried', 'clutching', 'clutches',
+    'gripping', 'grips', 'grasping', 'wielding',
+    'in his hand', 'in her hand', 'in one hand', 'in their hands',
+    'from his hand', 'from her hand',
+    'around his neck', 'around her neck', 'under his arm', 'under her arm',
+    'at his side', 'at her side', 'slung',
 ];
 
 const STOPWORD_RE = PHRASE_STOPWORDS.map(word => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'));
 
 /**
- * The look line as the image prompt wears it: any comma phrase the model
- * would draw below the waist (or in the hands) is dropped, never the
- * whole line. The saved look stays whole - this is phrasing for the
+ * The look as the image prompt wears it: any clause the model would draw
+ * below the waist, in the hands or in a pose is dropped, never the whole
+ * look. Clauses are comma, semicolon and sentence pieces alike - the look
+ * is free text now. The saved look stays whole - this is phrasing for the
  * picture, not a rewrite of the character. When the filter would leave
- * almost nothing standing, the line comes back untouched.
+ * almost nothing standing, the look comes back untouched.
  *
- * @param {string} look the saved look line
+ * @param {string} look the saved look
  * @returns {string}
  */
 export function portraitPhrasing(look) {
     const text = String(look ?? '').trim();
-    const phrases = text.split(',').map(part => part.trim()).filter(Boolean);
+    const phrases = text.split(/[,;.]+/).map(part => part.trim()).filter(Boolean);
     const kept = phrases.filter(part => !STOPWORD_RE.some(pattern => pattern.test(part)));
     return kept.length >= 3 ? kept.join(', ') : text;
 }

@@ -12,7 +12,6 @@ import {
 } from '../src/prompts.js';
 import {
     buildPortraitRequest,
-    buildStoryBlock,
     compilePortraitPrompt,
     nearestListedStyle,
     parsePortraitReply,
@@ -20,47 +19,13 @@ import {
     portraitGround,
     portraitPhrasing,
     portraitStyleRecord,
-    storyBudget,
 } from '../src/portraitdata.js';
 
-test('the context comes wrapped first and the question comes last', () => {
-    const request = buildPortraitRequest({
-        subject: 'Kika',
-        fields: { description: 'A retired boxer.' },
-        worldInfo: { after: 'The docks are loud.' },
-        story: 'Kika: waves.',
-        task: 'Describe the appearance of {{subject}}.',
-    });
-
-    assert.equal(request.systemPrompt, PORTRAIT_SYSTEM_PROMPT);
+test('the portrait\'s request wears the look writer\'s own words', () => {
+    const request = buildPortraitRequest({ subject: 'Kika', fields: { description: 'A retired boxer.' }, task: 'Describe {{subject}}.' });
+    assert.equal(request.systemPrompt, PORTRAIT_SYSTEM_PROMPT, 'the portrait dresses the shared context with its own system prompt');
     assert.match(request.prompt, /^<context>\n<character_card>\nA retired boxer\.\n<\/character_card>/);
-    assert.match(request.prompt, /<lore>\nThe docks are loud\.\n<\/lore>/);
-    assert.match(request.prompt, /<chat>\nKika: waves\.\n<\/chat>\n<\/context>/);
-    assert.match(request.prompt, /Describe the appearance of Kika\.$/, 'the task closes the request');
-    assert.doesNotMatch(request.prompt, /<subject>/, 'the name is asked for once, in the task');
-});
-
-test('empty blocks are dropped outright', () => {
-    const request = buildPortraitRequest({ subject: 'Kika', task: 'Describe {{subject}}.' });
-    assert.doesNotMatch(request.prompt, /character_card/);
-    assert.doesNotMatch(request.prompt, /<lore>/);
-    assert.doesNotMatch(request.prompt, /<chat>/);
-
-    const card = buildPortraitRequest({ subject: 'Kika', fields: { personality: 'quiet' }, task: 'X' });
-    assert.match(card.prompt, /<character_card>\nquiet\n<\/character_card>/, 'one card field is enough');
-});
-
-test('the task names its subject everywhere it stands', () => {
-    const request = buildPortraitRequest({
-        subject: 'Kika',
-        task: 'Describe {{subject}}. Describe {{ Subject }} only. Never borrow for {{SUBJECT}}.',
-    });
-    assert.doesNotMatch(request.prompt, /\{\{/);
-    assert.equal((request.prompt.match(/Kika/g) || []).length, 3, 'every stand-in becomes the name');
-
-    // A hand-edited task without the macro still asks for the name.
-    const bare = buildPortraitRequest({ subject: 'Kika', task: 'Describe them.' });
-    assert.match(bare.prompt, /The character to describe: Kika$/);
+    assert.match(request.prompt, /Describe Kika\.$/, 'and its own task closes the request');
 });
 
 test('the answer reader takes the one line through fences, quotes and labels', () => {
@@ -82,12 +47,17 @@ test('the answer reader takes the one line through fences, quotes and labels', (
     assert.equal(wrapped.look, 'mid-twenties, slender, dark hair', 'fences, label, quotes and line joins all shed');
 });
 
-test('a runaway answer is cut at the last comma near the cap', () => {
-    const long = Array.from({ length: 40 }, (_, i) => `phrase number ${i}`).join(', ');
-    const answer = parsePortraitReply(long);
+test('a runaway answer is cut at a boundary near the cap', () => {
+    const phrases = Array.from({ length: 40 }, (_, i) => `phrase number ${i}`).join(', ');
+    const answer = parsePortraitReply(phrases);
     assert.equal(answer.ok, true);
-    assert.ok(answer.look.length <= 600, 'the cap holds');
-    assert.doesNotMatch(answer.look, /,\s*$/, 'cut at a comma, never mid-phrase');
+    assert.ok(answer.look.length <= 700, 'the cap holds');
+    assert.doesNotMatch(answer.look, /,\s*$/, 'a phrase list cuts at a comma, never mid-phrase');
+
+    const prose = Array.from({ length: 12 }, (_, i) => `Sentence number ${i} carries detail about the face and the hair`).join('. ');
+    const cut = parsePortraitReply(prose);
+    assert.ok(cut.look.length <= 700, 'the cap holds for prose too');
+    assert.match(cut.look, /\.$/, 'prose cuts at a sentence end');
 });
 
 test('an empty answer is refused with a reason', () => {
@@ -143,6 +113,21 @@ test('the phrase guard drops below-the-waist phrases and never the line', () => 
     assert.equal(portraitPhrasing(allMatch), allMatch, 'when almost nothing would remain, the line is kept whole');
 });
 
+test('the look keeps its flavor and the picture sheds it', () => {
+    // Free text now: sentences and held objects ride the SAVED look and
+    // bow out of the image prompt - a posed arm breaks the bust crop and
+    // the tight silhouette the key needs.
+    const flavor = 'Tall and lanky with a wide grinning face. Short tousled sandy hair, freckled nose. Wearing a team hoodie with the sleeves pushed up, holding a red plastic cup. Goofy golden-retriever energy.';
+    assert.equal(
+        portraitPhrasing(flavor),
+        'Tall and lanky with a wide grinning face, Short tousled sandy hair, freckled nose, Wearing a team hoodie with the sleeves pushed up, Goofy golden-retriever energy',
+        'the cup and its hands bow out; the face, the hair, the hoodie and the energy stay',
+    );
+
+    const posed = 'lean, dark hair, dark eyes, black jacket, leaning against a wall with arms crossed, dry wit';
+    assert.doesNotMatch(portraitPhrasing(posed), /leaning|arms crossed/, 'pose words are picture-side only');
+});
+
 test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
     const ids = PORTRAIT_STYLE_PRESETS.map(item => item.id);
     assert.equal(new Set(ids).size, PORTRAIT_STYLE_PRESETS.length, 'the ids are their own');
@@ -164,8 +149,10 @@ test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
     assert.equal(PORTRAIT_STYLE_PRESETS.find(item => item.id === 'realistic').cutout, false, 'and the realistic gradient grounds with them');
 
     assert.match(DEFAULT_PORTRAIT_PROMPT, /\{\{subject\}\}/);
-    assert.match(DEFAULT_PORTRAIT_PROMPT, /never borrow/);
-    assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist only/, 'the crop is the task, not an afterthought');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /Describe \{\{subject\}\} only/);
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /invent it logically/, 'a minor character is invented logically, never left as a hole');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /assume from <context>/, 'an inexact age is assumed from the story');
+    assert.match(DEFAULT_PORTRAIT_PROMPT, /collar to the waist/, 'the crop is the task, not an afterthought');
     assert.match(DEFAULT_PORTRAIT_PROMPT, /Never describe anything below the waist/);
     assert.match(DEFAULT_PORTRAIT_NEGATIVE, /full body/);
     assert.match(DEFAULT_PORTRAIT_NEGATIVE, /wide shot/);
@@ -189,38 +176,6 @@ test('the style record answers for hands with a plain fallback', () => {
     const custom = portraitStyleRecord('My own ink.');
     assert.equal(custom.scene, '', 'a hand style brings no ground of its own');
     assert.equal(custom.cutoutTolerance, 45);
-});
-
-test('the story block keeps whole turns and drops the oldest under budget', async () => {
-    const messages = [
-        { name: 'Mara', mes: 'Mara steps in.' },
-        { name: 'You', mes: 'Hello there.', is_user: true },
-        { is_system: true, mes: 'hidden scaffolding' },
-        { name: 'Mara', mes: 'Mara waves, her green eyes bright.' },
-    ];
-
-    const whole = await buildStoryBlock(messages, { budget: 10000 });
-    assert.equal(whole, [
-        'Mara: Mara steps in.',
-        'You: Hello there.',
-        'Mara: Mara waves, her green eyes bright.',
-    ].join('\n\n'), 'the system turn never rides along');
-
-    const trimmed = await buildStoryBlock(messages, { budget: 60 });
-    assert.match(trimmed, /Mara waves/, 'the newest turn always speaks');
-    assert.doesNotMatch(trimmed, /steps in/, 'the oldest turns bow out whole');
-
-    const cleaned = await buildStoryBlock([{ name: 'A', mes: 'raw' }], {
-        budget: 1000,
-        clean: async text => text.toUpperCase(),
-    });
-    assert.equal(cleaned, 'A: RAW', 'the chat cleaner runs per turn');
-});
-
-test('the story budget carries as much story as the connection can hold', () => {
-    assert.equal(storyBudget(undefined), 16000, 'a floor for the quiet connection');
-    assert.equal(storyBudget(8192), 24576, 'grows with the context');
-    assert.equal(storyBudget(1000000), 60000, 'and never runs away');
 });
 
 test('the hidden size knob parses WIDTHxHEIGHT and falls back kindly', () => {

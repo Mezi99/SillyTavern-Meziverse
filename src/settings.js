@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, PRIOR_DEFAULT_PORTRAIT_PROMPTS, PRIOR_DEFAULT_PORTRAIT_NEGATIVE, PRIOR_PORTRAIT_STYLE_PRESETS, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -240,33 +240,10 @@ export function settings() {
         store.meziverse.dialogueFaces = 'immersiveA';
     }
 
-    // The portrait maker's task changed shape more than once (one line
-    // in, one line out; then upper body only). A stored copy of any
-    // superseded default follows the newest one; a task the user wrote is
-    // theirs and never touched.
-    if (PRIOR_DEFAULT_PORTRAIT_PROMPTS.includes(store.meziverse.portraitPrompt)) {
-        store.meziverse.portraitPrompt = DEFAULT_PORTRAIT_PROMPT;
-    }
-
-    // The negative grew the crop's own vocabulary the same way.
-    if (store.meziverse.portraitNegative === PRIOR_DEFAULT_PORTRAIT_NEGATIVE) {
-        store.meziverse.portraitNegative = DEFAULT_PORTRAIT_NEGATIVE;
-    }
-
     // The matrix's less tall canvas amputated hands at the crop; the exact
     // 3:5 poster canvas stands again.
     if (store.meziverse.portraitSize === '896x1152') {
         store.meziverse.portraitSize = '768x1280';
-    }
-
-    // Every style now requests the flat white backdrop the cutout keys
-    // on; a stored copy of a superseded preset follows its new text. A
-    // style the user wrote is theirs and never touched.
-    for (const prior of PRIOR_PORTRAIT_STYLE_PRESETS) {
-        if (store.meziverse.portraitStyle !== prior.text) continue;
-        const fresh = PORTRAIT_STYLE_PRESETS.find(pick => pick.id === prior.to);
-        if (fresh) store.meziverse.portraitStyle = fresh.text;
-        break;
     }
 
     return store.meziverse;

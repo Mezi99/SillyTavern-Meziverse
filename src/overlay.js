@@ -47,7 +47,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-const VERSION = '2.16.0';
+const VERSION = '2.16.1';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
