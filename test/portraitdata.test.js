@@ -91,6 +91,20 @@ test('the prompt reads style, look, frame - and the frame is last', () => {
     assert.equal((twice.match(/Gritty manga ink/g) || []).length, 1, 'the style rides once');
 });
 
+test('the ground colour is the caller\'s to choose', () => {
+    const style = 'Gritty manga ink: sketchy black linework.';
+    const forced = compilePortraitPrompt('young woman, long dark hair', style, {
+        cutout: true,
+        ground: 'neutral medium gray',
+    });
+    assert.ok(forced.endsWith(portraitCutoutFrame('neutral medium gray')), 'the override grounds the frame');
+    assert.doesNotMatch(forced, /pale mint green/, 'the chroma pick stands down entirely');
+
+    // An empty override keeps the look-aware pick on the throne.
+    const auto = compilePortraitPrompt('woman, green eyes', style, { cutout: true, ground: '' });
+    assert.ok(auto.endsWith(portraitCutoutFrame('soft magenta')), 'green eyes keep green off the table');
+});
+
 test('the ground is chosen against the look', () => {
     assert.equal(portraitGround('young woman, white apron dress, pink paw prints'), 'pale mint green', 'white cloth wants a ground it cannot be');
     assert.equal(portraitGround('woman with green eyes, freckles'), 'soft magenta', 'the eyes keep the green off the table');

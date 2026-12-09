@@ -880,7 +880,7 @@ async function drawPortrait(name, { fresh = false } = {}) {
         const size = parsePortraitSize(settings().portraitSize);
         const record = portraitStyleRecord(settings().portraitStyle);
         const drawn = await imagine({
-            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout, scene: record.scene }),
+            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout, scene: record.scene, ground: settings().portraitGround }),
             negative: [settings().portraitNegative, cutout ? PORTRAIT_NEGATIVE_CUTOUT : '']
                 .filter(Boolean).join(', '),
             width: size.width,
