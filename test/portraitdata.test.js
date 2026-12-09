@@ -91,6 +91,20 @@ test('the prompt reads style, look, frame - and the frame is last', () => {
     assert.equal((twice.match(/Gritty manga ink/g) || []).length, 1, 'the style rides once');
 });
 
+test('the ground colour is the caller\'s to choose', () => {
+    const style = 'Gritty manga ink: sketchy black linework.';
+    const forced = compilePortraitPrompt('young woman, long dark hair', style, {
+        cutout: true,
+        ground: 'neutral medium gray',
+    });
+    assert.ok(forced.endsWith(portraitCutoutFrame('neutral medium gray')), 'the override grounds the frame');
+    assert.doesNotMatch(forced, /pale mint green/, 'the chroma pick stands down entirely');
+
+    // An empty override keeps the look-aware pick on the throne.
+    const auto = compilePortraitPrompt('woman, green eyes', style, { cutout: true, ground: '' });
+    assert.ok(auto.endsWith(portraitCutoutFrame('soft magenta')), 'green eyes keep green off the table');
+});
+
 test('the ground is chosen against the look', () => {
     assert.equal(portraitGround('young woman, white apron dress, pink paw prints'), 'pale mint green', 'white cloth wants a ground it cannot be');
     assert.equal(portraitGround('woman with green eyes, freckles'), 'soft magenta', 'the eyes keep the green off the table');
@@ -128,7 +142,7 @@ test('the look keeps its flavor and the picture sheds it', () => {
     assert.doesNotMatch(portraitPhrasing(posed), /leaning|arms crossed/, 'pose words are picture-side only');
 });
 
-test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
+test('the wardrobe is small and plain - the frame owns the rest', () => {
     const ids = PORTRAIT_STYLE_PRESETS.map(item => item.id);
     assert.equal(new Set(ids).size, PORTRAIT_STYLE_PRESETS.length, 'the ids are their own');
     assert.ok(PORTRAIT_STYLE_PRESETS.length >= 15, 'the wardrobe is stocked');
@@ -136,11 +150,7 @@ test('the wardrobe is small, plain and keyed - the frame owns the rest', () => {
     for (const item of PORTRAIT_STYLE_PRESETS) {
         assert.ok(item.scene, `${item.name} knows its scene ground`);
         assert.doesNotMatch(item.text, /waist-up|Character:|background|backdrop/i, `${item.name} is medium and palette only`);
-        if (item.cutout) {
-            assert.ok(item.cutoutTolerance >= 20 && item.cutoutTolerance <= 70, `${item.name} keys at a sane tolerance`);
-        } else {
-            assert.equal(item.cutoutTolerance, null, `${item.name} never cuts out`);
-        }
+        assert.equal(typeof item.cutout, 'boolean', `${item.name} knows its shelf`);
     }
     assert.ok(PORTRAIT_STYLE_PRESETS.some(item => item.text === DEFAULT_PORTRAIT_STYLE));
     assert.ok(PORTRAIT_STYLE_PRESETS.filter(item => item.cutout).length >= 8, 'the cutout shelf is the bigger half');
@@ -175,7 +185,7 @@ test('the style record answers for hands with a plain fallback', () => {
 
     const custom = portraitStyleRecord('My own ink.');
     assert.equal(custom.scene, '', 'a hand style brings no ground of its own');
-    assert.equal(custom.cutoutTolerance, 45);
+    assert.equal(custom.cutout, true, 'a hand style still cuts out');
 });
 
 test('the hidden size knob parses WIDTHxHEIGHT and falls back kindly', () => {

@@ -133,7 +133,7 @@ export function portraitStyleRecord(styleText, presets = PORTRAIT_STYLE_PRESETS)
     const text = String(styleText ?? '').trim();
     const record = presets.find(item => item.text.trim() === text);
     if (record) return record;
-    return { id: '', name: 'Custom', text, cutout: true, cutoutTolerance: 45, scene: '' };
+    return { id: '', name: 'Custom', text, cutout: true, scene: '' };
 }
 
 /**
@@ -174,17 +174,18 @@ export function portraitGround(look) {
  * The final image prompt, in the order the model weighs best: the style's
  * medium, then the look, then the frame clause LAST - framing and
  * backdrop belong to the closing words. The cutout frame demands the flat
- * white ground the key eats; the scene frame leaves the ground to the
- * style's own backdrop words.
+ * ground the key eats - the caller's `ground` when given, the look-aware
+ * chroma pick otherwise; the scene frame leaves the ground to the style's
+ * own backdrop words.
  *
  * @param {string} look the saved look line (or the edited one)
  * @param {string} style the user's style (settings.portraitStyle)
- * @param {{cutout?:boolean, scene?:string}} [options]
+ * @param {{cutout?:boolean, scene?:string, ground?:string}} [options]
  *        `cutout` picks the frame; `scene` is the style's backdrop clause
- *        for scene mode.
+ *        for scene mode; `ground` overrides the frame's ground colour.
  * @returns {string}
  */
-export function compilePortraitPrompt(look, style = '', { cutout = true, scene = '' } = {}) {
+export function compilePortraitPrompt(look, style = '', { cutout = true, scene = '', ground = '' } = {}) {
     const prefix = String(style ?? '').trim().replace(/[.\s]+$/, '');
     const line = portraitPhrasing(look).replace(/[.\s]+$/, '');
 
@@ -197,7 +198,7 @@ export function compilePortraitPrompt(look, style = '', { cutout = true, scene =
     const body = lead && !line.toLowerCase().startsWith(bare) ? `${lead} ${line}` : line;
 
     const frame = cutout
-        ? portraitCutoutFrame(portraitGround(String(look ?? '')))
+        ? portraitCutoutFrame(String(ground ?? '').trim() || portraitGround(String(look ?? '')))
         : [PORTRAIT_FRAME_SCENE, String(scene ?? '').trim()].filter(Boolean).join(' ');
 
     return body ? `${body}. ${frame}` : frame;

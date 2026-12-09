@@ -68,6 +68,12 @@ const DEFAULTS = {
     // beautifully and then the cover crop took hands off at the sides.
     keepRawPortraits: true,
     portraitSize: '768x1280',
+    // The cutout ground colour: the flat colour the picture is drawn on.
+    // Charcoal by default - the AI matte's soft ring then reads as a
+    // natural dark rim, like lineart. A name overrides it; empty returns
+    // to the look-aware chroma pick. A hidden knob like portraitSize -
+    // per-style grounds are its natural next step.
+    portraitGround: 'dark charcoal gray',
     // Weather effects on the background stage: the scene tag's weatherTag
     // names the state, locationTag gates it to outdoors, and the free-text
     // weather's tone words tune its strength. Off leaves the scene still.

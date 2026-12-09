@@ -1,5 +1,18 @@
 # Meziverse — version log
 
+## 2.16.2 - 2026-12-09
+
+The cutout changes engine: a bundled AI matte (MODNet, quantized) replaces the hand-rolled colour key, the ground turns charcoal so any residual halo reads as lineart, and the whole model+runtime ships inside the extension - no CDN, no download, no fallback machinery.
+
+### The bundled AI cutout
+- MODNet's soft alpha matte (trimap-free portrait matting, © Zhanghan Ke et al., Apache-2.0) now cuts the drawn backdrop: the quantized ONNX model (`models/modnet/`, 6.3 MB) and the complete runtime (`vendor/`: transformers.js + onnxruntime-web, 15 MB) ship with the extension. The cutout works the moment it is installed, offline included. Credits ride the README.
+- The matte lands as the picture's own alpha - soft, never hardened - so hair and lace keep their feathered edges. Sizes and encoding are untouched: source aspect kept, longest edge capped, one small WebP, encoded once.
+- The ground colour became a setting (`portraitGround`), and its default is **charcoal** (`dark charcoal gray`): the frame clause compiles the flat ground from it, and the soft ring's residual colour then reads as a natural dark rim. Empty returns to the old look-aware chroma pick; per-style grounds are the natural next step.
+- If the matte cannot run (broken install), the portrait ships whole with a notice - there is NO fallback code by design. The key cutout that served v2.16.0-2.16.1 (border key, seam rules, ink walls, pocket pass, per-style tolerances) is retired from the code and parked locally as the prior solution - it still beat the AI on a few specific draws and may return improved someday.
+
+### Housekeeping
+- The `cutoutTolerance` plumbing leaves the style records and the draw path with the key it tuned. The wardrobe keeps `{id, name, text, cutout, scene}`; the scene/cutout shelves and every style text are unchanged.
+
 ## 2.16.1 - 2026-12-09
 
 The look writer stops guessing: the request now carries the lore about the character asked for - found by NAME, not by whatever the keyword scan happened to fire - and the task is the user's own hand-tuned line: one line of comma phrases where anything unstated is invented logically from the context.

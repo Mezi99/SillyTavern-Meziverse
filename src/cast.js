@@ -10,6 +10,7 @@
 import { castImages, castKey, castLooks, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait } from './st.js';
 import { buildPortraitRequest, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord } from './portraitdata.js';
 import { storyContext } from './storycontext.js';
+import { softMatte } from './segment.js';
 import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
@@ -880,7 +881,7 @@ async function drawPortrait(name, { fresh = false } = {}) {
         const size = parsePortraitSize(settings().portraitSize);
         const record = portraitStyleRecord(settings().portraitStyle);
         const drawn = await imagine({
-            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout, scene: record.scene }),
+            prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout, scene: record.scene, ground: settings().portraitGround }),
             negative: [settings().portraitNegative, cutout ? PORTRAIT_NEGATIVE_CUTOUT : '']
                 .filter(Boolean).join(', '),
             width: size.width,
@@ -897,7 +898,7 @@ async function drawPortrait(name, { fresh = false } = {}) {
             return;
         }
 
-        const path = await filePortrait(drawn.path, name, record);
+        const path = await filePortrait(drawn.path, name);
         if (controller.signal.aborted) return;
         if (currentChatId() !== chat) {
             notify('The chat changed before the portrait was added.', 'warning');
@@ -965,15 +966,15 @@ async function portraitContext(name) {
  * poster when the generator answered with the wrong aspect, and filed
  * under `Meziverse/Chat Characters` with their own timestamped name.
  */
-async function filePortrait(source, name, record = null) {
+async function filePortrait(source, name) {
     const response = await fetch(imageSource(source));
     if (!response.ok) throw new Error(`the drawn portrait could not be read (${response.status})`);
 
     const blob = await response.blob();
 
     // The debug period's raw copy: the unprocessed drawing beside its
-    // cutout, byte-for-byte as the generator left it - a key tolerance
-    // cannot be tuned without the samples.
+    // cutout, byte-for-byte as the generator left it - the samples every
+    // future tuning would need.
     if (settings().keepRawPortraits) {
         const raw = await blobToBase64(blob);
         await uploadChatPortrait({
@@ -983,10 +984,15 @@ async function filePortrait(source, name, record = null) {
         });
     }
 
-    const prepared = await preparePortrait(blob, {
-        cutout: cutoutOn(),
-        tolerance: record?.cutoutTolerance ?? undefined,
-    });
+    // The cutout: MODNet's soft matte, bundled with the extension. When
+    // it cannot run, the portrait ships whole and the user hears why.
+    let matte = null;
+    if (cutoutOn()) {
+        matte = await softMatte(blob);
+        if (!matte) notify('The AI cutout could not run - the portrait keeps its background.', 'warning');
+    }
+
+    const prepared = await preparePortrait(blob, { matte });
     return uploadChatPortrait({
         image: prepared.image,
         format: prepared.format,
