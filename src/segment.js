@@ -33,7 +33,7 @@ async function loadPipeline() {
                 tf.env.backends.onnx.wasm.wasmPaths = VENDOR;
                 tf.env.backends.onnx.wasm.numThreads = 1;
             } catch { /* older builds read defaults - fine */ }
-            return tf.pipeline('background-removal', MODEL_PATH, { device: 'wasm', dtype: 'quantized' });
+            return tf.pipeline('background-removal', MODEL_PATH, { device: 'wasm', dtype: 'q8' });
         })();
         pipeline.catch(() => { pipeline = null; });
     }
