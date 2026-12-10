@@ -11,6 +11,7 @@ import { castImages, castKey, castLooks, currentChatId, ctx, imageSource, imagin
 import { buildPortraitRequest, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord } from './portraitdata.js';
 import { storyContext } from './storycontext.js';
 import { softMatte } from './segment.js';
+import { drawSize } from './imagesize.js';
 import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
 import { hueOf, initials } from './scene.js';
@@ -878,7 +879,9 @@ async function drawPortrait(name, { fresh = false } = {}) {
         }
 
         const cutout = cutoutOn();
-        const size = parsePortraitSize(settings().portraitSize);
+        // The canvas the CURRENT model actually makes: Chroma and friends
+        // reject sizes outside their list (a portrait that fails to draw).
+        const size = await drawSize(parsePortraitSize(settings().portraitSize));
         const record = portraitStyleRecord(settings().portraitStyle);
         const drawn = await imagine({
             prompt: compilePortraitPrompt(phrasing, settings().portraitStyle, { cutout, scene: record.scene, ground: settings().portraitGround }),
