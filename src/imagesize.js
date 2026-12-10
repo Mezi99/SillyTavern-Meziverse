@@ -53,6 +53,22 @@ export function snapResolution(entries, { width, height } = {}) {
 }
 
 /**
+ * The models that refuse a negative prompt outright - a request quirk,
+ * not a preference: Chroma 400s on ANY negative content ("Chroma no
+ * longer supports seed, negative prompt, LoRA, scheduler, strength,
+ * input images, or resolutions that require upscaling"), so its draws
+ * must go without one. SillyTavern's generator merges the global
+ * negative into every request, so the caller blanks it around the call.
+ * This little table grows when the per-model tuning round arrives.
+ *
+ * @param {string} model the image settings' model value
+ * @returns {boolean}
+ */
+export function modelBansNegatives(model) {
+    return String(model ?? '').toLowerCase().includes('chroma');
+}
+
+/**
  * The listing entry for one model - exact id first, then loose names.
  *
  * @param {Array<{id?:string, name?:string}>|null} entries

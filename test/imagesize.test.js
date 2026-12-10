@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { matchModel, snapResolution } from '../src/imagesize.js';
+import { matchModel, modelBansNegatives, snapResolution } from '../src/imagesize.js';
 
 test('a strict model gets the portrait entry it actually makes', () => {
     const chroma = ['1024x1024', '1536x1024', '1024x1536', '512x512', '768x1024', '576x1024', '1024x768', '1024x576'];
@@ -40,4 +40,12 @@ test('the model is matched the way the settings spell it', () => {
     assert.equal(matchModel(entries, 'gpt-image-2.5'), entries[2], 'a slashed id answers to its middle');
     assert.equal(matchModel(entries, 'nonesuch'), null);
     assert.equal(matchModel(entries, ''), null);
+});
+
+test('a model that refuses negatives is known by name', () => {
+    assert.equal(modelBansNegatives('chroma'), true, 'Chroma 400s on any negative content');
+    assert.equal(modelBansNegatives('Chroma'), true);
+    assert.equal(modelBansNegatives('z-image-turbo'), false);
+    assert.equal(modelBansNegatives(''), false);
+    assert.equal(modelBansNegatives(null), false);
 });
