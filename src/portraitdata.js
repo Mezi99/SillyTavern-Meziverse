@@ -133,7 +133,7 @@ export function portraitStyleRecord(styleText, presets = PORTRAIT_STYLE_PRESETS)
     const text = String(styleText ?? '').trim();
     const record = presets.find(item => item.text.trim() === text);
     if (record) return record;
-    return { id: '', name: 'Custom', text, cutout: true, scene: '' };
+    return { id: '', name: 'Custom', text, cutout: true, cutoutTolerance: 45, scene: '' };
 }
 
 /**

@@ -1,5 +1,19 @@
 # Meziverse — version log
 
+## 2.16.3 - 2026-12-10
+
+The key cutout returns. The bundled AI matte of 2.16.2 is parked with its findings: three lab rounds, nine engines, and no robust winner — while a 40MB model+runtime bundle is no trade for a spice feature. What the lab DID find are two real request bugs, fixed for good.
+
+### The cutout: back to the key
+- The hand-rolled key machinery is again the one shipped cutout — `borderKey`, `keyOutBackdrop` (tight fill, seam rules, ink walls, bottom-no-seed), `clearPockets` (hue-keyed pocket pass), per-style `cutoutTolerance` — canvas work only: no model, no runtime, no download, nothing for a user who uploads their own avatars to fetch. The lab archive keeps every engine, every analysis and the findings; MODNet FP32 may return later as an opt-in alternative (it beat the key in places and lost in others — never robustly enough to carry as the only way).
+
+### The draw's manners (kept from the lab round)
+- The draw now asks for a size its model actually makes: models publish resolution lists and some refuse anything else — Chroma rejected 768x1280 outright, which is why it "never worked". The canvas snaps to the nearest published entry (the poster's 3:5 aspect first, taller entries winning ties so the cover crop trims the bottom, never the top); unknown or symbolic-only models are left alone.
+- A model that refuses a negative prompt gets none. Chroma 400s on ANY negative content ("Chroma no longer supports seed, negative prompt, LoRA, scheduler, strength, input images, or resolutions that require upscaling") — and SillyTavern merges the global negative into every request (its bug; an empty arg cannot remove it). Until ST fixes that, banned models draw with the negative blanked around the call and restored after. Both manners serve background draws too.
+
+### Housekeeping
+- The cutout ground stays a hidden setting (`portraitGround`, charcoal by default — the flat ground the frame asks for, and the ring any key leaves behind reads dark).
+
 ## 2.16.2 - 2026-12-09
 
 The cutout changes engine: a bundled AI matte (MODNet, quantized) replaces the hand-rolled colour key, the ground turns charcoal so any residual halo reads as lineart, and the whole model+runtime ships inside the extension - no CDN, no download, no fallback machinery.

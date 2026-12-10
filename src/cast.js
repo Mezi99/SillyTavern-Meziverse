@@ -10,7 +10,6 @@
 import { castImages, castKey, castLooks, currentChatId, ctx, imageSource, imagine, imageGenerationStatus, removeCastImage, say, setCastImage, setCastLook, uploadChatPortrait } from './st.js';
 import { buildPortraitRequest, compilePortraitPrompt, parsePortraitReply, parsePortraitSize, portraitStyleRecord } from './portraitdata.js';
 import { storyContext } from './storycontext.js';
-import { softMatte } from './segment.js';
 import { drawSize } from './imagesize.js';
 import { PORTRAIT_NEGATIVE_CUTOUT } from './prompts.js';
 import { generateOn } from './connections.js';
@@ -901,7 +900,7 @@ async function drawPortrait(name, { fresh = false } = {}) {
             return;
         }
 
-        const path = await filePortrait(drawn.path, name);
+        const path = await filePortrait(drawn.path, name, record);
         if (controller.signal.aborted) return;
         if (currentChatId() !== chat) {
             notify('The chat changed before the portrait was added.', 'warning');
@@ -969,7 +968,7 @@ async function portraitContext(name) {
  * poster when the generator answered with the wrong aspect, and filed
  * under `Meziverse/Chat Characters` with their own timestamped name.
  */
-async function filePortrait(source, name) {
+async function filePortrait(source, name, record = null) {
     const response = await fetch(imageSource(source));
     if (!response.ok) throw new Error(`the drawn portrait could not be read (${response.status})`);
 
@@ -987,15 +986,11 @@ async function filePortrait(source, name) {
         });
     }
 
-    // The cutout: MODNet's soft matte, bundled with the extension. When
-    // it cannot run, the portrait ships whole and the user hears why.
-    let matte = null;
-    if (cutoutOn()) {
-        matte = await softMatte(blob);
-        if (!matte) notify('The AI cutout could not run - the portrait keeps its background.', 'warning');
-    }
-
-    const prepared = await preparePortrait(blob, { matte });
+    // The cutout: the key machinery on its own - no downloads, no packs.
+    const prepared = await preparePortrait(blob, {
+        cutout: cutoutOn(),
+        tolerance: record?.cutoutTolerance ?? undefined,
+    });
     return uploadChatPortrait({
         image: prepared.image,
         format: prepared.format,
