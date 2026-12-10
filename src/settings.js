@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -74,6 +74,12 @@ const DEFAULTS = {
     // to the look-aware chroma pick. A hidden knob like portraitSize -
     // per-style grounds are its natural next step.
     portraitGround: 'dark charcoal gray',
+    // The frame's framing words - the crop, the anchor, the facing - the
+    // part the owner tunes by hand under the avatar debug prompts. The
+    // ground sentence stays with the code (it follows portraitGround).
+    // Interim default: hips-cropped and bottom-anchored; the owner's
+    // final wording replaces it when ready.
+    portraitFrame: DEFAULT_PORTRAIT_FRAME,
     // Weather effects on the background stage: the scene tag's weatherTag
     // names the state, locationTag gates it to outdoors, and the free-text
     // weather's tone words tune its strength. Off leaves the scene still.

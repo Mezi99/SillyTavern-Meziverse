@@ -247,16 +247,21 @@ Example:
 Human male, 18-year-old tall powerfully built male, bulkier and more imposing than average, dark blonde hair, intense piercing hazel eyes, short trimmed beard, heavy brow, brooding stoic expression, strong jaw, hairy forearms, wearing a plain grey t-shirt stretched across a thick muscular chest and heavy shoulders, intimidating masculine presence.`;
 
 /**
- * The frame clauses - code-owned, not a setting, and always LAST in the
- * prompt: models weigh the closing words hardest, so framing and backdrop
- * live here and nowhere else. The cutout frame names its GROUND - a
- * chroma colour chosen against the look, because white garments defeat a
- * white ground (the matrix proved it) and white on mint is a distance no
- * flood can mistake. The scene frame leaves the ground to the style's own
- * backdrop words.
+ * The frame clauses - framing and backdrop, and always LAST in the
+ * prompt: models weigh the closing words hardest. The FRAMING words are
+ * the user's to tune (`settings.portraitFrame`, editable under the
+ * avatar debug prompts - the interim default crops at the hips,
+ * bottom-anchored, and the owner tunes the final wording). The cutout
+ * frame adds the GROUND - a flat chroma colour chosen against the look,
+ * because white garments defeat a white ground (the matrix proved it)
+ * and a dark ground leaves any cut ring reading as lineart. The scene
+ * frame leaves the ground to the style's own backdrop words.
  */
-export function portraitCutoutFrame(ground) {
-    return `Bust portrait of a single character, upper body only, cropped at the waist, nothing below the waist, centered, facing the viewer, arms relaxed close to the body. Plain flat ${ground} background, even flat lighting, no shadows, no gradient, no floor, no props, no other objects.`;
+export const DEFAULT_PORTRAIT_FRAME = 'Bust portrait of a single character, upper body only, cropped at the hips, nothing below the hips, figure anchored to the bottom edge, centered horizontally, facing the viewer, arms relaxed close to the body.';
+
+export function portraitCutoutFrame(frame, ground) {
+    const framing = String(frame ?? '').trim() || DEFAULT_PORTRAIT_FRAME;
+    return `${framing} Plain flat ${ground} background, even flat lighting, no shadows, no gradient, no floor, no props, no other objects.`;
 }
 
 /**
@@ -272,8 +277,6 @@ export const PORTRAIT_GROUNDS = [
     { name: 'warm sandy orange', avoid: /\b(orange|amber|tan|sand|copper|bronze)\b/i },
     { name: 'soft violet', avoid: /\b(purple|violet|lavender|lilac|plum|mauve)\b/i },
 ];
-
-export const PORTRAIT_FRAME_SCENE = 'Bust portrait of a single character, upper body only, cropped at the waist, nothing below the waist, centered, facing the viewer, arms relaxed close to the body.';
 
 /**
  * The avatar styles, the picture's wardrobe - code-owned like the

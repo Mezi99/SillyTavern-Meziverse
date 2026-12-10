@@ -1,5 +1,15 @@
 # Meziverse — version log
 
+## 2.16.4 - 2026-12-10
+
+The frame becomes yours to tune, its default stops amputating the figure's bottom, and typed prompt text can no longer be lost to a reload.
+
+### The frame, tunable
+- The framing words (crop, anchor, facing, arms) moved from hard-coded clause to hidden setting: **`portraitFrame`**, editable under the avatar debug prompts with a Restore-default. The flat ground sentence stays composed by the code from `portraitGround`. The interim default crops **at the hips, nothing below the hips, figure anchored to the bottom edge, centered horizontally** — the old "cropped at the waist, centered" left dead space under the waistline that became transparency after the cut. The owner tunes the final default by hand and it lands when ready.
+
+### Typed text survives
+- The style and negative fields saved only on blur (`change`) — type your custom text and reload without clicking elsewhere and it was gone. All the prompt fields (style, negative, task, frame) now save on every keystroke, matching the rule: a preset pick brings the preset's text, custom text stays exactly as last typed.
+
 ## 2.16.3 - 2026-12-10
 
 The key cutout returns. The bundled AI matte of 2.16.2 is parked with its findings: three lab rounds, nine engines, and no robust winner — while a 40MB model+runtime bundle is no trade for a spice feature. What the lab DID find are two real request bugs, fixed for good.

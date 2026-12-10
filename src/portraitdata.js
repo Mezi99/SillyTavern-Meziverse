@@ -11,7 +11,7 @@
  * Library's appearance tab will read it when that day comes.
  */
 
-import { PORTRAIT_FRAME_SCENE, PORTRAIT_GROUNDS, PORTRAIT_STYLE_PRESETS, PORTRAIT_SYSTEM_PROMPT, portraitCutoutFrame } from './prompts.js';
+import { DEFAULT_PORTRAIT_FRAME, PORTRAIT_GROUNDS, PORTRAIT_STYLE_PRESETS, PORTRAIT_SYSTEM_PROMPT, portraitCutoutFrame } from './prompts.js';
 import { buildContextRequest } from './storycontext.js';
 
 /**
@@ -173,19 +173,21 @@ export function portraitGround(look) {
 /**
  * The final image prompt, in the order the model weighs best: the style's
  * medium, then the look, then the frame clause LAST - framing and
- * backdrop belong to the closing words. The cutout frame demands the flat
- * ground the key eats - the caller's `ground` when given, the look-aware
- * chroma pick otherwise; the scene frame leaves the ground to the style's
- * own backdrop words.
+ * backdrop belong to the closing words. The framing words are the
+ * caller's (`frame`, the user's tunable - hips-cropped and bottom-
+ * anchored by default); the cutout frame adds the flat ground - the
+ * caller's `ground` when given, the look-aware chroma pick otherwise;
+ * the scene frame leaves the ground to the style's own backdrop words.
  *
  * @param {string} look the saved look line (or the edited one)
  * @param {string} style the user's style (settings.portraitStyle)
- * @param {{cutout?:boolean, scene?:string, ground?:string}} [options]
+ * @param {{cutout?:boolean, scene?:string, ground?:string, frame?:string}} [options]
  *        `cutout` picks the frame; `scene` is the style's backdrop clause
- *        for scene mode; `ground` overrides the frame's ground colour.
+ *        for scene mode; `ground` overrides the frame's ground colour;
+ *        `frame` overrides the framing words.
  * @returns {string}
  */
-export function compilePortraitPrompt(look, style = '', { cutout = true, scene = '', ground = '' } = {}) {
+export function compilePortraitPrompt(look, style = '', { cutout = true, scene = '', ground = '', frame = '' } = {}) {
     const prefix = String(style ?? '').trim().replace(/[.\s]+$/, '');
     const line = portraitPhrasing(look).replace(/[.\s]+$/, '');
 
@@ -197,9 +199,10 @@ export function compilePortraitPrompt(look, style = '', { cutout = true, scene =
     const bare = prefix.toLowerCase().replace(/:$/, '');
     const body = lead && !line.toLowerCase().startsWith(bare) ? `${lead} ${line}` : line;
 
-    const frame = cutout
-        ? portraitCutoutFrame(String(ground ?? '').trim() || portraitGround(String(look ?? '')))
-        : [PORTRAIT_FRAME_SCENE, String(scene ?? '').trim()].filter(Boolean).join(' ');
+    const framing = String(frame ?? '').trim() || DEFAULT_PORTRAIT_FRAME;
+    const clause = cutout
+        ? portraitCutoutFrame(framing, String(ground ?? '').trim() || portraitGround(String(look ?? '')))
+        : [framing, String(scene ?? '').trim()].filter(Boolean).join(' ');
 
-    return body ? `${body}. ${frame}` : frame;
+    return body ? `${body}. ${clause}` : clause;
 }
