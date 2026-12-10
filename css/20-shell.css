@@ -2283,7 +2283,7 @@ body.mz-open .popup { z-index: 9500 !important; }
 }
 
 /* ---------- reduced motion ---------- */
-#mz-root[data-mz-motion="reduced"] { --mz-bg-xfade: 0ms; }
+#mz-root[data-mz-motion="reduced"] { --mz-bg-xfade: 0ms; --mz-port-xfade: 0ms; }
 
 #mz-root[data-mz-motion="reduced"] *,
 #mz-root[data-mz-motion="reduced"] *::before,
@@ -2294,7 +2294,7 @@ body.mz-open .popup { z-index: 9500 !important; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    #mz-root { --mz-bg-xfade: 0ms; }
+    #mz-root { --mz-bg-xfade: 0ms; --mz-port-xfade: 0ms; }
 
     #mz-root *,
     #mz-root *::before,

@@ -1043,7 +1043,19 @@
     transition: opacity var(--mz-dur-mark) var(--mz-ease);
 }
 
-.mz-port--cast.is-loaded .mz-port-img { opacity: 1; }
+/* The layer wearing the poster's face - the load fade and the resting
+   state. Two layers stack per poster; a face swap moves the face between
+   them. */
+.mz-port-img.is-shown { opacity: 1; }
+
+/* The incoming layer of a face swap: fades in over the still-opaque
+   outgoing one, so the blend never dips through the poster's own colour -
+   the background crossfade in miniature. */
+.mz-port-img.is-in {
+    opacity: 1;
+    transition: opacity var(--mz-port-xfade) var(--mz-ease-inout, ease-in-out);
+    will-change: opacity;
+}
 
 .mz-port-scrim {
     position: absolute;

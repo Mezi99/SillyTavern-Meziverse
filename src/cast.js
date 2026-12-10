@@ -36,6 +36,7 @@ let observer = null;
 let names = [];
 let lastScene = null;
 let lastSignature = '';
+let lastStructure = '';
 let lastNames = '';
 let lastThoughts = [];
 let lastTells = [];
@@ -185,6 +186,7 @@ export function renderCast(scene) {
     // way: the strip never owned its height.
     if (!avatarsOn()) {
         lastSignature = '';
+        lastStructure = '';
         host.hidden = true;
         track.replaceChildren();
         return;
@@ -197,6 +199,7 @@ export function renderCast(scene) {
     }
 
     lastSignature = signature;
+    const structure = castStructure();
     const joined = names.join('\u0001');
     const resetScroll = joined !== lastNames;
     lastNames = joined;
@@ -209,10 +212,25 @@ export function renderCast(scene) {
     host.setAttribute('aria-label', names.length ? `Cast: ${names.join(', ')}` : 'Cast');
 
     if (!names.length) {
+        lastStructure = '';
         track.replaceChildren();
         refreshCastSizing();
         return;
     }
+
+    // The faces changed and nothing else did: swap each poster's picture
+    // with a crossfade and never tear the strip down. A speech tag mid-
+    // streaming lands here - the poster blends from face to face instead of
+    // snapping - and a tag whose expression resolves to the same picture
+    // never even gets this far (the signature kept it out).
+    if (structure === lastStructure && updateCastFaces()) {
+        applyThoughts();
+        applyTells();
+        refreshCastSizing();
+        return;
+    }
+
+    lastStructure = structure;
 
     const fragment = document.createDocumentFragment();
 
@@ -648,9 +666,11 @@ function poster(name, path) {
 
     const source = imageSource(path);
     let image = null;
+    let spare = null;
 
     if (source) {
         figure.classList.add('has-image');
+        figure.dataset.mzFace = source;
 
         image = document.createElement('img');
         image.className = 'mz-port-img';
@@ -658,16 +678,26 @@ function poster(name, path) {
         image.decoding = 'async';
         image.loading = 'lazy';
         image.src = source;
+        // The first picture settles the poster - one-shot, because from
+        // then on the crossfade decides which layer wears the face.
         image.addEventListener('load', () => {
             figure.classList.add('is-loaded');
+            image.classList.add('is-shown');
             refreshCastSizing();
-        });
+        }, { once: true });
         image.addEventListener('error', () => {
             // The path outlived its file: show the plate and offer to replace it.
             image.hidden = true;
             figure.classList.remove('has-image', 'is-loaded');
             figure.classList.add('is-empty');
-        });
+        }, { once: true });
+
+        // The spare layer a face swap crossfades through - empty and
+        // invisible until a swap picks it up.
+        spare = document.createElement('img');
+        spare.className = 'mz-port-img';
+        spare.alt = '';
+        spare.decoding = 'async';
     } else {
         figure.classList.add('is-empty');
     }
@@ -706,7 +736,7 @@ function poster(name, path) {
     const engaged = !!state && state !== 'off';
 
     figure.append(plate);
-    if (image) figure.append(image);
+    if (image) figure.append(image, spare);
     figure.append(scrim, caption, attach);
 
     // No portrait yet: the draw button stands under the upload offer -
@@ -1434,12 +1464,35 @@ function announceAdded(name, status) {
     notify(`Could not add a portrait for ${name}.`, 'error');
 }
 
+/**
+ * What the strip's DOM hangs on: the roster, each poster's portrait and
+ * library state, the busy badge - everything but the FACE a poster wears.
+ * A change here rebuilds the strip; a face-only change crossfades in
+ * place (updateCastFaces).
+ */
+function castStructure() {
+    const images = castImages();
+    const chat = currentChatId() || '';
+    const busy = busyName && busyChat === chat ? busyName : '';
+    const cast = names
+        .map(name => `${name}\u0002${resolvePosterPortrait(name, images)}\u0002${posterStateFor(name)}\u0002${posterFace(name) ? 1 : 0}`)
+        .join('\u0001');
+
+    return `${chat}\u0003${busy}\u0003${cast}`;
+}
+
+/**
+ * Everything the strip shows, faces included - the gate that keeps a
+ * speech tag from touching the DOM at all when it resolves to the picture
+ * already on the poster (a character without sprites must not refresh
+ * just because someone spoke).
+ */
 function castSignature() {
     const images = castImages();
     const chat = currentChatId() || '';
     const busy = busyName && busyChat === chat ? busyName : '';
     const cast = names
-        .map(name => `${name}\u0002${resolvePosterPortrait(name, images)}\u0002${posterStateFor(name)}\u0002${expressionFor(name)}`)
+        .map(name => `${name}\u0002${resolvePosterPortrait(name, images)}\u0002${posterStateFor(name)}\u0002${posterFace(name)}`)
         .join('\u0001');
 
     return `${chat}\u0003${busy}\u0003${cast}`;
@@ -1494,6 +1547,176 @@ function expressionFor(name) {
 function posterFace(name) {
     const face = speechFaceFor(name, expressionFor(name));
     return face.src ? face.src : resolvePosterPortrait(name, castImages());
+}
+
+/* ---------- the posters' faces: swaps without a snap ---------- */
+
+// One running swap per poster - figure -> { phase, queued, seq } - so a
+// face arriving mid-swap never stacks two fades.
+const faceSwaps = new WeakMap();
+
+/* The crossfade length lives in CSS (like the background's) so the
+   animation and the JS fallback timer cannot disagree. Reduced motion
+   sets the token to 0 on #mz-root. */
+function portXfadeMs() {
+    const raw = host ? getComputedStyle(host).getPropertyValue('--mz-port-xfade') : '';
+    const ms = Number.parseFloat(raw);
+    return Number.isFinite(ms) ? ms : 400;
+}
+
+/* Decode before fading: an undecoded sprite can land after the fade has
+   begun and pop into view. A broken picture answers false - the poster
+   keeps the face it wears - and a stalled one must not hold the swap. */
+function readyImage(src) {
+    return new Promise(resolve => {
+        const probe = new Image();
+        let settled = false;
+        const done = ok => {
+            if (settled) return;
+            settled = true;
+            resolve(ok);
+        };
+        probe.addEventListener('load', () => {
+            const decoded = typeof probe.decode === 'function' ? probe.decode() : Promise.resolve();
+            decoded.catch(() => {}).then(() => done(true));
+        });
+        probe.addEventListener('error', () => done(false));
+        probe.src = src;
+        setTimeout(() => done(true), 4000);
+    });
+}
+
+/**
+ * Crossfades a poster to a new picture: the incoming layer fades in over
+ * the still fully opaque outgoing one, so the blend never dips through the
+ * poster's own colour - the background's crossfade in miniature. Rapid
+ * speech tags queue only the newest face, and a face still decoding steps
+ * aside for a newer one, so a turn shuffle never paints a stale picture.
+ */
+function swapPosterFace(figure, src) {
+    if (!figure || figure.dataset.mzFace === src) return;
+
+    const layers = figure.querySelectorAll('.mz-port-img');
+    if (layers.length < 2) return; // an empty poster's furniture is the rebuild's to change
+
+    figure.dataset.mzFace = src;
+
+    let state = faceSwaps.get(figure);
+    if (!state) {
+        state = { phase: '', queued: '', seq: 0 };
+        faceSwaps.set(figure, state);
+    }
+
+    // A fade on screen finishes before anything else lands on it; a face
+    // still decoding is dropped for the newer one.
+    if (state.phase === 'fade') {
+        state.queued = src;
+        return;
+    }
+
+    runPosterSwap(figure, src, state);
+}
+
+function runPosterSwap(figure, src, state) {
+    const seq = ++state.seq;
+    state.phase = 'decode';
+    state.queued = '';
+
+    readyImage(src).then(ok => {
+        if (seq !== state.seq) return; // a newer face took over while decoding
+
+        if (!ok) {
+            state.phase = '';
+            return;
+        }
+
+        const layers = figure.querySelectorAll('.mz-port-img');
+        const shown = figure.querySelector('.mz-port-img.is-shown');
+        const front = shown || layers[0];
+        const back = front === layers[0] ? layers[1] : layers[0];
+
+        back.src = src;
+        back.hidden = false;
+
+        // The incoming layer starts hidden and rises: forcing layout
+        // commits opacity 0 with no transition; the .is-in class then lets
+        // the crossfade run from 0 to 1 on the next style recalc.
+        back.classList.remove('is-in', 'is-shown');
+        back.style.transition = 'none';
+        back.style.opacity = '0';
+        void back.offsetWidth;
+        back.style.transition = '';
+        front.after(back);
+
+        // A real picture stands the plate down (a first load that errored
+        // left the monogram up).
+        figure.classList.add('has-image', 'is-loaded');
+        figure.classList.remove('is-empty');
+
+        const duration = portXfadeMs();
+        let timer = 0;
+        let onEnd = null;
+        let finished = false;
+
+        const commit = () => {
+            if (finished) return;
+            finished = true;
+            if (timer) clearTimeout(timer);
+            if (onEnd) back.removeEventListener('transitionend', onEnd);
+
+            back.classList.remove('is-in');
+            back.style.transition = '';
+            back.style.opacity = '';
+            back.classList.add('is-shown');
+
+            if (front !== back) {
+                front.classList.remove('is-shown', 'is-in');
+                front.style.transition = '';
+                front.style.opacity = '0';
+                front.removeAttribute('src');
+            }
+
+            // The newest queued face fades from here.
+            state.phase = '';
+            const next = state.queued;
+            state.queued = '';
+            if (next && next !== src) runPosterSwap(figure, next, state);
+        };
+
+        if (duration === 0) {
+            commit();
+            return;
+        }
+
+        state.phase = 'fade';
+
+        back.classList.add('is-in');
+        void back.offsetWidth;
+        back.style.opacity = '1';
+
+        onEnd = event => {
+            if (event.target === back && event.propertyName === 'opacity') commit();
+        };
+        back.addEventListener('transitionend', onEnd);
+        timer = setTimeout(commit, duration + 200); // hidden tabs can skip transitionend
+    });
+}
+
+/**
+ * Faces changed and nothing else: swap each poster's picture in place,
+ * with the crossfade, and never tear the strip down. False when the track
+ * does not hold exactly this cast (a roster change), so the caller
+ * rebuilds.
+ */
+function updateCastFaces() {
+    const groups = groupCastLive(names);
+    const posters = [...track.children];
+
+    if (posters.length !== groups.length) return false;
+    if (groups.some((group, index) => posters[index].dataset.name !== group.name)) return false;
+
+    groups.forEach((group, index) => swapPosterFace(posters[index], imageSource(posterFace(group.name))));
+    return true;
 }
 
 function number(value) {

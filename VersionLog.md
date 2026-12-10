@@ -1,5 +1,13 @@
 # Meziverse — version log
 
+## 2.16.5 - 2026-12-10
+
+The avatar strip stops snapping. During streaming, posters now blend between faces the way the background blends between pictures — and a speech tag that changes nothing on screen does nothing at all.
+
+### Faces crossfade, tags stop churning the strip
+- Every `<speech>` tag used to tear the strip down and rebuild it, even when the resolved picture was the same — avatars without sprites visibly "refreshed" on every line. The render signature now keys on the **resolved face** (the sprite or portrait actually shown), not the raw expression: same picture, zero DOM work.
+- When a face does change (sprite to sprite, sprite to portrait, or the sprites landing mid-stream), the poster swaps it with a **crossfade**: the incoming picture is decoded first, then fades in over the still-opaque outgoing layer over 400 ms — the background crossfade in miniature. Rapid tags queue only the newest face, and reduced motion sets the fade to zero. Roster changes (characters entering or leaving) still rebuild instantly, like a chat switch.
+
 ## 2.16.4 - 2026-12-10
 
 The frame becomes yours to tune, its default stops amputating the figure's bottom, and typed prompt text can no longer be lost to a reload.
