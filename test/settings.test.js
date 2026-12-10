@@ -12,6 +12,7 @@ import {
     DEFAULT_PORTRAIT_STYLE,
 } from '../src/prompts.js';
 import { castFramedOn, castVisibleOn, dialogueFaceMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
+import { DEFAULT_PORTRAIT_FRAME } from '../src/prompts.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
 function withStore(meziverse, fn) {
@@ -160,3 +161,9 @@ test('the top bar version matches the manifest', () => {
     assert.ok(match, 'the overlay keeps its version constant');
     assert.equal(match[1], manifest.version, 'the top bar speaks the release version');
 });
+
+test('the frame words default to the interim crop and are the users to tune', () => {
+    assert.equal(settings().portraitFrame, DEFAULT_PORTRAIT_FRAME);
+    assert.match(settings().portraitFrame, /bottom edge/, 'bottom-anchored is the interim default');
+});
+

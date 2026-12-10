@@ -21,7 +21,7 @@ import {
     uiOpened,
 } from './bgchain.js';
 import { sceneUrl, isNoPicture } from './backgrounds.js';
-import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
 import { getLastPortraitRequest, mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
@@ -47,7 +47,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-export const VERSION = '2.16.3';
+export const VERSION = '2.16.4';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -379,6 +379,10 @@ const FRAME_HTML = `
                             <div class="mz-adv-field">
                                 <div class="mz-adv-label"><span>Appearance task <button type="button" class="mz-hint" data-tip="The task the look writer answers, sent last after the wrapped context. {{subject}} stands for the character's name." aria-label="The task the look writer answers, sent last after the wrapped context. {{subject}} stands for the character's name.">i</button></span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-prompt-reset">Restore default</button></div>
                                 <textarea class="mz-textarea" rows="5" data-mz="portrait-prompt" aria-label="Portrait appearance task"></textarea>
+                            </div>
+                            <div class="mz-adv-field">
+                                <div class="mz-adv-label"><span>Frame <button type="button" class="mz-hint" data-tip="The framing and crop words that close every portrait prompt - crop, anchor, facing, arms. The flat ground sentence is composed separately." aria-label="The framing and crop words that close every portrait prompt - crop, anchor, facing, arms. The flat ground sentence is composed separately.">i</button></span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-frame-reset">Restore default</button></div>
+                                <textarea class="mz-textarea" rows="3" data-mz="portrait-frame" aria-label="Portrait frame"></textarea>
                             </div>
                             <div class="mz-adv-field">
                                 <div class="mz-adv-label"><span>Last request</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="portrait-show-request">Show</button></div>
@@ -735,6 +739,7 @@ export function mount() {
         portraitStylePreset: root.querySelector('[data-mz="portrait-style-preset"]'),
         portraitNegative: root.querySelector('[data-mz="portrait-negative"]'),
         portraitPrompt: root.querySelector('[data-mz="portrait-prompt"]'),
+        portraitFrame: root.querySelector('[data-mz="portrait-frame"]'),
         portraitRequest: root.querySelector('[data-mz="portrait-request"]'),
         bgPromptOn: root.querySelector('[data-mz="bg-prompt-on"]'),
         bgPromptOff: root.querySelector('[data-mz="bg-prompt-off"]'),
@@ -1136,6 +1141,7 @@ function applyPortraitControls() {
     if (els.portraitStyle) els.portraitStyle.value = settings().portraitStyle ?? '';
     if (els.portraitNegative) els.portraitNegative.value = settings().portraitNegative ?? '';
     if (els.portraitPrompt) els.portraitPrompt.value = settings().portraitPrompt ?? DEFAULT_PORTRAIT_PROMPT;
+    if (els.portraitFrame) els.portraitFrame.value = settings().portraitFrame ?? DEFAULT_PORTRAIT_FRAME;
 }
 
 /* ---------- weather on the background stage ---------- */
@@ -3357,6 +3363,11 @@ function wireActions() {
                 applyPortraitControls();
                 saveSettings();
                 break;
+            case 'portrait-frame-reset':
+                settings().portraitFrame = DEFAULT_PORTRAIT_FRAME;
+                applyPortraitControls();
+                saveSettings();
+                break;
             case 'portrait-show-request':
                 if (els.portraitRequest) {
                     const request = getLastPortraitRequest();
@@ -3429,7 +3440,7 @@ function wireActions() {
         saveSettings();
     });
 
-    els.portraitStyle?.addEventListener('change', () => {
+    els.portraitStyle?.addEventListener('input', () => {
         settings().portraitStyle = els.portraitStyle.value.trim();
         if (els.portraitStylePreset) els.portraitStylePreset.value = presetIdFor(settings().portraitStyle, PORTRAIT_STYLE_PRESETS);
         saveSettings();
@@ -3445,13 +3456,18 @@ function wireActions() {
         saveSettings();
     });
 
-    els.portraitNegative?.addEventListener('change', () => {
+    els.portraitNegative?.addEventListener('input', () => {
         settings().portraitNegative = els.portraitNegative.value.trim();
         saveSettings();
     });
 
     els.portraitPrompt?.addEventListener('input', () => {
         settings().portraitPrompt = els.portraitPrompt.value;
+        saveSettings();
+    });
+
+    els.portraitFrame?.addEventListener('input', () => {
+        settings().portraitFrame = els.portraitFrame.value;
         saveSettings();
     });
 

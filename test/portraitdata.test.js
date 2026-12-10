@@ -5,7 +5,7 @@ import {
     DEFAULT_PORTRAIT_PROMPT,
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
-    PORTRAIT_FRAME_SCENE,
+    DEFAULT_PORTRAIT_FRAME,
     PORTRAIT_STYLE_PRESETS,
     PORTRAIT_SYSTEM_PROMPT,
     portraitCutoutFrame,
@@ -71,14 +71,14 @@ test('the prompt reads style, look, frame - and the frame is last', () => {
 
     const cutout = compilePortraitPrompt('young woman, long dark hair', style, { cutout: true });
     assert.match(cutout, /^Gritty manga ink: sketchy black linework, flat tonal shading\. Character: young woman, long dark hair\./);
-    assert.ok(cutout.endsWith(portraitCutoutFrame('pale mint green')), 'the cutout frame closes the prompt');
+    assert.ok(cutout.endsWith(portraitCutoutFrame('', 'pale mint green')), 'the cutout frame closes the prompt');
     assert.match(cutout, /pale mint green background/);
 
     const scene = compilePortraitPrompt('young woman, long dark hair', style, {
         cutout: false,
         scene: 'soft grey paper ground.',
     });
-    assert.ok(scene.includes(PORTRAIT_FRAME_SCENE), 'the scene frame carries the framing');
+    assert.ok(scene.includes(DEFAULT_PORTRAIT_FRAME), 'the scene frame carries the framing');
     assert.ok(scene.endsWith('soft grey paper ground.'), 'the style backdrop closes it instead');
     assert.doesNotMatch(scene, /pure white background/, 'scene mode never demands the key');
 
@@ -97,12 +97,33 @@ test('the ground colour is the caller\'s to choose', () => {
         cutout: true,
         ground: 'neutral medium gray',
     });
-    assert.ok(forced.endsWith(portraitCutoutFrame('neutral medium gray')), 'the override grounds the frame');
+    assert.ok(forced.endsWith(portraitCutoutFrame('', 'neutral medium gray')), 'the override grounds the frame');
     assert.doesNotMatch(forced, /pale mint green/, 'the chroma pick stands down entirely');
 
     // An empty override keeps the look-aware pick on the throne.
     const auto = compilePortraitPrompt('woman, green eyes', style, { cutout: true, ground: '' });
-    assert.ok(auto.endsWith(portraitCutoutFrame('soft magenta')), 'green eyes keep green off the table');
+    assert.ok(auto.endsWith(portraitCutoutFrame('', 'soft magenta')), 'green eyes keep green off the table');
+});
+
+test('the framing words are the caller\'s to tune', () => {
+    const style = 'Gritty manga ink: sketchy black linework.';
+    const interim = compilePortraitPrompt('young woman, dark hair', style, { cutout: true });
+    assert.ok(interim.endsWith(portraitCutoutFrame('', 'pale mint green')), 'the default frame (hips, bottom-anchored) closes the prompt');
+
+    const custom = compilePortraitPrompt('young woman, dark hair', style, {
+        cutout: true,
+        ground: 'dark charcoal gray',
+        frame: 'Waist-up portrait, figure standing on the bottom edge.',
+    });
+    assert.match(custom, /standing on the bottom edge\. Plain flat dark charcoal gray background/, 'a hand-tuned frame closes it instead');
+    assert.doesNotMatch(custom, /cropped at the hips/, 'the interim default stood down');
+
+    const scene = compilePortraitPrompt('young woman, dark hair', style, {
+        cutout: false,
+        scene: 'soft grey paper ground.',
+        frame: 'Waist-up portrait, figure standing on the bottom edge.',
+    });
+    assert.ok(scene.endsWith('Waist-up portrait, figure standing on the bottom edge. soft grey paper ground.'), 'the scene mode wears the same framing words');
 });
 
 test('the ground is chosen against the look', () => {
