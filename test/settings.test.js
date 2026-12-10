@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
     DEFAULT_BG_PROMPT_OFF,
@@ -150,4 +151,12 @@ test('the less tall canvas follows forward to the poster size', () => {
 
 test('the cutout ground colour defaults to charcoal', () => {
     assert.equal(settings().portraitGround, 'dark charcoal gray');
+});
+
+test('the top bar version matches the manifest', () => {
+    const overlay = readFileSync(new URL('../src/overlay.js', import.meta.url), 'utf8');
+    const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+    const match = /const VERSION = '([^']+)'/.exec(overlay);
+    assert.ok(match, 'the overlay keeps its version constant');
+    assert.equal(match[1], manifest.version, 'the top bar speaks the release version');
 });
