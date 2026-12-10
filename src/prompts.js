@@ -281,9 +281,10 @@ export const PORTRAIT_FRAME_SCENE = 'Bust portrait of a single character, upper 
  * any background and is written to suit our pipeline. Each text is the
  * medium and palette ONLY - no framing, no backdrop, no grain, no rim or
  * lighting words - because the frame clause owns framing and the ground,
- * and the cutout wants a flat ground for its matte. `cutout` says the
- * style is listed while the cutout is on; `scene` is the plain ground its
- * pictures wear in scene mode.
+ * and the cutout needs a flat ground it can key. `cutout` says the style
+ * is listed while the cutout is on; `cutoutTolerance` is how generous its
+ * key runs (outlined styles survive a tight one, soft ones need room);
+ * `scene` is the plain ground its pictures wear in scene mode.
  */
 export const PORTRAIT_STYLE_PRESETS = [
     {
@@ -291,6 +292,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Detailed ink linework',
         text: 'Gritty manga ink: sketchy black linework, cross-hatched shadows, flat tonal shading, desaturated charcoal palette, expressive face.',
         cutout: true,
+        cutoutTolerance: 30,
         scene: 'Soft grey paper ground, plain and even, no scenery, no props.',
     },
     {
@@ -298,6 +300,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Anime',
         text: 'Polished anime style: clean lineart, soft cel shading, detailed expressive eyes, vibrant natural colours.',
         cutout: true,
+        cutoutTolerance: 30,
         scene: 'Soft pale gradient ground, plain and even, no scenery, no props.',
     },
     {
@@ -305,6 +308,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Realistic',
         text: 'Realistic digital portrait, natural proportions and skin, soft detail, neutral even lighting.',
         cutout: false,
+        cutoutTolerance: null,
         scene: 'Plain studio grey ground, even, no scenery, no props.',
     },
     {
@@ -312,6 +316,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Chinese fairytale',
         text: 'Chinese fantasy illustration: fine gongbi ink outlines, flowing silk and layered robes, jade, vermilion and gold palette, delicate face.',
         cutout: false,
+        cutoutTolerance: null,
         scene: 'Pale silk-white ground, plain and even, no scenery, no props.',
     },
     {
@@ -319,6 +324,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Dark horror ink',
         text: 'Dark horror illustration: heavy black ink, hard contrast, cross-hatching, sickly desaturated palette, hollow unsettling eyes.',
         cutout: true,
+        cutoutTolerance: 30,
         scene: 'Pale grey paper wash ground, plain, no scenery, no props.',
     },
     {
@@ -326,6 +332,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Storybook fantasy',
         text: 'Children\'s storybook gouache: chunky simplified character, round face, matte opaque paint, ochre, sage and brick-red palette.',
         cutout: true,
+        cutoutTolerance: 45,
         scene: 'Soft cream ground, plain and even, no scenery, no props.',
     },
     {
@@ -333,6 +340,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Retro 90s anime',
         text: '1990s anime cel: sharp angular design, flat cel shading with hard shadows, muted teal and dusky orange palette.',
         cutout: true,
+        cutoutTolerance: 45,
         scene: 'Soft grey-blue ground, plain and even, no scenery, no props.',
     },
     {
@@ -340,6 +348,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Neon cyberpunk',
         text: 'Cyberpunk digital painting: sharp rendering, magenta and cyan accent colours, dark blue shadows.',
         cutout: true,
+        cutoutTolerance: 30,
         scene: 'Deep navy ground, plain and even, no scenery, no props.',
     },
     {
@@ -347,6 +356,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Pixel art',
         text: 'Detailed 16-bit pixel art: crisp pixels, expressive face, limited palette, dithered shading, no anti-aliasing.',
         cutout: true,
+        cutoutTolerance: 30,
         scene: 'Solid dark slate ground, plain, no scenery, no props.',
     },
     {
@@ -354,6 +364,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Western comic',
         text: 'Western comic-book inks: bold outlines, flat saturated colours, clean shapes.',
         cutout: true,
+        cutoutTolerance: 30,
         scene: 'Flat pale yellow ground, plain, no scenery, no props.',
     },
     {
@@ -361,6 +372,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Watercolor',
         text: 'Soft watercolor: delicate pencil linework, pale washes, gentle blush, warm pastel palette.',
         cutout: false,
+        cutoutTolerance: null,
         scene: 'Plain flat white background, no shadows, no floor, no props.',
     },
     {
@@ -368,6 +380,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Gothic oil painting',
         text: 'Dark romantic oil painting: visible brushstrokes, candlelit chiaroscuro on face and fabric, deep crimson, umber and gold.',
         cutout: false,
+        cutoutTolerance: null,
         scene: 'Smoky grey studio ground, plain, no scenery, no props.',
     },
     {
@@ -375,6 +388,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Noir ink wash',
         text: 'Black-and-white ink wash noir: bold brush strokes, deep pooled blacks, face half in shadow.',
         cutout: false,
+        cutoutTolerance: null,
         scene: 'Pale grey paper wash ground, plain, no scenery, no props.',
     },
     {
@@ -382,6 +396,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Ukiyo-e woodblock',
         text: 'Japanese woodblock print: flat colour areas, bold carved outlines, indigo, vermilion and pale ochre.',
         cutout: false,
+        cutoutTolerance: null,
         scene: 'Warm paper ground, plain, no scenery, no props.',
     },
     {
@@ -389,6 +404,7 @@ export const PORTRAIT_STYLE_PRESETS = [
         name: 'Dark fantasy painting',
         text: 'Painterly dark fantasy portrait: rich texture, moody palette.',
         cutout: false,
+        cutoutTolerance: null,
         scene: 'Deep teal-black ground, plain, no scenery, no props.',
     },
 ];

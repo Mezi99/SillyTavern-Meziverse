@@ -7,6 +7,7 @@
  */
 
 import { normalizeStore, setStamp, toCssBgUrl } from './backgrounds.js';
+import { modelBansNegatives } from './imagesize.js';
 
 /* SillyTavern's Backgrounds module, loaded softly: the node suite runs this
    file outside the app, where the path resolves to nothing - which is fine,
@@ -1274,6 +1275,25 @@ export async function imagine({ prompt, negative, width, height, signal } = {}) 
         args.height = String(height);
     }
 
+    // Some models refuse a negative prompt outright (Chroma: "no longer
+    // supports seed, negative prompt, LoRA, scheduler, strength, input
+    // images, or resolutions that require upscaling") and SillyTavern's
+    // generator always MERGES the global negative in - an empty arg
+    // cannot remove it and the request 400s. That is SillyTavern's bug
+    // to fix; until it does, a banned model draws with no negative at
+    // all: ours is withheld and the global one is blanked for this call
+    // only. (Proven at the API: an empty negative passes.)
+    const bansNegatives = modelBansNegatives(String(ctx()?.extensionSettings?.sd?.model ?? ''));
+    let restoreNegative = null;
+    if (bansNegatives) {
+        delete args.negative;
+        const store = ctx()?.extensionSettings?.sd;
+        if (store && typeof store.negative_prompt === 'string') {
+            restoreNegative = store.negative_prompt;
+            store.negative_prompt = '';
+        }
+    }
+
     try {
         const path = String(await callback(args, text) ?? '').trim();
         if (signal?.aborted || controller.signal.aborted) {
@@ -1297,6 +1317,10 @@ export async function imagine({ prompt, negative, width, height, signal } = {}) 
             error: `Image Generation failed: ${errorText(error)}`,
             aborted: false,
         };
+    } finally {
+        if (restoreNegative !== null) {
+            try { ctx().extensionSettings.sd.negative_prompt = restoreNegative; } catch { /* gone is gone */ }
+        }
     }
 }
 

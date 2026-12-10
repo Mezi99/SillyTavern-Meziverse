@@ -93,18 +93,18 @@ export async function blobToBase64(blob) {
  * A drawn picture as a portrait, prepared EXACTLY like the library's and
  * the upload's avatars: source aspect kept, longest edge capped, one
  * small WebP - the established convention, so every avatar in the
- * extension is sized alike. On request the cutout runs too: the AI matte
- * (see `segment.js`) lands as the picture's own alpha - soft, never
- * hardened. Everything happens on ONE canvas and the file is encoded
- * once.
+ * extension is sized alike. On request the cutout runs too: the ground
+ * keyed away so the figure stands alone. Everything happens on ONE
+ * canvas and the file is encoded once - a lossy round-trip nudges flat
+ * areas off the exact key colour and softens the edges the key needs.
  *
  * @param {File|Blob} file
- * @param {{matte?:{alpha:Float32Array, width:number, height:number}|null}} [options]
- *        `matte` is the cutout's alpha field at its own size, resized to
- *        the canvas and applied soft. No matte = the whole picture.
+ * @param {{cutout?:boolean, tolerance?:number}} [options]
+ *        `cutout` runs the key and the pocket pass; `tolerance` is the
+ *        style's own key generosity.
  * @returns {Promise<{image:string, format:string}>}
  */
-export async function preparePortrait(file, { matte = null } = {}) {
+export async function preparePortrait(file, { cutout = false, tolerance = 75 } = {}) {
     const source = await loadImage(file);
     const width = source.width || source.naturalWidth || 0;
     const height = source.height || source.naturalHeight || 0;
@@ -131,9 +131,10 @@ export async function preparePortrait(file, { matte = null } = {}) {
     context.drawImage(source, 0, 0, canvas.width, canvas.height);
     source.close?.();
 
-    if (matte) {
+    if (cutout) {
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-        applyMatte(pixels.data, resizeAlpha(matte.alpha, matte.width, matte.height, canvas.width, canvas.height));
+        keyOutBackdrop(pixels.data, canvas.width, canvas.height, { tolerance });
+        clearPockets(pixels.data, canvas.width, canvas.height);
         context.putImageData(pixels, 0, 0);
     }
 
@@ -141,55 +142,555 @@ export async function preparePortrait(file, { matte = null } = {}) {
 }
 
 /**
- * An alpha field resized to the portrait's canvas - bilinear, because the
- * matte's soft ring must stay soft through the scale. Pure.
+ * The backdrop's colour as the picture itself tells it: the dominant
+ * colour cluster of the picture's own border and the share of the border
+ * it covers. A flat backdrop covers nearly all of it; a painted one
+ * spreads, and the pocket pass knows the difference. A figure that
+ * reaches the border must not tilt the key.
  *
- * @param {Float32Array} alpha
+ * @param {Uint8ClampedArray} data RGBA pixels
  * @param {number} width
  * @param {number} height
- * @param {number} toWidth
- * @param {number} toHeight
- * @returns {Float32Array}
+ * @returns {{r:number, g:number, b:number, share:number}|null}
  */
-export function resizeAlpha(alpha, width, height, toWidth, toHeight) {
-    const out = new Float32Array(Math.max(0, Math.floor(toWidth * toHeight)));
-    if (!alpha || width <= 0 || height <= 0) return out;
+export function borderKey(data, width, height) {
+    const w = Math.max(0, Math.floor(width));
+    const h = Math.max(0, Math.floor(height));
+    if (!data || w * h === 0 || data.length < w * h * 4) return null;
 
-    for (let y = 0; y < toHeight; y += 1) {
-        const sy = (y + 0.5) * height / toHeight - 0.5;
-        const y0 = Math.max(0, Math.min(height - 1, Math.floor(sy)));
-        const y1 = Math.min(height - 1, y0 + 1);
-        const fy = Math.max(0, Math.min(1, sy - y0));
-        for (let x = 0; x < toWidth; x += 1) {
-            const sx = (x + 0.5) * width / toWidth - 0.5;
-            const x0 = Math.max(0, Math.min(width - 1, Math.floor(sx)));
-            const x1 = Math.min(width - 1, x0 + 1);
-            const fx = Math.max(0, Math.min(1, sx - x0));
-            const v00 = alpha[y0 * width + x0];
-            const v10 = alpha[y0 * width + x1];
-            const v01 = alpha[y1 * width + x0];
-            const v11 = alpha[y1 * width + x1];
-            out[y * toWidth + x] = v00 * (1 - fx) * (1 - fy) + v10 * fx * (1 - fy) + v01 * (1 - fx) * fy + v11 * fx * fy;
+    const buckets = new Map();
+    let total = 0;
+    const sample = (x, y) => {
+        const at = (y * w + x) * 4;
+        const id = ((data[at] >> 5) * 1024) + ((data[at + 1] >> 5) * 32) + (data[at + 2] >> 5);
+        const bucket = buckets.get(id) || { n: 0, r: 0, g: 0, b: 0 };
+        bucket.n += 1;
+        bucket.r += data[at];
+        bucket.g += data[at + 1];
+        bucket.b += data[at + 2];
+        buckets.set(id, bucket);
+        total += 1;
+    };
+    for (let x = 0; x < w; x += 1) {
+        sample(x, 0);
+        if (h > 1) sample(x, h - 1);
+    }
+    for (let y = 1; y < h - 1; y += 1) {
+        sample(0, y);
+        if (w > 1) sample(w - 1, y);
+    }
+
+    let best = null;
+    let bestId = -1;
+    for (const [id, bucket] of buckets.entries()) {
+        if (!best || bucket.n > best.n) {
+            best = bucket;
+            bestId = id;
         }
     }
-    return out;
+    if (!best) return null;
+
+    // The top edge tells flat from painted: figures do not reach the sky,
+    // so a dominant cluster covering the top row is a real ground, while
+    // a painted backdrop spreads its colours everywhere.
+    let topTotal = 0;
+    let topBest = 0;
+    for (let x = 0; x < w; x += 1) {
+        const at = x * 4;
+        const id = ((data[at] >> 5) * 1024) + ((data[at + 1] >> 5) * 32) + (data[at + 2] >> 5);
+        topTotal += 1;
+        if (id === bestId) topBest += 1;
+    }
+
+    return {
+        r: best.r / best.n,
+        g: best.g / best.n,
+        b: best.b / best.n,
+        share: best.n / (total || 1),
+        topShare: topBest / (topTotal || 1),
+    };
 }
 
 /**
- * The matte as the picture's own alpha channel - soft, never hardened:
- * the feathered ring is the whole point of an AI matte. Pure.
+ * The cutout's heart - pure pixels in, pixels out (in place). Three rules
+ * keep the figure dressed:
+ *
+ * 1. The fill is TIGHT - it only ever walks through pixels very near the
+ *    backdrop's own colour, so a white apron twenty shades away keeps its
+ *    cloth however thin the seam between them (the white-kimono rule).
+ * 2. The peel cleans the fringe the tight fill left behind, but only
+ *    outward from the keyed sea and only a few pixels deep - a painted
+ *    vignette goes, a garment never does.
+ * 3. A pixel meaningfully darker than the key is an ink line, and neither
+ *    the fill nor the peel ever crosses one.
+ *
+ * The boundary feathers into partial alpha instead of a scissor line -
+ * and after all that, only the figure's own island survives: stray brush
+ * marks and shadow flecks the style dropped on the backdrop go with it,
+ * however dark they came.
  *
  * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
- * @param {Float32Array} alpha 0..1, one per pixel
+ * @param {number} width
+ * @param {number} height
+ * @param {{tolerance?:number, tight?:number, peel?:number, feather?:boolean}} [options]
+ *        `tight` is the fill's own narrow band; `tolerance` is the fringe
+ *        the peel may clear; `peel` is its depth in pixels.
  * @returns {Uint8ClampedArray} the same array, for chaining
  */
-export function applyMatte(data, alpha) {
-    for (let i = 0; i < alpha.length && i * 4 + 3 < data.length; i += 1) {
-        data[i * 4 + 3] = Math.round(Math.max(0, Math.min(1, alpha[i])) * 255);
+export function keyOutBackdrop(data, width, height, { tolerance = 75, tight = 15, peel = 8, feather = true } = {}) {
+    const w = Math.max(0, Math.floor(width));
+    const h = Math.max(0, Math.floor(height));
+    if (!data || w * h === 0 || data.length < w * h * 4) return data;
+
+    // The backdrop's colour: the dominant cluster of the picture's own
+    // border (see borderKey) - a figure that reaches the border must not
+    // tilt the key.
+    const back = borderKey(data, w, h);
+    if (!back) return data;
+    const br = back.r;
+    const bg = back.g;
+    const bb = back.b;
+
+    const distance = at => {
+        const dr = data[at] - br;
+        const dg = data[at + 1] - bg;
+        const db = data[at + 2] - bb;
+        return Math.sqrt(dr * dr + dg * dg + db * db);
+    };
+
+    // The wall rule: a pixel meaningfully darker than the key is ink, and
+    // SO IS any pixel sitting on a visible step - light pastel outlines
+    // count twice over. Nothing crosses an ink line.
+    const keyLuma = 0.2126 * br + 0.7152 * bg + 0.0722 * bb;
+    const lumaAt = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i += 1) {
+        lumaAt[i] = 0.2126 * data[i * 4] + 0.7152 * data[i * 4 + 1] + 0.0722 * data[i * 4 + 2];
     }
+    const wall = index => {
+        if (keyLuma - lumaAt[index] > 35) return true;
+        const x = index % w;
+        const y = (index - x) / w;
+        const here = lumaAt[index];
+        if (x > 0 && Math.abs(here - lumaAt[index - 1]) > 12) return true;
+        if (x < w - 1 && Math.abs(here - lumaAt[index + 1]) > 12) return true;
+        if (y > 0 && Math.abs(here - lumaAt[index - w]) > 12) return true;
+        if (y < h - 1 && Math.abs(here - lumaAt[index + w]) > 12) return true;
+        return false;
+    };
+
+    // The fill: from every border pixel that reads as backdrop, spread
+    // through neighbours that read as backdrop - the TIGHT band only, and
+    // 8-connected so a thin diagonal line can never leak a flood.
+    const seen = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let head = 0;
+    let tail = 0;
+    const fillable = index => distance(index * 4) <= tight && !wall(index);
+    const around = index => {
+        const x = index % w;
+        const y = (index - x) / w;
+        const list = [];
+        for (let dy = -1; dy <= 1; dy += 1) {
+            for (let dx = -1; dx <= 1; dx += 1) {
+                const nx = x + dx;
+                const ny = y + dy;
+                if ((dx === 0 && dy === 0) || nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                list.push(ny * w + nx);
+            }
+        }
+        return list;
+    };
+    const seed = (x, y) => {
+        const index = y * w + x;
+        if (seen[index]) return;
+        if (!fillable(index)) return;
+        seen[index] = 1;
+        queue[tail] = index;
+        tail += 1;
+    };
+    // The bottom edge is never a seed: a bust crop cuts THROUGH the
+    // figure, and a white apron standing on the bottom row would seed the
+    // fill from inside the garment. The sides reach any real background
+    // down there.
+    for (let x = 0; x < w; x += 1) {
+        seed(x, 0);
+    }
+    for (let y = 1; y < h - 1; y += 1) {
+        seed(0, y);
+        if (w > 1) seed(w - 1, y);
+    }
+
+    while (head < tail) {
+        const index = queue[head];
+        head += 1;
+        data[index * 4 + 3] = 0;
+
+        for (const next of around(index)) {
+            if (seen[next]) continue;
+            if (!fillable(next)) continue;
+            seen[next] = 1;
+            queue[tail] = next;
+            tail += 1;
+        }
+    }
+
+    // The seam: a near-key pixel sitting on a visible step is the
+    // anti-aliased ramp around an outline - backdrop, not walkway. It goes
+    // transparent but never carries the flood: the ramp plugs every leak
+    // between line and cloth, and no white rim is left standing.
+    head = 0;
+    tail = 0;
+    const seam = index => distance(index * 4) <= tight && wall(index);
+    for (let i = 0; i < w * h; i += 1) {
+        if (seen[i] || !seam(i)) continue;
+        if (!around(i).some(next => seen[next])) continue;
+        seen[i] = 1;
+        data[i * 4 + 3] = 0;
+        queue[tail] = i;
+        tail += 1;
+    }
+    while (head < tail) {
+        const index = queue[head];
+        head += 1;
+        for (const next of around(index)) {
+            if (seen[next] || !seam(next)) continue;
+            seen[next] = 1;
+            data[next * 4 + 3] = 0;
+            queue[tail] = next;
+            tail += 1;
+        }
+    }
+
+    // The peel: the fringe the tight fill left behind - warm or grey
+    // backdrop wander - goes too, but only outward from the keyed sea and
+    // only a few pixels deep. A garment sits deeper than that.
+    const fringe = index => distance(index * 4) <= tolerance && !wall(index);
+    let frontier = [];
+    for (let i = 0; i < w * h; i += 1) {
+        if (seen[i]) frontier.push(i);
+    }
+    for (let round = 0; round < Math.max(0, Math.floor(peel)) && frontier.length; round += 1) {
+        const nextFrontier = [];
+        for (const index of frontier) {
+            for (const next of around(index)) {
+                if (seen[next]) continue;
+                if (!fringe(next)) continue;
+                seen[next] = 1;
+                data[next * 4 + 3] = 0;
+                nextFrontier.push(next);
+            }
+        }
+        frontier = nextFrontier;
+    }
+
+    if (feather) {
+        // The feather: a boundary pixel that is part backdrop, part figure
+        // earns partial alpha by how much of the figure is in it. A narrow
+        // band - a garment's edge is not an anti-aliased seam.
+        const edge = tolerance * 1.4;
+        for (let y = 0; y < h; y += 1) {
+            for (let x = 0; x < w; x += 1) {
+                const index = y * w + x;
+                if (!seen[index]) continue;
+
+                const neighbours = [
+                    x > 0 ? index - 1 : -1,
+                    x < w - 1 ? index + 1 : -1,
+                    y > 0 ? index - w : -1,
+                    y < h - 1 ? index + w : -1,
+                ];
+                for (const next of neighbours) {
+                    if (next < 0 || seen[next]) continue;
+                    const at = next * 4 + 3;
+                    if (data[at] === 0) continue;
+
+                    // Only the true seam band earns partial alpha: a
+                    // pixel closer than the peel's reach is figure, not
+                    // seam, and keeps every bit of its cloth.
+                    const d = distance(next * 4);
+                    if (d <= tolerance || d >= edge) continue;
+                    const alpha = Math.round(255 * (d - tolerance) / Math.max(1, edge - tolerance));
+                    if (alpha < data[at]) data[at] = Math.max(0, alpha);
+                }
+            }
+        }
+    }
+
+    // The cleanup: label what is left standing and keep only the figure's
+    // own island (plus anything nearly as big - a held object, a wide
+    // skirt). Small floating marks are backdrop debris: the style dropped
+    // them there and the key refused them only for being dark.
+    const label = new Int32Array(w * h).fill(-1);
+    const sizes = [];
+    for (let start = 0; start < w * h; start += 1) {
+        if (label[start] >= 0 || data[start * 4 + 3] === 0) continue;
+
+        const id = sizes.length;
+        let size = 0;
+        head = 0;
+        tail = 0;
+        label[start] = id;
+        queue[tail] = start;
+        tail += 1;
+
+        while (head < tail) {
+            const index = queue[head];
+            head += 1;
+            size += 1;
+
+            const x = index % w;
+            const y = (index - x) / w;
+            for (let dy = -1; dy <= 1; dy += 1) {
+                for (let dx = -1; dx <= 1; dx += 1) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                    const next = ny * w + nx;
+                    if (label[next] >= 0 || data[next * 4 + 3] === 0) continue;
+                    label[next] = id;
+                    queue[tail] = next;
+                    tail += 1;
+                }
+            }
+        }
+        sizes.push(size);
+    }
+
+    if (sizes.length > 1) {
+        const largest = sizes.reduce((a, b) => Math.max(a, b));
+        const keep = Math.max(16, largest * 0.02);
+        for (let index = 0; index < w * h; index += 1) {
+            const id = label[index];
+            if (id >= 0 && sizes[id] < keep) data[index * 4 + 3] = 0;
+        }
+    }
+
     return data;
 }
 
+/**
+ * Groundness for the pocket pass. On a CHROMA ground the figure is a mile
+ * from the key and hue is the true test: ground keeps the key's hue
+ * however its brightness runs - shadowed ground is still ground - while a
+ * pale garment of another hue is never ground. On a flat white key there
+ * is no hue to trust and only the strictest colour distance counts (a
+ * white garment sits AT the key).
+ */
+export function makeGround(data, key) {
+    const kr = key.r;
+    const kg = key.g;
+    const kb = key.b;
+    const kMax = Math.max(kr, kg, kb);
+    const kMin = Math.min(kr, kg, kb);
+    const kSat = kMax ? (kMax - kMin) / kMax : 0;
+    const chromatic = kSat >= 0.08;
+
+    const hueOf = (r, g, b) => {
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const d = max - min;
+        if (!d) return { hue: 0, sat: 0 };
+        let hue;
+        if (max === r) hue = ((g - b) / d) % 6;
+        else if (max === g) hue = (b - r) / d + 2;
+        else hue = (r - g) / d + 4;
+        hue *= 60;
+        if (hue < 0) hue += 360;
+        return { hue, sat: max ? d / max : 0 };
+    };
+    const keyHue = hueOf(kr, kg, kb).hue;
+
+    return at => {
+        const r = data[at];
+        const g = data[at + 1];
+        const b = data[at + 2];
+        const dr = r - kr;
+        const dg = g - kg;
+        const db = b - kb;
+        const d = Math.sqrt(dr * dr + dg * dg + db * db);
+
+        // The pale fringe: so near the key it is the key, whatever its hue
+        // says (near-white pixels have no honest hue). Only on a chroma
+        // key - on white, a pale garment sits exactly here.
+        if (d <= (chromatic ? 15 : 3)) return true;
+        if (!chromatic) return false;
+
+        // The shadow family: ground keeps the key's hue family and some
+        // saturation however its brightness runs - and no garment of any
+        // other hue can join it, however pale.
+        const hs = hueOf(r, g, b);
+        const gap = Math.abs(hs.hue - keyHue);
+        return hs.sat >= 0.06 && Math.min(gap, 360 - gap) <= 40 && d <= 160;
+    };
+}
+
+/**
+ * The pocket pass: the bits of backdrop the border fill could never
+ * reach - the gap between arm and torso, a sliver beside the hip - go
+ * now. The key observation from real pictures: the generator's ground is
+ * recognisably ground (exact at its centre, the same hue through its
+ * shadows) and the figure is not. A painted backdrop (a border that
+ * spreads across hues) is not ours to key: the pass bows out.
+ *
+ * @param {Uint8ClampedArray} data RGBA pixels, mutated in place
+ * @param {number} width
+ * @param {number} height
+ * @param {{key?:object, minArea?:number, maxFrac?:number, reach?:number, grow?:number, growTol?:number, flatShare?:number, loose?:number}} [options]
+ * @returns {Uint8ClampedArray} the same array, for chaining
+ */
+export function clearPockets(data, width, height, {
+    key = null,
+    minArea = 4,
+    maxFrac = 0.06,
+    reach = 0.16,
+    grow = 8,
+    growTol = 45,
+    flatShare = 0.85,
+} = {}) {
+    const w = Math.max(0, Math.floor(width));
+    const h = Math.max(0, Math.floor(height));
+    if (!data || w * h === 0 || data.length < w * h * 4) return data;
+
+    const back = key || borderKey(data, w, h);
+    if (!back || (back.topShare ?? back.share) < flatShare) return data;
+
+    const ground = makeGround(data, back);
+
+    const distance = at => {
+        const dr = data[at] - back.r;
+        const dg = data[at + 1] - back.g;
+        const db = data[at + 2] - back.b;
+        return Math.sqrt(dr * dr + dg * dg + db * db);
+    };
+
+    // How deep each pixel sits: its distance to the nearest patch of open
+    // sky, however the figure wraps around it. A pocket is shallow - the
+    // arm between it and the sky is thin - and a blouse's white is deep.
+    const depth = new Int32Array(w * h).fill(-1);
+    const queue = new Int32Array(w * h);
+    let head = 0;
+    let tail = 0;
+    for (let i = 0; i < w * h; i += 1) {
+        if (data[i * 4 + 3] === 0) {
+            depth[i] = 0;
+            queue[tail] = i;
+            tail += 1;
+        }
+    }
+    while (head < tail) {
+        const index = queue[head];
+        head += 1;
+        const x = index % w;
+        const y = (index - x) / w;
+        const neighbours = [
+            x > 0 ? index - 1 : -1,
+            x < w - 1 ? index + 1 : -1,
+            y > 0 ? index - w : -1,
+            y < h - 1 ? index + w : -1,
+        ];
+        for (const next of neighbours) {
+            if (next < 0 || depth[next] >= 0) continue;
+            depth[next] = depth[index] + 1;
+            queue[tail] = next;
+            tail += 1;
+        }
+    }
+
+    // The figure's own area, for the small-island test.
+    let figure = 0;
+    for (let i = 0; i < w * h; i += 1) {
+        if (data[i * 4 + 3] !== 0) figure += 1;
+    }
+
+    // Ground islands: label them, 8-connected like a real pocket.
+    const label = new Int32Array(w * h).fill(-1);
+    const sizes = [];
+    const deepest = [];
+    for (let start = 0; start < w * h; start += 1) {
+        if (label[start] >= 0 || data[start * 4 + 3] === 0 || !ground(start * 4)) continue;
+
+        const id = sizes.length;
+        let size = 0;
+        let deep = 0;
+        head = 0;
+        tail = 0;
+        label[start] = id;
+        queue[tail] = start;
+        tail += 1;
+
+        while (head < tail) {
+            const index = queue[head];
+            head += 1;
+            size += 1;
+            if (depth[index] > deep) deep = depth[index];
+
+            const x = index % w;
+            const y = (index - x) / w;
+            for (let dy = -1; dy <= 1; dy += 1) {
+                for (let dx = -1; dx <= 1; dx += 1) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                    const next = ny * w + nx;
+                    if (label[next] >= 0 || data[next * 4 + 3] === 0 || !ground(next * 4)) continue;
+                    label[next] = id;
+                    queue[tail] = next;
+                    tail += 1;
+                }
+            }
+        }
+        sizes.push(size);
+        deepest.push(deep);
+    }
+
+    // The removal: small, shallow, exact-key islands only.
+    const remove = new Uint8Array(w * h);
+    let marked = 0;
+    for (let i = 0; i < w * h; i += 1) {
+        const id = label[i];
+        if (id < 0) continue;
+        if (sizes[id] < minArea || sizes[id] > maxFrac * figure) continue;
+        if (deepest[id] > reach * h) continue;
+        remove[i] = 1;
+        marked += 1;
+    }
+    if (!marked) return data;
+
+    // The growth: eat the ragged rim too, but only through near-key
+    // pixels - an ink line or a shaded sleeve stops the walk.
+    let frontier = [];
+    for (let i = 0; i < w * h; i += 1) {
+        if (remove[i]) frontier.push(i);
+    }
+    for (let round = 0; round < grow && frontier.length; round += 1) {
+        const nextFrontier = [];
+        for (const index of frontier) {
+            const x = index % w;
+            const y = (index - x) / w;
+            const neighbours = [
+                x > 0 ? index - 1 : -1,
+                x < w - 1 ? index + 1 : -1,
+                y > 0 ? index - w : -1,
+                y < h - 1 ? index + w : -1,
+            ];
+            for (const next of neighbours) {
+                if (next < 0 || remove[next] || data[next * 4 + 3] === 0) continue;
+                if (distance(next * 4) > growTol) continue;
+                remove[next] = 1;
+                nextFrontier.push(next);
+            }
+        }
+        frontier = nextFrontier;
+    }
+
+    for (let i = 0; i < w * h; i += 1) {
+        if (remove[i]) data[i * 4 + 3] = 0;
+    }
+
+    return data;
+}
+
+/** The file name an uploaded portrait is stored under. */
 export function imageFileName(name, format) {
     const base = String(name)
         .normalize('NFKD')
