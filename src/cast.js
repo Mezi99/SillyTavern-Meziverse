@@ -1641,7 +1641,7 @@ function runPosterSwap(figure, src, state) {
         // The incoming layer starts hidden and rises: forcing layout
         // commits opacity 0 with no transition; the .is-in class then lets
         // the crossfade run from 0 to 1 on the next style recalc.
-        back.classList.remove('is-in', 'is-shown');
+        back.classList.remove('is-in', 'is-shown', 'is-out');
         back.style.transition = 'none';
         back.style.opacity = '0';
         void back.offsetWidth;
@@ -1664,13 +1664,13 @@ function runPosterSwap(figure, src, state) {
             if (timer) clearTimeout(timer);
             if (onEnd) back.removeEventListener('transitionend', onEnd);
 
-            back.classList.remove('is-in');
+            back.classList.remove('is-in', 'is-out');
             back.style.transition = '';
             back.style.opacity = '';
             back.classList.add('is-shown');
 
             if (front !== back) {
-                front.classList.remove('is-shown', 'is-in');
+                front.classList.remove('is-shown', 'is-in', 'is-out');
                 front.style.transition = '';
                 front.style.opacity = '0';
                 front.removeAttribute('src');
@@ -1693,6 +1693,16 @@ function runPosterSwap(figure, src, state) {
         back.classList.add('is-in');
         void back.offsetWidth;
         back.style.opacity = '1';
+
+        // The outgoing layer leaves too - the sprites are transparent
+        // cutouts, and holding the old silhouette opaque until commit
+        // popped one frame of the pane wherever the poses differ. It
+        // holds through the crossfade's first stretch, then fades out
+        // over the tail, finishing with the incoming layer.
+        if (front !== back) {
+            front.classList.remove('is-shown');
+            front.classList.add('is-out');
+        }
 
         onEnd = event => {
             if (event.target === back && event.propertyName === 'opacity') commit();

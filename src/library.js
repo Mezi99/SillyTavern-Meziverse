@@ -702,7 +702,10 @@ function invalidateSprites(name) {
 /**
  * Warms the sprite cache for a scene's cast before the pane renders, so
  * `expressionImage` is a synchronous lookup at render time. Answers true
- * when anything arrived to look at - the caller re-renders once.
+ * when anything arrived to look at - the caller re-renders once. The rows'
+ * PICTURES are warmed too (each file asked for once, then never again):
+ * a face swap crossfades only after its picture is decoded, so cold sprite
+ * bytes would stall the blend mid-stream.
  */
 export async function primeSprites(names) {
     const wanted = new Set();
@@ -714,11 +717,31 @@ export async function primeSprites(names) {
     const jobs = [];
     for (const recordName of wanted) {
         const cached = spriteCache.get(recordName);
-        if (cached && Date.now() - cached.fetchedAt < SPRITE_TTL) continue;
-        jobs.push(fetchSprites(recordName).then(() => true, () => false));
+        if (cached && Date.now() - cached.fetchedAt < SPRITE_TTL) {
+            warmSpritePixels(cached.rows);
+            continue;
+        }
+        jobs.push(fetchSprites(recordName).then(rows => {
+            warmSpritePixels(rows);
+            return true;
+        }, () => false));
     }
 
     return (await Promise.all(jobs)).some(Boolean);
+}
+
+// The sprite files already asked for - one warm per picture, ever.
+const warmedSprites = new Set();
+
+/** Fetches each sprite row's picture into the browser cache, silently. */
+function warmSpritePixels(rows) {
+    for (const row of rows || []) {
+        const path = String(row?.path ?? '').trim();
+        if (!path || warmedSprites.has(path)) continue;
+        warmedSprites.add(path);
+        const probe = new Image();
+        probe.src = imageSource(path);
+    }
 }
 
 /**

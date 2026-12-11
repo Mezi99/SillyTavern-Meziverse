@@ -1048,13 +1048,24 @@
    them. */
 .mz-port-img.is-shown { opacity: 1; }
 
-/* The incoming layer of a face swap: fades in over the still-opaque
-   outgoing one, so the blend never dips through the poster's own colour -
-   the background crossfade in miniature. */
+/* The incoming layer of a face swap: rises across the whole crossfade
+   while the outgoing layer leaves (see .is-out below). The sprites are
+   transparent cutouts, so the old silhouette must FADE too - holding it
+   opaque and clearing it at the end flashed one frame of the pane
+   wherever the poses differ. No will-change here: promoting the layer
+   antialiases 1px seams on the strip's fractional widths. */
 .mz-port-img.is-in {
     opacity: 1;
     transition: opacity var(--mz-port-xfade) var(--mz-ease-inout, ease-in-out);
-    will-change: opacity;
+}
+
+/* The outgoing layer: holds through the first stretch of the crossfade,
+   then leaves over the tail - both layers finish together, and no pixel
+   is left to pop at the end. */
+.mz-port-img.is-out {
+    opacity: 0;
+    transition: opacity calc(var(--mz-port-xfade) * .6) var(--mz-ease-inout, ease-in-out)
+                calc(var(--mz-port-xfade) * .4);
 }
 
 .mz-port-scrim {

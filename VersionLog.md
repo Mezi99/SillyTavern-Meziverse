@@ -1,5 +1,14 @@
 # Meziverse — version log
 
+## 2.16.6 - 2026-12-11
+
+The crossfade is re-cut for transparent cutouts: the outgoing sprite now leaves with the incoming one instead of popping at the end, the white edge flashes are gone, and face swaps start without a stall.
+
+### Why the blend was rough
+- The v2.16.5 fade copied the background's rule: the incoming layer rose over an outgoing layer held fully opaque until the end — right for opaque backgrounds, wrong for **transparent sprite cutouts**. Wherever the old silhouette had pixels the new one lacks (arm, hair, shoulder — all at the poster's sides), those pixels stayed visible for the whole fade and then vanished in one frame: the abrupt end, and the flash of white pane behind them.
+- Now **both layers move**: the incoming picture rises across the whole crossfade while the outgoing one holds through the first stretch and fades out over the tail — both finish together, and nothing is left to pop. `will-change` is off the fading layer (it promoted the image to its own composited surface, which antialiased 1px seams on the strip's fractional widths).
+- Face swaps no longer stall on cold sprite files: `primeSprites` now warms every sprite row's **picture** into the browser cache (once per file) alongside the row metadata, so the decode-before-fade wait is nearly instant mid-stream. And the crossfade runs at **300 ms** (was 400), keeping up with fast streaming while still reading as a blend.
+
 ## 2.16.5 - 2026-12-10
 
 The avatar strip stops snapping. During streaming, posters now blend between faces the way the background blends between pictures — and a speech tag that changes nothing on screen does nothing at all.
