@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planRooms, roomSize, sharedWall, UNIT } from '../src/mapplan.js';
+import { planLayout, planRooms, roomSize, sharedWall, UNIT } from '../src/mapplan.js';
 
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -179,4 +179,25 @@ test('sharedWall: exactly touching, 2 units minimum, corners share nothing', () 
     assert.equal(sharedWall(A, { x: 4, y: 0, w: 2, h: 1 }), null, 'a 1-unit sliver is below the door minimum');
     assert.equal(sharedWall(A, { x: 3, y: 3, w: 2, h: 2 }), null, 'a corner touch shares nothing');
     assert.ok(UNIT > 0, 'the grid has a unit');
+});
+
+test('planLayout: the first room IS the container\u2019s origin, and pixels keep their grid twins', () => {
+    const rooms = roomsOf(['Living room', 'Kitchen', 'Hallway']);
+    const built = planLayout(rooms, [['r0', 'r1'], ['r1', 'r2']], 'mike');
+    const first = built.rooms[0];
+    assert.equal(first.x + first.w / 2, 0, "the first room's centre sits on the container's origin");
+    assert.equal(first.y + first.h / 2, 0);
+    for (const r of built.rooms) {
+        assert.equal(r.w, r.gw * UNIT, `${r.name}: pixels are the grid times UNIT`);
+        assert.equal(r.h, r.gh * UNIT);
+        assert.ok(Number.isFinite(r.x) && Number.isFinite(r.y), `${r.name}: finite position`);
+    }
+    assert.ok(built.box.x1 > built.box.x0 && built.box.y1 > built.box.y0, 'the plan has a box');
+    assert.ok(built.inner > 0 && Number.isFinite(built.inner), 'the enclosure reach is finite');
+    for (const [a, b] of built.trails) assert.ok(a && b && a.id !== b.id, 'trails carry real rooms');
+    for (const door of built.doors) {
+        assert.ok(Number.isFinite(door.at) && Number.isFinite(door.start) && Number.isFinite(door.width),
+            'door pixels are finite');
+        assert.equal(door.width, door.g.width * UNIT, 'the grid twin matches');
+    }
 });

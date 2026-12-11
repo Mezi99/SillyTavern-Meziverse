@@ -970,3 +970,155 @@ test('layoutAtlas hubs: only where the story stood, passed or journeyed', () => 
     const stationId = Object.values(atlas.nodes).find(n => n.name === 'Station').id;
     assert.equal(layout.items[`hub:${stationId}`], undefined, 'a parent the story never stood in keeps no pin');
 });
+
+/* ---------- the floor-plan lab (LAB-FLOORPLAN, src/mapplan.js) ---------- */
+
+/* The no-plans layout, frozen BEFORE the lab seam landed: items as
+   [id, hub, x, y, ax, ay, r, pin], bounds, and where every anchor lands.
+   Test 7 compares against this - the lab must never move the old code. */
+const PLAN_BASELINE = '{"items":[["n1",0,0,0,0,0,547.0586,0],["n2",0,0,0,0,0,397.0532,0],["n3",0,0,0,0,0,102.3855,0],["n4",0,0,0,0,0,17,1],["n5",0,47.1722,13.5928,47.1722,13.5928,17,1],["n6",0,-46.011,16.0475,-46.011,16.0475,17,1],["n10",0,32.1965,-36.5649,32.1965,-36.5649,17,1],["n13",0,-31.7053,-36.8523,-31.7053,-36.8523,17,1],["n3",1,7.4717,48.817,7.4717,48.817,17,1],["n7",0,230.0851,55.9816,230.0851,55.9816,102.2555,0],["n8",0,0,0,230.0851,55.9816,17,1],["n14",0,-46.4433,15.187,183.6418,71.1687,17,1],["n7",1,47.6912,12.3151,277.7763,68.2967,17,1],["n2",1,-152.0486,24.6851,-152.0486,24.6851,17,1],["n1",1,444.0472,59.8213,444.0472,59.8213,17,1],["n11",0,-842.9018,48.7985,-842.9018,48.7985,165.2335,0],["n12",0,0,0,-842.9018,48.7985,17,1],["n11",1,57.7382,-32.4527,-785.1636,16.3458,17,1]],"bounds":{"x0":-1008.1354,"x1":547.0586,"y0":-547.0586,"y1":547.0586},"anchors":[["n1","hub:n1"],["n2","hub:n2"],["n3","hub:n3"],["n4","n4"],["n5","n5"],["n6","n6"],["n7","hub:n7"],["n8","n8"],["n9",null],["n10","n10"],["n11","hub:n11"],["n12","n12"],["n13","n13"],["n14","n14"]]}';
+
+test('lab plans: without the plans option the layout is byte-identical to today', () => {
+    const atlas = buildAtlas(obs(
+        ['USA', 'Metro City', 'Choi House', 'Hallway'],
+        ['USA', 'Metro City', 'Choi House', 'Kitchen'],
+        ['USA', 'Metro City', 'Choi House', 'Hallway'],
+        ['USA', 'Metro City', 'Choi House', 'Bedroom'],
+        ['USA', 'Metro City', 'The Docks', 'Pier 9'],
+        ['USA', 'Metro City', 'En Route', 'Jin\u2019s Lotus Emira'],
+        ['USA', 'Metro City', 'Choi House', 'Bathroom'],
+        ['Fifth Street Walk-Up', 'Unit 4B - Bedroom'],
+        ['USA', 'Metro City', 'Choi House', 'Study'],
+        ['USA', 'Metro City', 'The Docks', 'Pier 10'],
+    ));
+    const landings = new Set(Object.values(atlas.nodes).filter(n => n.children.length > 0).map(n => n.id));
+    const out = layoutAtlas(atlas, { depth: 4, landings });
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    const items = out.order.map(item => [item.n.id, item.hub ? 1 : 0, r4(item.x), r4(item.y), r4(item.ax), r4(item.ay), r4(item.r), item.pin ? 1 : 0]);
+    const anchors = Object.values(atlas.nodes).map(n => {
+        const a = out.anchor(n.id);
+        return [n.id, a ? (a.hub ? `hub:${a.n.id}` : a.n.id) : null];
+    });
+    const snap = {
+        items,
+        bounds: Object.fromEntries(Object.entries(out.bounds).map(([k, v]) => [k, r4(v)])),
+        anchors,
+    };
+    assert.equal(JSON.stringify(snap), PLAN_BASELINE,
+        'the lab never touches the no-plans code path - frozen before the seam landed');
+});
+
+test('lab plans: an indoor container draws a plan - rooms, hub, bounds, anchors', () => {
+    const atlas = buildAtlas(obs(
+        ['Mike\u2019s House', 'Hallway'],
+        ['Mike\u2019s House', 'Kitchen'],
+        ['Mike\u2019s House', 'Hallway'],
+        ['Mike\u2019s House', 'Bedroom'],
+        ['Mike\u2019s House', 'Bathroom'],
+    ));
+    const house = Object.values(atlas.nodes).find(n => n.name === 'Mike\u2019s House');
+    const out = layoutAtlas(atlas, { depth: 4, landings: new Set([house.id]), plans: () => true });
+    const item = out.items[house.id];
+    assert.ok(item.plan, 'the container carries a plan');
+    assert.equal(item.plan.rooms.length, 4, 'one room per place seen');
+    assert.equal(item.plan.doors.length + item.plan.trails.length, 3,
+        'every walked pair lands in exactly one door or trail');
+    for (const sub of item.kids.filter(k => !k.hub)) {
+        assert.ok(sub.room, `${sub.n.name} carries its room`);
+        assert.equal(sub.x, sub.room.x + sub.room.w / 2, `${sub.n.name} stands at its room's centre`);
+        assert.equal(sub.y, sub.room.y + sub.room.h / 2);
+        const corners = [
+            [sub.room.x, sub.room.y], [sub.room.x + sub.room.w, sub.room.y],
+            [sub.room.x, sub.room.y + sub.room.h], [sub.room.x + sub.room.w, sub.room.y + sub.room.h],
+        ];
+        for (const [cx, cy] of corners) {
+            assert.ok(Math.hypot(cx, cy) <= item.r, `${sub.n.name}: every room corner lies inside the circle`);
+        }
+        assert.ok(Number.isFinite(sub.room.ax) && Number.isFinite(sub.room.ay),
+            `${sub.n.name}: the walk carried its room to absolute coordinates`);
+    }
+    const hub = item.kids.find(k => k.hub);
+    assert.ok(hub, 'the hub pin is kept, out of the grid');
+    const topmost = item.plan.rooms.reduce((m, r) => Math.min(m, r.y), Infinity);
+    assert.ok(hub.y < topmost - 20, 'the hub lands just above the plan');
+    assert.ok(Object.values(out.bounds).every(Number.isFinite), 'bounds stays finite');
+    for (const id of Object.keys(atlas.nodes)) {
+        assert.ok(out.anchor(id), `anchor resolves ${id}`);
+    }
+});
+
+test('lab plans: everything else falls back to the normal pack', () => {
+    // An outdoor container (the callback says no) stays a blob.
+    const mixed = buildAtlas(obs(
+        ['Mike\u2019s House', 'Hallway'],
+        ['Mike\u2019s House', 'Bedroom'],
+        ['The Docks', 'Pier 9'],
+        ['The Docks', 'Pier 10'],
+    ));
+    const house = Object.values(mixed.nodes).find(n => n.name === 'Mike\u2019s House');
+    const docks = Object.values(mixed.nodes).find(n => n.name === 'The Docks');
+    const out = layoutAtlas(mixed, { depth: 4, plans: node => node.id === house.id });
+    assert.ok(out.items[house.id].plan, 'the indoor container plans');
+    assert.equal(out.items[docks.id].plan, undefined, 'the outdoor container stays a blob');
+
+    // A house of floors: the house is not the lowest container, each floor is.
+    const floors = buildAtlas(obs(
+        ['House', 'Floor 1', 'A'],
+        ['House', 'Floor 1', 'B'],
+        ['House', 'Floor 2', 'C'],
+        ['House', 'Floor 2', 'D'],
+        ['House', 'Garage'],
+    ));
+    const house2 = Object.values(floors.nodes).find(n => n.name === 'House');
+    const floor1 = Object.values(floors.nodes).find(n => n.name === 'Floor 1');
+    const out2 = layoutAtlas(floors, { depth: 99, plans: () => true });
+    assert.equal(out2.items[house2.id].plan, undefined, 'a parent of containers is never a plan');
+    assert.ok(out2.items[floor1.id].plan, 'the lowest container plans');
+
+    // A vehicle keeps its deck mode.
+    const ride = buildAtlas(obs(
+        ['USA', 'Mike\u2019s backyard', 'En Route', 'Mike\u2019s bike'],
+        ['USA', 'Mike\u2019s backyard', 'En Route', 'Mike\u2019s bike', 'Seat'],
+        ['USA', 'Mike\u2019s backyard', 'En Route', 'Mike\u2019s bike', 'Pegs'],
+    ));
+    const bike = Object.values(ride.nodes).find(n => n.name === 'Mike\u2019s bike');
+    const deck = layoutAtlas(ride, { depth: 99, inside: bike.id, plans: () => true });
+    assert.equal(deck.items[bike.id].plan, undefined, 'ships keep their deck mode');
+
+    // One room is not a plan.
+    const solo = buildAtlas(obs(['House', 'Bedroom']));
+    const out3 = layoutAtlas(solo, { depth: 99, plans: () => true });
+    assert.equal(out3.items[Object.values(solo.nodes).find(n => n.name === 'House').id].plan, undefined,
+        'one room is not a plan');
+
+    // Above 24 rooms the plan is unreadable anyway - back to the pack.
+    const big = buildAtlas(obs(...Array.from({ length: 25 }, (_, i) => ['House', `Room ${i + 1}`])));
+    const out4 = layoutAtlas(big, { depth: 99, plans: () => true });
+    assert.equal(out4.items[Object.values(big.nodes).find(n => n.name === 'House').id].plan, undefined,
+        '25 rooms fall back to the pack');
+});
+
+test('lab plans: a door needs two rooms, scene after scene', () => {
+    const keysOf = atlas => {
+        const out = layoutAtlas(atlas, { depth: 99, plans: () => true });
+        const item = Object.values(out.items).find(i => i.plan);
+        return [
+            ...item.plan.doors.map(d => [d.a, d.b].sort().join('|')),
+            ...item.plan.trails.map(([a, b]) => [a.id, b.id].sort().join('|')),
+        ].sort();
+    };
+    const key = (atlas, a, b) => {
+        const id = Object.fromEntries(Object.values(atlas.nodes).map(n => [n.name, n.id]));
+        return [id[a], id[b]].sort().join('|');
+    };
+
+    const adjacent = buildAtlas(obs(['House', 'A'], ['House', 'B'], ['House', 'A'], ['House', 'C'], ['House', 'C']));
+    assert.deepEqual(keysOf(adjacent), [key(adjacent, 'A', 'B'), key(adjacent, 'A', 'C')].sort(),
+        'consecutive scenes in two rooms are one pair; a repeated room is none');
+
+    const elsewhere = buildAtlas(obs(['House', 'A'], ['The Docks', 'Pier 9'], ['House', 'B']));
+    assert.deepEqual(keysOf(elsewhere), [], 'a scene elsewhere in between breaks the pair');
+
+    const transit = buildAtlas(obs(['House', 'A'], ['En Route'], ['House', 'B']));
+    assert.deepEqual(keysOf(transit), [], 'a transit observation stands nowhere, so it pairs nothing');
+});

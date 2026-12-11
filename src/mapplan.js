@@ -22,10 +22,21 @@
  * module never learns about pixels beyond UNIT.
  */
 
-import { hashFold } from './mapdata.js';
-
 /** Pixels per grid unit. */
 export const UNIT = 22;
+
+/**
+ * FNV-1a over a string - the same hash `hashFold` runs in mapdata.js, kept
+ * local so the lab module stands alone (and dies alone, if the lab does).
+ */
+function hash(s) {
+    let h = 2166136261;
+    for (const c of String(s)) {
+        h ^= c.charCodeAt(0);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
 
 /**
  * mulberry32: the tiny deterministic generator the approved mock drew with -
@@ -43,7 +54,7 @@ function randomFrom(seed) {
 }
 
 /** One deterministic coin flip per key: `unit('seed', 'room', 3)` is always the same. */
-const unit = (...key) => randomFrom(hashFold(key.join('|')))();
+const unit = (...key) => randomFrom(hash(key.join('|')))();
 
 const SMALL = [[3, 3], [4, 3], [3, 4]];
 const LARGE = [[8, 6], [7, 6], [8, 7]];
@@ -59,7 +70,7 @@ const MED = [[5, 5], [6, 5], [5, 6], [6, 6]];
  */
 export function roomSize(name, seed = '') {
     const n = String(name).toLowerCase();
-    const r = randomFrom(hashFold(seed + n));
+    const r = randomFrom(hash(seed + n));
     const pick = options => options[Math.floor(r() * options.length)];
     let cls = 'med';
     let w;
@@ -206,4 +217,82 @@ export function planRooms(roomsInFirstSeenOrder, walkedPairs, seed) {
         doors.push({ a, b, ...wall, start, width, into: A.w * A.h <= B.w * B.h ? a : b });
     }
     return { rooms, doors, trails };
+}
+
+/**
+ * One container's plan in PIXELS: the grid scaled by UNIT and anchored so the
+ * FIRST room's centre sits on the container's origin - the same anchor
+ * discipline `pack()` uses (its first item sits at 0,0), and the one frame in
+ * which a growing story never slides a room already placed. (The approved
+ * mock centred the plan's bounding box because it drew a story whose end it
+ * already knew; a growing story would re-centre on every rebuild, which
+ * hard rule 1 forbids. The box is still returned - the renderer and the
+ * container's radius want it.)
+ *
+ * Rooms carry both their pixel rect (x, y, w, h - relative to the container
+ * centre) and their grid rect (gx, gy, gw, gh): the renderer builds wall
+ * segments on grid keys and draws in pixels. Doors carry their pixel values
+ * with the grid values kept under `g` for the same reason. Trails pair the
+ * same room objects `rooms` holds.
+ *
+ * @param {{ id: string, name: string }[]} roomsInFirstSeenOrder
+ * @param {[string, string][]} walkedPairs
+ * @param {string} seed the building's hashFold
+ * @returns {{ rooms: object[], doors: object[], trails: [object, object][], box: { x0: number, y0: number, x1: number, y1: number }, inner: number }}
+ */
+export function planLayout(roomsInFirstSeenOrder, walkedPairs, seed) {
+    const { rooms, doors, trails } = planRooms(roomsInFirstSeenOrder, walkedPairs, seed);
+    const offX = -(rooms[0].x + rooms[0].w / 2) * UNIT;
+    const offY = -(rooms[0].y + rooms[0].h / 2) * UNIT;
+
+    const byId = new Map();
+    const outRooms = rooms.map(room => {
+        const out = {
+            id: room.id,
+            name: room.name,
+            cls: room.cls,
+            open: room.open,
+            gx: room.x,
+            gy: room.y,
+            gw: room.w,
+            gh: room.h,
+            x: room.x * UNIT + offX,
+            y: room.y * UNIT + offY,
+            w: room.w * UNIT,
+            h: room.h * UNIT,
+        };
+        byId.set(room.id, out);
+        return out;
+    });
+
+    const along = door => (door.vertical ? 'y' : 'x');
+    const across = door => (door.vertical ? 'x' : 'y');
+    const scale = (value, axis) => value * UNIT + (axis === 'x' ? offX : offY);
+    const outDoors = doors.map(door => ({
+        a: door.a,
+        b: door.b,
+        into: door.into,
+        vertical: door.vertical,
+        at: scale(door.at, across(door)),
+        from: scale(door.from, along(door)),
+        to: scale(door.to, along(door)),
+        start: scale(door.start, along(door)),
+        width: door.width * UNIT,
+        g: { at: door.at, from: door.from, to: door.to, start: door.start, width: door.width },
+    }));
+
+    const outTrails = trails.map(([a, b]) => [byId.get(a.id), byId.get(b.id)]);
+
+    const box = {
+        x0: Math.min(...outRooms.map(r => r.x)),
+        y0: Math.min(...outRooms.map(r => r.y)),
+        x1: Math.max(...outRooms.map(r => r.x + r.w)),
+        y1: Math.max(...outRooms.map(r => r.y + r.h)),
+    };
+    const inner = Math.max(...outRooms.map(r => Math.max(
+        Math.hypot(r.x, r.y),
+        Math.hypot(r.x + r.w, r.y),
+        Math.hypot(r.x, r.y + r.h),
+        Math.hypot(r.x + r.w, r.y + r.h))));
+    return { rooms: outRooms, doors: outDoors, trails: outTrails, box, inner };
 }

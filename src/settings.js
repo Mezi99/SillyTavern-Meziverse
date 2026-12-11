@@ -163,6 +163,14 @@ const DEFAULTS = {
     // dawn light, night tint, rain or dust on the hills. The Ink land only;
     // the flat chart stays itself.
     mapTerrainSky: true,
+    // LAB-FLOORPLAN: indoor places drawn as floor plans instead of pins in
+    // a blob. The lab's toggle - off draws today's map byte for byte.
+    mapPlan: false,
+    // How a plan's rooms are filled: 'fill' (the room's picture fills the
+    // room), 'window' (code-drawn floor, the picture inset as a framed
+    // window), 'palette' (no picture; floor and top edge take the picture's
+    // colours).
+    mapPlanStyle: 'fill',
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,

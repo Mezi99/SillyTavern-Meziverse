@@ -58,6 +58,7 @@ let atlas = null;
 let derived = null;
 let layout = null;
 let layoutDepth = null;
+let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layout's identity
 let lastSignature = null;
 let lastChatId = null;
 let selectedKey = null;
@@ -439,15 +440,23 @@ function ensure() {
         derived = atlas ? deriveLegs(atlas) : null;
         layout = null;
         layoutDepth = null;
+        layoutPlans = null;
 
         if (selectedKey && !findByKey(selectedKey)) selectedKey = null;
         if (!atlas) console.debug(`${LOG} no places to map`);
     }
 
     const depth = depthValue();
-    if (atlas && (layoutDepth !== depth || !layout)) {
+    const planOn = !!settings().mapPlan;
+    if (atlas && (layoutDepth !== depth || layoutPlans !== planOn || !layout)) {
         layoutDepth = depth;
-        layout = layoutAtlas(atlas, { depth, landings: landingsFrom(derived) });
+        layoutPlans = planOn;
+        layout = layoutAtlas(atlas, {
+            depth,
+            landings: landingsFrom(derived),
+            // LAB-FLOORPLAN: indoor containers draw as floor plans (lab toggle).
+            plans: planOn ? node => !isOutdoor(node) : undefined,
+        });
     }
 
     if (atlas && insideKey) {

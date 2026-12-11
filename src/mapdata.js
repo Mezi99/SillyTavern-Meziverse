@@ -34,6 +34,7 @@
  */
 
 import { describeScenes } from './scene.js';
+import { planLayout } from './mapplan.js';   // LAB-FLOORPLAN: the floor-plan lab's pure module
 
 /* ---------- chain splitting ---------- */
 
@@ -1216,10 +1217,11 @@ function pack(items, gap, seed) {
  * journey edge draws to it, so collapsing the depth never loses a leg.
  *
  * @param {object} atlas the `buildAtlas` result
- * @param {{depth?: number}} [options] 2, 3 or 4 levels, or 99 for everything
+ * @param {{depth?: number, plans?: (node:object)=>boolean}} [options] 2, 3 or 4 levels, or 99 for everything;
+ *   `plans` is the lab's indoor test (see the LAB-FLOORPLAN seam below)
  * @returns {{items:Record<string,object>, order:object[], roots:object[], bounds:{x0:number,x1:number,y0:number,y1:number}, anchor:(id:string)=>object|null}}
  */
-export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } = {}) {
+export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, plans = null } = {}) {
     const nodes = atlas?.nodes || {};
     const landAt = landings instanceof Set ? landings : new Set(landings || []);
     const kidsOf = node => (node.children || [])
@@ -1233,6 +1235,47 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } =
     const expands = node => kidsOf(node).length > 0
         && (depth === 99 || levelOf(node) < depth - 1);
 
+    /* LAB-FLOORPLAN: begin lab seam - indoor floor plans (src/mapplan.js).
+       Delete this block, the plan branch in `lay`, the two lines in `walk`
+       and the mapplan.js import to take the lab out whole. */
+    const planOn = typeof plans === 'function';
+    /* Where each observation STOOD - its deepest node, with transit
+       observations and vehicle rides standing nowhere. The walked pairs a
+       plan's doors come from read this; deriveLegs stays untouched. */
+    const ownOf = planOn
+        ? (Array.isArray(atlas?.observations) ? atlas.observations : []).map(entry => {
+            if (!entry || entry.transit || !entry.nodeId) return null;
+            for (let at = nodes[entry.nodeId]; at; at = at.parentId ? nodes[at.parentId] : null) {
+                if (at.kind === 'mobile' || at.kind === 'transient') return null;
+            }
+            return entry.nodeId;
+        })
+        : [];
+    /* The walked pairs of ONE container: consecutive observations that stood
+       in two DIFFERENT rooms of it (a room's descendants map up to the
+       direct child). Consecutive is adjacent in the observation list - a
+       scene anywhere in between, a transit observation or a vehicle ride
+       breaks the pair, so a walk that crossed outside is never a door. */
+    const planPairs = (node, roomIds) => {
+        const pairs = [];
+        const childOf = fromId => {
+            for (let at = nodes[fromId]; at; at = at.parentId ? nodes[at.parentId] : null) {
+                if (at.parentId === node.id) return roomIds.has(at.id) ? at.id : null;
+            }
+            return null;
+        };
+        for (let i = 0; i < ownOf.length - 1; i += 1) {
+            const a = ownOf[i];
+            const b = ownOf[i + 1];
+            if (!a || !b || a === b) continue;
+            const ca = childOf(a);
+            const cb = childOf(b);
+            if (ca && cb && ca !== cb) pairs.push([ca, cb]);
+        }
+        return pairs;
+    };
+    /* LAB-FLOORPLAN: end lab seam helpers */
+
     const lay = node => {
         if (!expands(node)) return { n: node, r: PIN_R, pin: true, kids: [] };
         const subs = kidsOf(node).map(lay);
@@ -1243,6 +1286,38 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } =
            always sits inside the blob. */
         const wantsHub = node.kind !== 'mobile' && node.kind !== 'transient'
             && (landAt.has(node.id) || (node.stops || 0) > 0);
+        /* LAB-FLOORPLAN: an indoor container whose visible children are all
+           pins (2..24 of them) draws as a floor plan instead of a packed
+           blob. The hub pin - the story stood at the building itself - stays
+           out of the grid and lands centred just above the plan. Off, or any
+           rule failing, the code path below is exactly today's. */
+        if (planOn && plans(node) && node.kind !== 'mobile' && node.kind !== 'transient'
+            && subs.length >= 2 && subs.length <= 24 && subs.every(s => s.pin && !s.hub)) {
+            const built = planLayout(
+                subs.map(s => ({ id: s.n.id, name: s.n.name })),
+                planPairs(node, new Set(subs.map(s => s.n.id))),
+                hashFold(node.fold));
+            subs.forEach((sub, i) => {
+                const room = built.rooms[i];
+                sub.x = room.x + room.w / 2;
+                sub.y = room.y + room.h / 2;
+                sub.room = room;
+            });
+            let reach = built.inner;
+            if (wantsHub) {
+                const hub = { x: (built.box.x0 + built.box.x1) / 2, y: built.box.y0 - PIN_R - 12 };
+                subs.push({ n: node, x: hub.x, y: hub.y, r: PIN_R, pin: true, hub: true, kids: [] });
+                reach = Math.max(reach, Math.hypot(hub.x, hub.y) + PIN_R);
+            }
+            return {
+                n: node,
+                r: Math.max(reach + PLACE_PAD.plot, PIN_R + PLACE_PAD.plot),
+                pin: false,
+                kids: subs,
+                plan: { rooms: built.rooms, doors: built.doors, trails: built.trails },
+            };
+        }
+        /* LAB-FLOORPLAN: end lab seam */
         if (wantsHub) subs.push({ n: node, r: PIN_R, pin: true, hub: true, kids: [] });
         const inner = pack(subs, levelOf(node) >= 2 ? 14 : 32, hashFold(node.fold));
         const pad = levelOf(node) === 0 ? PLACE_PAD.region : levelOf(node) === 1 ? PLACE_PAD.city : PLACE_PAD.plot;
@@ -1269,6 +1344,17 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } =
         }
         item.ax = ox + item.x;
         item.ay = oy + item.y;
+        /* LAB-FLOORPLAN: plan geometry is container-relative - carry it to
+           absolute coordinates beside its item (the renderer draws from
+           these; nothing else reads them). */
+        if (item.room) {
+            item.room.ax = ox + item.room.x;
+            item.room.ay = oy + item.room.y;
+        }
+        if (item.plan) {
+            item.plan.ax = item.ax;
+            item.plan.ay = item.ay;
+        }
         /* a hub shares its node with the blob that holds it - keep both */
         out.items[item.hub ? `hub:${item.n.id}` : item.n.id] = item;
         out.order.push(item);
