@@ -88,7 +88,7 @@
     --mz-dur: 180ms;
     --mz-dur-mark: 300ms;
     --mz-bg-xfade: 800ms;
-    --mz-port-xfade: 400ms;
+    --mz-port-xfade: 300ms;
     --mz-ease: cubic-bezier(.22, .68, .28, 1);
 
     /* layers, inside the root only */
