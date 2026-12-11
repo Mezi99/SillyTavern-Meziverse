@@ -553,6 +553,10 @@ const FRAME_HTML = `
                     </div>
                 </div>
                 <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Floor plans</b><button type="button" class="mz-hint" data-tip="LAB: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws today's pins." aria-label="LAB: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws today's pins.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="false" aria-label="Floor plans" data-mz-action="map-plan"><i></i></button>
+                </div>
+                <div class="mz-set-row">
                     <span class="mz-set-label"><b>Land</b><button type="button" class="mz-hint" data-tip="Terrain paints the story's land under the map; Flat is the plain chart." aria-label="Terrain paints the story's land under the map; Flat is the plain chart.">i</button></span>
                     <div class="mz-seg" role="group" aria-label="Map land">
                         <button type="button" data-mz-pick-mapland="ink">Terrain</button>
@@ -1635,6 +1639,12 @@ function applyMap() {
     }
     for (const button of root.querySelectorAll('[data-mz-action="map-terrain-sky"]')) {
         const isOn = settings().mapTerrainSky !== false;
+        button.classList.toggle('is-on', isOn);
+        button.setAttribute('aria-checked', String(isOn));
+    }
+    // LAB-FLOORPLAN: the lab's toggle
+    for (const button of root.querySelectorAll('[data-mz-action="map-plan"]')) {
+        const isOn = !!settings().mapPlan;
         button.classList.toggle('is-on', isOn);
         button.setAttribute('aria-checked', String(isOn));
     }
@@ -3303,6 +3313,13 @@ function wireActions() {
                 break;
             case 'map-terrain-fog':
                 settings().mapTerrainFog = !settings().mapTerrainFog;
+                applyMap();
+                saveSettings();
+                break;
+            case 'map-plan':
+                // LAB-FLOORPLAN: the lab's toggle - applyMap re-lays the
+                // chart (the layout cache key reads the flag).
+                settings().mapPlan = !settings().mapPlan;
                 applyMap();
                 saveSettings();
                 break;

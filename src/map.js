@@ -216,6 +216,11 @@ const WIN_HTML = `
                 <button type="button" aria-pressed="true" data-mz-map-look="ink">Terrain</button>
                 <button type="button" aria-pressed="false" data-mz-map-look="flat">Flat</button>
             </div>
+            <!-- LAB-FLOORPLAN: the lab's A/B chips - same setting as the Floor plans switch -->
+            <div class="mz-map-seg" role="group" aria-label="Floor plans">
+                <button type="button" aria-pressed="false" data-mz-map-plan="0">Plan: Off</button>
+                <button type="button" aria-pressed="false" data-mz-map-plan="1">Plan: On</button>
+            </div>
             <div class="mz-map-seg">
                 <button type="button" aria-pressed="true" data-mz-map-layer="trails">${svg('m-route')}Journeys</button>
                 <button type="button" aria-pressed="true" data-mz-map-layer="flags">Flags</button>
@@ -564,6 +569,99 @@ function isOutdoor(node) {
     return !!kinded && kinded.locationTag === 'Outdoor';
 }
 
+/* LAB-FLOORPLAN: begin lab seam - the floor plans' furniture (see the
+   matching seam in mapdata.js and src/mapplan.js). Delete this function,
+   the two marked spots in renderChart and the css block to take the lab
+   out whole. */
+
+/**
+ * The plan group of every container that carries one, drawn over the
+ * territory and under the pins: drop shadows per room, room floors, ONE
+ * wall path (shared walls drawn once, door gaps cut out), door swings (a
+ * dark under-stroke and a light stroke so they read on pictures AND plain
+ * floors), and dotted trails for walks between rooms that share no wall.
+ * Everything is container-local - the group translates to the container.
+ */
+function planGroupSvg(lay) {
+    const groups = [];
+    for (const item of lay.order) {
+        if (!item.plan) continue;
+        const { rooms, doors, trails } = item.plan;
+        const shadows = [];
+        const floors = [];
+        for (const room of rooms) {
+            shadows.push(`<rect class="mzc-shadow" x="${f1(room.x + 5)}" y="${f1(room.y + 7)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
+            floors.push(`<rect class="mzc-floor${room.open ? ' is-open' : ''}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
+        }
+
+        /* One set of unit segments over all room perimeters - shared walls
+           appear once - with each door's gap cut out of it. */
+        const unit = rooms.length ? rooms[0].w / rooms[0].gw : 1;
+        const offX = rooms.length ? rooms[0].x - rooms[0].gx * unit : 0;
+        const offY = rooms.length ? rooms[0].y - rooms[0].gy * unit : 0;
+        const segs = new Map();
+        for (const room of rooms) {
+            for (let i = 0; i < room.gw; i += 1) {
+                segs.set(`h,${room.gx + i},${room.gy}`, 1);
+                segs.set(`h,${room.gx + i},${room.gy + room.gh}`, 1);
+            }
+            for (let j = 0; j < room.gh; j += 1) {
+                segs.set(`v,${room.gx},${room.gy + j}`, 1);
+                segs.set(`v,${room.gx + room.gw},${room.gy + j}`, 1);
+            }
+        }
+        for (const door of doors) {
+            for (let i = 0; i < door.g.width; i += 1) {
+                segs.delete(door.vertical ? `v,${door.g.at},${door.g.start + i}` : `h,${door.g.start + i},${door.g.at}`);
+            }
+        }
+        let wallD = '';
+        segs.forEach((_, key) => {
+            const [kind, x, y] = key.split(',');
+            const gx = Number(x) * unit + offX;
+            const gy = Number(y) * unit + offY;
+            wallD += kind === 'h'
+                ? `M${f1(gx)} ${f1(gy)}L${f1(gx + unit)} ${f1(gy)}`
+                : `M${f1(gx)} ${f1(gy)}L${f1(gx)} ${f1(gy + unit)}`;
+        });
+
+        /* Doors: a gap in the wall and a quarter-arc swing into the smaller
+           room - hinge at the gap's start, leaf perpendicular to the wall. */
+        const swings = [];
+        for (const door of doors) {
+            const into = rooms.find(room => room.id === door.into) || rooms[0];
+            const hx = door.vertical ? door.at : door.start;
+            const hy = door.vertical ? door.start : door.at;
+            const t = door.vertical ? [0, 1] : [1, 0];
+            const n = door.vertical
+                ? [into.x + into.w / 2 > door.at ? 1 : -1, 0]
+                : [0, into.y + into.h / 2 > door.at ? 1 : -1];
+            const len = door.width;
+            const ex = hx + t[0] * len;
+            const ey = hy + t[1] * len;
+            const tx = hx + n[0] * len;
+            const ty = hy + n[1] * len;
+            const cross = n[0] * t[1] - n[1] * t[0];
+            const d = `M${f1(hx)} ${f1(hy)}L${f1(tx)} ${f1(ty)}M${f1(tx)} ${f1(ty)}A${f1(len)} ${f1(len)} 0 0 ${cross > 0 ? 1 : 0} ${f1(ex)} ${f1(ey)}`;
+            swings.push(`<path class="mzc-door-under" d="${d}"/><path class="mzc-door-over" d="${d}"/>`);
+        }
+
+        /* A walk between rooms that share no wall (the fire escape to the
+           bedroom through the window) stays an honest dotted trail. */
+        const trailSvg = trails.map(([a, b]) => {
+            const ax = a.x + a.w / 2;
+            const ay = a.y + a.h / 2;
+            const bx = b.x + b.w / 2;
+            const by = b.y + b.h / 2;
+            return `<path class="mzc-plantrail" d="M${f1(ax)} ${f1(ay)}Q${f1((ax + bx) / 2 + 14)} ${f1((ay + by) / 2 - 14)} ${f1(bx)} ${f1(by)}"/>`;
+        });
+
+        groups.push(`<g class="mzc-plan" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${shadows.join('')}${floors.join('')}<path class="mzc-wall" d="${wallD}"/>${swings.join('')}${trailSvg.join('')}</g>`);
+    }
+    return groups.length ? `<g class="mzc-plans">${groups.join('')}</g>` : '';
+}
+/* LAB-FLOORPLAN: end lab seam */
+
 /* ---------- the chart renderer (SVG string, no DOM) ---------- */
 
 function randomFrom(seed) {
@@ -831,7 +929,9 @@ function renderChart(mode) {
         const cls = item.n.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
         const amp = level === 0 ? 0.12 : level === 1 ? 0.09 : 0.07;
         const d = blob(item.ax, item.ay, item.r, hashFold(item.n.fold), amp);
-        terr.push(`<path class="mzc-terr mzc-${cls}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
+        // LAB-FLOORPLAN: a plan lies on its territory - the blob stays for
+        // selection and the terrain colours but goes quiet under it.
+        terr.push(`<path class="mzc-terr mzc-${cls}${item.plan ? ' is-plan' : ''}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
         if (ALIGN_DEBUG) align.push(`<path d="${d}"/>`);
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
@@ -851,6 +951,13 @@ function renderChart(mode) {
         }
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
+
+    // LAB-FLOORPLAN: the floor plans go over the territory and under the
+    // pins; the minimap keeps nodes instead (a plan is not readable there).
+    if (!mini) {
+        const plansSvg = planGroupSvg(lay);
+        if (plansSvg) parts.push(plansSvg);
+    }
 
     /* journeys: dotted legs, thicker the more travelled, the latest flowing.
        The walks are shared with the terrain's roads and fog corridors - one
@@ -917,6 +1024,35 @@ function renderChart(mode) {
         const hiddenKids = node.children.filter(id => nodes[id].kind !== 'mobile' && nodes[id].kind !== 'transient').length;
 
         if (markers) markers.push([item.ax, item.ay]);
+        // LAB-FLOORPLAN: a plan's room draws as its rectangle - the SAME
+        // group semantics (data-node, tabindex, title), so selection, the
+        // right rail and the pointer hit-testing are untouched; the hit
+        // area is the room itself. The pin (and its ping) stays on the
+        // room - a picture fill replaces it in a later lab phase.
+        if (item.room && !mini) {
+            const room = item.room;
+            const half = { x: room.w / 2, y: room.h / 2 };
+            const isHall = room.cls === 'hall';
+            const pinX = isHall ? -half.x + 20 : 0;
+            pins.push(`<g class="mzc-pin is-room lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
+        <rect class="mzc-roomhit" x="${f1(-half.x)}" y="${f1(-half.y)}" width="${f1(room.w)}" height="${f1(room.h)}" fill="transparent"/>
+        ${isNow ? `<rect class="mzc-roomnow" x="${f1(-half.x + 2)}" y="${f1(-half.y + 2)}" width="${f1(room.w - 4)}" height="${f1(room.h - 4)}"/>` : ''}
+        ${isNow ? `<circle class="mzc-ping" cx="${f1(pinX)}" r="${r + 4}"/><circle class="mzc-ping p2" cx="${f1(pinX)}" r="${r + 4}"/>` : ''}
+        <g transform="translate(${f1(pinX)} 0)">
+        <circle class="mzc-pin-disc" r="${r}"/>
+        ${stopped ? icon('map', 0, 0, r * 0.9) : ''}
+        ${img ? `<image href="${esc(img)}" x="${-r}" y="${-r}" width="${2 * r}" height="${2 * r}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+        <circle class="mzc-pin-ring" r="${r}"/>
+        </g>
+        ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
+        ${parked && !mini ? `<g class="mzc-parked" transform="translate(${f1(half.x - 10)} ${f1(-half.y + 10)})"><circle r="8"/>${icon(`m-${travelMode(parked.name).glyph}`, 0, 0, 10)}</g>` : ''}
+        ${people.length ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
+        ${label ? (isHall
+            ? `<text class="mzc-pin-label" x="${f1(-half.x + 36)}" y="3.5" text-anchor="start">${esc(trunc(node.name, 18))}</text>`
+            : `<text class="mzc-pin-label" x="0" y="${f1(half.y - 6)}" text-anchor="middle">${esc(trunc(node.name, 18))}</text>`) : ''}
+        <title>${esc(node.name)}</title></g>`);
+            return;
+        }
         pins.push(`<g class="mzc-pin lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}${mini && !label ? ' is-quiet' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
         ${isNow ? `<circle class="mzc-ping" r="${r + 4}"/><circle class="mzc-ping p2" r="${r + 4}"/>` : ''}
         <circle class="mzc-pin-disc" r="${r}"/>
@@ -1111,6 +1247,11 @@ function syncLookChips() {
         button.setAttribute('aria-pressed', String(!flat && !!settings().mapTerrainFog));
         button.disabled = flat;
         button.setAttribute('aria-disabled', String(flat));
+    });
+    // LAB-FLOORPLAN: the lab's A/B chips
+    const planOn = !!settings().mapPlan;
+    win.querySelectorAll('[data-mz-map-plan]').forEach(button => {
+        button.setAttribute('aria-pressed', String((button.dataset.mzMapPlan === '1') === planOn));
     });
 }
 
@@ -2208,6 +2349,13 @@ function wireWin() {
             saveSettings();
             ensure();
             view.placed = false;
+            renderWin();
+        } else if (button.dataset.mzMapPlan !== undefined) {
+            // LAB-FLOORPLAN: the lab's A/B toggle - the layout cache key
+            // reads the flag, so ensure() re-lays the chart either way.
+            settings().mapPlan = button.dataset.mzMapPlan === '1';
+            saveSettings();
+            ensure();
             renderWin();
         } else if (button.dataset.mzMapLook) {
             settings().mapTerrain = button.dataset.mzMapLook;
