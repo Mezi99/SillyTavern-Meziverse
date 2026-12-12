@@ -27,7 +27,8 @@ import {
     stoodPlaces,
 } from './mapdata.js';
 import { recordSrc } from './backgrounds.js';
-import { bgStore, chatMessages, currentChatId, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
+import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
+import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, setLotOverride, terrainStore } from './st.js';
 import { mapMiniOn, mapOn, saveSettings, settings } from './settings.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord, weatherFx } from './terrain.js';
 
@@ -59,6 +60,9 @@ let derived = null;
 let layout = null;
 let layoutDepth = null;
 let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layout's identity
+let layoutLots = null;    // LAB-FLOORPLAN: ...and so is the user's lot hand
+let lotClasses = null;    // LAB-FLOORPLAN: per-place indoor/outdoor verdicts
+let lotInfo = null;       // LAB-FLOORPLAN: the resolved lots ({ ids, why, rejected })
 let lastSignature = null;
 let lastChatId = null;
 let selectedKey = null;
@@ -453,14 +457,22 @@ function ensure() {
 
     const depth = depthValue();
     const planOn = !!settings().mapPlan;
-    if (atlas && (layoutDepth !== depth || layoutPlans !== planOn || !layout)) {
+    // LAB-FLOORPLAN: lots resolve beside the layout, and the user's hand
+    // (the override store) is part of the layout's identity.
+    const overrides = lotOverrides();
+    const overrideSig = [...overrides].map(([key, flag]) => `${key}=${flag}`).sort().join('|');
+    if (atlas && (layoutDepth !== depth || layoutPlans !== planOn || layoutLots !== overrideSig || !layout)) {
         layoutDepth = depth;
         layoutPlans = planOn;
+        layoutLots = overrideSig;
+        lotClasses = planOn ? classifyPlaces(atlas) : null;
+        lotInfo = planOn ? resolveLots(atlas, lotClasses, overrides) : null;
         layout = layoutAtlas(atlas, {
             depth,
             landings: landingsFrom(derived),
-            // LAB-FLOORPLAN: indoor containers draw as floor plans (lab toggle).
-            plans: planOn ? node => !isOutdoor(node) : undefined,
+            // LAB-FLOORPLAN: the resolved lots draw as plates with plans.
+            lots: planOn && lotInfo ? lotInfo.ids : undefined,
+            classes: planOn && lotClasses ? lotClasses : undefined,
         });
     }
 
@@ -1095,6 +1107,26 @@ function renderChart(mode) {
        and a red ring wherever a trail ends on nothing drawn */
     if (ALIGN_DEBUG) {
         parts.push(`<g class="mzc-align">${align.join('')}</g>`);
+        // LAB-FLOORPLAN: the lot inspector - every resolved lot in red with
+        // its id and why; the junk counts go to the console.
+        if (lotInfo && !deck) {
+            const outlines = [];
+            for (const id of lotInfo.ids) {
+                const item = lay.items[id];
+                if (!item) continue;
+                const why = lotInfo.why.get(id) || '';
+                const shape = item.plate
+                    ? `<rect x="${f1(item.ax + item.plate.x)}" y="${f1(item.ay + item.plate.y)}" width="${f1(item.plate.w)}" height="${f1(item.plate.h)}" rx="26"/>`
+                    : `<circle cx="${f1(item.ax)}" cy="${f1(item.ay)}" r="${f1(item.r)}"/>`;
+                outlines.push(`${shape}<text x="${f1(item.ax)}" y="${f1(item.ay)}" text-anchor="middle">${esc(id)} \u00b7 ${why}</text>`);
+            }
+            if (outlines.length) parts.push(`<g class="mzc-alignlots">${outlines.join('')}</g>`);
+            console.debug(`${LOG} lots`, {
+                resolved: lotInfo.ids.size,
+                unmatched: atlas.flags.lotUnmatched || 0,
+                rejected: lotInfo.rejected,
+            });
+        }
         if (!deck) {
             const orphan = [];
             for (const { from, to } of walks) {
@@ -1433,12 +1465,26 @@ function renderDetail() {
         .map(id => atlas.nodes[id])
         .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient').length;
 
+    // LAB-FLOORPLAN: the lot override - three-way, with the resolver's
+    // reason under Auto. Containers only; the decision lives in the chat.
+    const lotable = !mobile && (Number.isFinite(node.level) ? node.level : 99) >= 2;
+    const userLot = lotOverrides().get(node.key);
+    const lotWhy = lotInfo ? lotInfo.why.get(node.id) : '';
+    const reason = lotWhy === 'declared' ? 'declared by the story'
+        : lotWhy === 'structural' ? 'guessed from structure'
+            : lotWhy === 'override' ? 'set by hand' : '';
+
     els.detail.innerHTML = `
         ${thumb ? `<div class="mz-map-hero"><img alt="" src="${esc(thumb)}"></div>` : ''}
         <div class="mz-map-card">
             <div><h3>${esc(node.name)}</h3><p class="mz-map-crumb">${esc(path.slice(0, -1).join(' \u203a ') || 'Top level')}</p></div>
             <div class="mz-map-chips">${chips.join('')}</div>
             ${mobile && rooms ? `<button class="mz-btn-ghost mz-map-lookinside" type="button" data-mz-map-inside="${esc(node.key)}">Look inside \u00b7 ${rooms} ${rooms === 1 ? 'room' : 'rooms'}</button>` : ''}
+            ${lotable ? `<div class="mz-map-lotrow"><span class="mz-map-lotlabel">Site${reason ? ` <i>${esc(reason)}</i>` : ''}</span><div class="mz-map-seg" role="group" aria-label="Site">
+                <button type="button" aria-pressed="${userLot === undefined}" data-mz-map-lot="auto">Auto</button>
+                <button type="button" aria-pressed="${userLot === true}" data-mz-map-lot="on">Yes</button>
+                <button type="button" aria-pressed="${userLot === false}" data-mz-map-lot="off">No</button>
+            </div></div>` : ''}
             ${flags.length ? `<ul class="mz-map-flags">${flags.map(text => `<li>${esc(text)}</li>`).join('')}</ul>` : ''}
             ${seenHtml(node)}
             ${whoHtml(node.id)}
@@ -2357,6 +2403,16 @@ function wireWin() {
             saveSettings();
             ensure();
             renderWin();
+        } else if (button.dataset.mzMapLot) {
+            // LAB-FLOORPLAN: the lot override - save it on the chat,
+            // re-resolve, re-lay, keep the selection.
+            const node = findByKey(selectedKey);
+            if (node) {
+                const pick = button.dataset.mzMapLot;
+                setLotOverride(node.key, pick === 'on' ? true : pick === 'off' ? false : null);
+                ensure();
+                renderWin();
+            }
         } else if (button.dataset.mzMapLook) {
             settings().mapTerrain = button.dataset.mzMapLook;
             saveSettings();

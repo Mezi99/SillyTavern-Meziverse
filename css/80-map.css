@@ -377,4 +377,10 @@
 .mzc-plantrail { fill: none; stroke: var(--mzc-trail); stroke-opacity: .55; stroke-width: 1.6px; stroke-dasharray: 2 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mzc-roomhit { cursor: pointer; }
 .mzc-roomnow { fill: none; stroke: var(--mz-accent); stroke-width: 3px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mz-map-lotrow { display: flex; align-items: center; gap: 8px; }
+.mz-map-lotlabel { font-size: 11px; color: var(--mzc-name); white-space: nowrap; }
+.mz-map-lotlabel i { font-style: normal; opacity: .72; }
+.mz-map-lotlabel i::before { content: "\00b7 "; }
+.mzc-alignlots rect, .mzc-alignlots circle { fill: none; stroke: #e33; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.mzc-alignlots text { fill: #e33; font-size: 10px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; }
 
