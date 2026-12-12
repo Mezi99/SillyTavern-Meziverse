@@ -22,8 +22,8 @@
  * module never learns about pixels beyond UNIT.
  */
 
-/** Pixels per grid unit. */
-export const UNIT = 22;
+/** Pixels per grid unit - the room weight against the map's nodes. */
+export const UNIT = 15;
 
 /**
  * FNV-1a over a string - the same hash `hashFold` runs in mapdata.js, kept

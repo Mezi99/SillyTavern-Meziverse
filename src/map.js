@@ -799,17 +799,18 @@ function lotGroupsSvg(lay, ctx) {
     };
 
     /* the room's chip or label (7.5): a dark pill under a picture room, a
-       plain uppercase label on a bare floor. Coordinates are the room's
-       centred frame (the group sits at the room centre). */
+       plain label on a bare floor. The chain's own spelling, screen-sized
+       like the plate names but smaller (12 >= 9 at every zoom). Coordinates
+       are the room's centred frame. */
     const roomLabel = (room, node, picture, light) => {
         if (!node) return '';
         const name = trunc(node.name, 18);
         const hy = room.h / 2;
         if (picture) {
             const cw = name.length * 5.8 + 14;
-            return `<g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="${f1(hy - 20)}" width="${f1(cw)}" height="15" rx="7.5"/><text x="0" y="${f1(hy - 9)}" text-anchor="middle">${esc(name)}</text></g>`;
+            return `<g transform="translate(0 ${f1(hy - 12)})"><g class="mzc-lot-fixscale"><g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="-7.5" width="${f1(cw)}" height="15" rx="7.5"/><text x="0" y="3.5" text-anchor="middle">${esc(name)}</text></g></g></g>`;
         }
-        return `<text class="mzc-roomlabel${light ? ' is-light' : ''}" x="0" y="3" text-anchor="middle">${esc(name)}</text>`;
+        return `<g transform="translate(0 3)"><g class="mzc-lot-fixscale"><text class="mzc-roomlabel${light ? ' is-light' : ''}" text-anchor="middle">${esc(name)}</text></g></g>`;
     };
     /* a palette floor decides its own label colour */
     const labelLight = img => {

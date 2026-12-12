@@ -386,7 +386,7 @@
 .mzc-terr.is-dirt { fill: url(#mz-dirt); stroke: color-mix(in srgb, var(--mz-text) 32%, transparent); }
 #mz-lotmark :is(path, circle), #mz-lotdoor :is(path, circle), #mz-lotsite :is(path, circle) { fill: none; stroke: color-mix(in srgb, var(--mz-text) 78%, transparent); stroke-width: 1.15px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .mzc-lot-fixglyph { pointer-events: none; }
-.mzc-lot-name { fill: color-mix(in srgb, var(--mz-text) 82%, transparent); font-family: Georgia, 'Times New Roman', serif; font-size: 12px; font-weight: 500; letter-spacing: 1.2px; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; stroke-linejoin: round; stroke-opacity: .7; }
+.mzc-lot-name { fill: color-mix(in srgb, var(--mz-text) 82%, transparent); font-family: var(--mz-font-ui); font-size: 12px; font-weight: 600; letter-spacing: .6px; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; stroke-linejoin: round; stroke-opacity: .7; }
 
 .mzc-attach { fill: rgba(70, 86, 58, .28); stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .55; stroke-width: 1px; stroke-dasharray: 1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 
@@ -401,9 +401,9 @@
 .mzc-plantrail { fill: none; stroke: var(--mzc-trail); stroke-opacity: .55; stroke-width: 1.6px; stroke-dasharray: 2 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 
 .mzc-roomchip rect { fill: rgba(14, 12, 10, .66); }
-.mzc-roomchip text { fill: #fff; font-size: 9.5px; font-weight: 600; letter-spacing: .5px; }
+.mzc-roomchip text { fill: #fff; font-size: 9px; font-weight: 600; letter-spacing: .5px; }
 .mzc-roomchip, .mzc-roomlabel { pointer-events: none; }
-.mzc-roomlabel { fill: color-mix(in srgb, var(--mz-text) 85%, transparent); font-size: 9.5px; font-weight: 500; letter-spacing: .5px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 2.5px; stroke-linejoin: round; }
+.mzc-roomlabel { fill: color-mix(in srgb, var(--mz-text) 85%, transparent); font-size: 9px; font-weight: 500; letter-spacing: .5px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 2.5px; stroke-linejoin: round; }
 .mzc-roomlabel.is-light { fill: color-mix(in srgb, var(--mz-surface-solid) 88%, white); stroke-opacity: .45; }
 .mzc-roomdot { fill: var(--mzc-land-2); stroke: color-mix(in srgb, var(--mz-text) 38%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .mzc-roomhit { cursor: pointer; }

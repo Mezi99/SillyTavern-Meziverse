@@ -1173,7 +1173,7 @@ test('lots: every plate hugs its own rooms - and nothing else', () => {
     // the armory is ground: compact, unpinned as a plan, its floor inside it
     const armory = out.items[byName('Armory').id];
     assert.ok(armory.attach && !armory.plan, 'the armory is ground, never a plan');
-    assert.equal(armory.drawR, Math.min(60, Math.max(30, Math.min(Math.max(item.block.x1 - item.block.x0, 140), Math.max(item.block.y1 - item.block.y0, 100)) * 0.2)),
+    assert.equal(armory.drawR, Math.min(48, Math.max(26, Math.min(Math.max(item.block.x1 - item.block.x0, 140), Math.max(item.block.y1 - item.block.y0, 100)) * 0.2)),
         'attachments draw compact');
 });
 

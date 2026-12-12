@@ -1425,7 +1425,7 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
         // around the block. Outdoor things draw compact (the mock's sizing)
         // and their children ride behind the pin's count, never as free
         // pins - one deep child must not balloon the plate.
-        const compact = Math.min(60, Math.max(30, Math.min(Math.max(block.x1 - block.x0, 140), Math.max(block.y1 - block.y0, 100)) * 0.2));
+        const compact = Math.min(48, Math.max(26, Math.min(Math.max(block.x1 - block.x0, 140), Math.max(block.y1 - block.y0, 100)) * 0.2));
         const ringed = subs.filter(s => inner.includes(s) || outside.includes(s));
         const rand = randomFrom(seed);
         const placed = [];
