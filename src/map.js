@@ -969,8 +969,9 @@ function lotGroupsSvg(lay, ctx) {
                     const clip = `mzc-c${pr}`;
                     if (img) clipR.add(pr);
                     const kids = (sub.kids || []).length;
+                    const isNow = nowItem === sub || !!(nowItem && nowItem.hub && nowItem.n.id === node.id);
                     mid.push(`<g class="mzc-pin is-attach${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
-                    ${nowItem === sub ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
+                    ${isNow ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
                     <circle class="mzc-pin-disc" r="${f1(pr)}"/>
                     ${stopped ? icon('map', 0, 0, pr * 0.9) : ''}
                     ${img ? `<image data-href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
@@ -1359,11 +1360,12 @@ function renderChart(mode) {
     });
 
     landItems.forEach(item => {
-        // LAB-FLOORPLAN: rooms and a lot's hub draw inside their lot's
-        // layers, and a sub-lot draws its own node on its shape - their
-        // children draw as ordinary pins (every story place shows).
+        // LAB-FLOORPLAN: rooms and hubs draw inside their lot's layers, and
+        // a sub-lot draws its own node on its shape - their children draw
+        // as ordinary pins (every story place shows).
         if (item.room || item.attach
-            || (item.hub && lay.items[item.n.id] && (lay.items[item.n.id].lot || lay.items[item.n.id].wing))) return;
+            || (item.hub && lay.items[item.n.id]
+                && (lay.items[item.n.id].lot || lay.items[item.n.id].wing || lay.items[item.n.id].attach))) return;
         const node = item.n;
         const isNow = nowItem === item;
         const isSel = sel === node.id;
