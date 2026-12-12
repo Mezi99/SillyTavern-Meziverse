@@ -921,7 +921,7 @@ function lotGroupsSvg(lay, ctx) {
         // the name: centred ABOVE the indoor block (7.2), ~12px on screen
         // however the world zooms; the far layer shows its own copy below
         // the glyph instead
-        const name = `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(blockBox.x0 + blockBox.w / 2)} ${f1(blockBox.y0)})"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g></g>`;
+        const name = `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(blockBox.y0)})"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g></g>`;
 
         groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}"><g transform="translate(${f1(item.ax)} ${f1(item.ay)})">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${name}</g></g>`);
     }
