@@ -918,7 +918,7 @@ function lotGroupsSvg(lay, ctx) {
                     const pr = Math.min(sub.r, PIN_R);
                     const clip = `mzc-c${pr}`;
                     if (img) clipR.add(pr);
-                    const hidden = (node.children || []).filter(id => nodes[id] && nodes[id].kind !== 'mobile' && nodes[id].kind !== 'transient').length;
+                    const hidden = (node.children || []).filter(id => atlas.nodes[id] && atlas.nodes[id].kind !== 'mobile' && atlas.nodes[id].kind !== 'transient').length;
                     mid.push(`<g class="mzc-pin is-attach${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
                     ${nowItem === sub ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
                     <circle class="mzc-pin-disc" r="${f1(pr)}"/>
