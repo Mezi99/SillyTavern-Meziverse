@@ -1,5 +1,26 @@
 # Meziverse — version log
 
+## 2.17.0 - 2026-12-12
+
+**Lab: floor plans for indoor places — lots, plates and pictures.** Off by default and awaiting the author's evaluation: `mapPlan` off draws the v2.16.6 map byte for byte (a frozen-layout test enforces it). Where the first try drew "Tetris blocks on a fog map", this round changes WHERE and HOW plans appear. The LLM names the site (a new `lot` attribute in the scene tag); the site draws as a rounded plate with a fine dotted outline and its own ground in the terrain shader; its indoor rooms become a floor plan whose rooms show their own pictures, so two houses with the same rooms (both a kitchen, both a bedroom) look different at a glance; its yards and parking lots attach around it as dotted shapes, never as rooms; and detail follows the plate's on-screen size, so a map with 50+ lots stays readable.
+
+### What the first try taught us
+- Hard rectangles with bold 4.5px walls at every zoom read as Tetris blocks over the soft ink-and-fog land — and a parking lot became a room, because the old rule asked the CONTAINER whether it was indoor. Now walls are hairlines (1.1px mid, 1.9px near), the plate's ground lives in the shader where the town ground always was, and every place decides indoor/outdoor from the scenes that stood at it.
+- The building's name sat on a round blob far from its plan: the plan now owns the plate, and the name sits on the plate's top edge.
+
+### The pieces
+- **The `lot` attribute** (`<scene ... lot="Royal Palace">`, alias `site`): one level name from the tag's own location — the whole site — only on Indoor scenes. One vote per matching chain level; declarations are evidence, never truth. Old chats work without it.
+- **Classification per place** (`classifyPlaces`): the `locationTag` majority of the scenes that stood at the node, else the descendants', ties to the most recent; no evidence is never a room.
+- **Resolution** (`resolveLots`): the user's hand beats the LLM's word beats a structural guess (the nearest ancestor that owns outdoor ground; else the nearest that is not a floor or wing; never a region or city). A lot never contains another lot; a user's **No** forbids a node outright.
+- **Layout**: rooms and wings (floors, annexes — each its own small plan) in a first-seen row anchored on the lot's origin, attachments swept around the block, the plate wrapping both. A room placed once never moves; a building with one room and no ground stays an ordinary node.
+- **The look**: far = plate + dotted outline + a constant-size plan-mark glyph + the name; mid = attachments + hairline walls + translucent floors; near = picture fills (`fill` / `window` / `palette`), name chips, door swings, dotted trails, the now-ring and badges. Photos load only when a lot first reaches near. The minimap keeps the far layer only.
+- **The ground**: rounded-box town ground under plates (full inside, fading out over 26px), a muted dirt tone under outdoor-only containers.
+- **The user's hand**: right-rail **Site: Auto / Yes / No** chips with the resolver's reason, stored per chat; `?mzmapdebug=1` outlines every resolved lot in red with its id and why.
+
+### Evaluating the lab
+- The author's school, house and apartment chats; the palace (wings side by side); 50+ lots (zoom in/out, no flicker, no plans far out); the override chips; `mapPlan` off identical to today; reduced motion; a room whose picture fails to load.
+- If the lab fails: every seam is tagged `LAB-FLOORPLAN`, the two pure modules delete whole, and the frozen baseline test proves the map returns to today's. Findings get recorded either way.
+
 ## 2.16.6 - 2026-12-11
 
 The crossfade is re-cut for transparent cutouts: the outgoing sprite now leaves with the incoming one instead of popping at the end, the white edge flashes are gone, and face swaps start without a stall.

@@ -637,10 +637,9 @@ function lotGroupsSvg(lay, ctx) {
 
         const floors = [];
         const fills = [];
-        const marks = [];
         for (const room of rooms) {
             // lod 1: a translucent dark floor; lod 2: the picture or the
-            // plain floor, the chip or the label (7.5).
+            // plain floor (7.5).
             floors.push(`<rect class="mzc-roomfloor" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
             const node = lay.items[room.id] ? lay.items[room.id].n : null;
             const img = node ? thumbOf(node) : '';
@@ -653,17 +652,17 @@ function lotGroupsSvg(lay, ctx) {
                     const m = Math.min(room.w, room.h) * 0.14;
                     fills.push(`<clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
                 }
-            }
-            if (img && style === 'palette') {
+            } else if (img && style === 'palette') {
                 const pal = paletteOf(img);
                 if (pal) {
-                    const lum = 0.2126 * pal.floor[0] + 0.7152 * pal.floor[1] + 0.0722 * pal.floor[2];
                     fills.push(`<rect class="mzc-roomfloor is-palette" style="--mzc-pic:rgb(${pal.floor.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><rect class="mzc-roomband" style="--mzc-band:rgb(${pal.band.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h * 0.08)}"/>`);
-                    marks.push(roomLabel(room, node, false, lum >= 140));
-                    continue;
+                } else {
+                    fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
                 }
+            } else {
+                // a room with no picture draws the plain floor and its label
+                fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
             }
-            marks.push(roomLabel(room, node, !!img, false));
         }
 
         /* one wall path over all perimeters - shared walls once - with the
@@ -725,23 +724,29 @@ function lotGroupsSvg(lay, ctx) {
 
         return {
             floors: `<g class="mzc-planfloors" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${floors.join('')}</g>`,
-            fills: `<g class="mzc-planfills" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${fills.join('')}${marks.join('')}</g>`,
+            fills: `<g class="mzc-planfills" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${fills.join('')}</g>`,
             walls: `<g class="mzc-planwalls" transform="translate(${f1(item.ax)} ${f1(item.ay)})"><path class="mzc-wall" d="${wallD}"/></g>`,
             doors: `<g class="mzc-plandoors" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${swings.join('')}${trailSvg.join('')}</g>`,
         };
     };
 
     /* the room's chip or label (7.5): a dark pill under a picture room, a
-       plain uppercase label on a bare floor */
+       plain uppercase label on a bare floor. Coordinates are the room's
+       centred frame (the group sits at the room centre). */
     const roomLabel = (room, node, picture, light) => {
         if (!node) return '';
         const name = trunc(node.name, 18).toUpperCase();
-        const cx = room.x + room.w / 2;
+        const hy = room.h / 2;
         if (picture) {
             const cw = name.length * 5.8 + 14;
-            return `<g class="mzc-roomchip"><rect x="${f1(cx - cw / 2)}" y="${f1(room.y + room.h - 20)}" width="${f1(cw)}" height="15" rx="7.5"/><text x="${f1(cx)}" y="${f1(room.y + room.h - 9)}" text-anchor="middle">${esc(name)}</text></g>`;
+            return `<g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="${f1(hy - 20)}" width="${f1(cw)}" height="15" rx="7.5"/><text x="0" y="${f1(hy - 9)}" text-anchor="middle">${esc(name)}</text></g>`;
         }
-        return `<text class="mzc-roomlabel${light ? ' is-light' : ''}" x="${f1(cx)}" y="${f1(room.y + room.h / 2 + 3)}" text-anchor="middle">${esc(name)}</text>`;
+        return `<text class="mzc-roomlabel${light ? ' is-light' : ''}" x="0" y="3" text-anchor="middle">${esc(name)}</text>`;
+    };
+    /* a palette floor decides its own label colour */
+    const labelLight = img => {
+        const pal = style === 'palette' ? paletteOf(img) : null;
+        return !!pal && (0.2126 * pal.floor[0] + 0.7152 * pal.floor[1] + 0.0722 * pal.floor[2]) >= 140;
     };
 
     /* the room's live furniture (7.5): hit area, now-ring, badges, and the
@@ -764,6 +769,7 @@ function lotGroupsSvg(lay, ctx) {
         ${!stopped ? `<circle class="mzc-roomdot" r="10"/>` : ''}
         ${flag ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
         ${people.length ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
+        ${roomLabel(room, node, !!img, labelLight(img))}
         <title>${esc(node.name)}</title></g>`;
     };
 

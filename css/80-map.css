@@ -385,7 +385,8 @@
 
 .mzc-attach { fill: rgba(70, 86, 58, .28); stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .55; stroke-width: 1px; stroke-dasharray: 1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 
-.mzc-roomfloor { fill: color-mix(in srgb, var(--mz-text) 22%, transparent); stroke: none; pointer-events: none; }
+.mzc-roomfloor { fill: rgba(40, 36, 28, .55); stroke: none; pointer-events: none; }
+.mzc-roomfloor.is-plain { fill: var(--mzc-land); }
 .mzc-roomfloor.is-palette { fill: color-mix(in srgb, var(--mzc-pic, var(--mzc-land)) 78%, var(--mzc-land)); }
 .mzc-roomband { fill: var(--mzc-band, var(--mzc-land-3)); pointer-events: none; }
 .mzc-windowframe { fill: none; stroke: color-mix(in srgb, var(--mz-surface-solid) 92%, transparent); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
