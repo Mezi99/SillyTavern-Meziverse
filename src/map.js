@@ -1877,7 +1877,7 @@ function drawTerrain() {
     if (terrainStory !== signature) {
         terrainStory = signature;
         const fresh = chartWalks && chartWalks.sig === signature ? chartWalks.walks : null;
-        terrain.updateScene({ layout, atlas, derived, walks: fresh, record: terrainRecordForDraw(signature) });
+        terrain.updateScene({ layout, atlas, derived, walks: fresh, record: terrainRecordForDraw(signature), lotsInfo: lotInfo });
     }
     /* quality: the settings row speaks, a slow frame steps down and is
        remembered - one land, whatever the GPU can carry */
