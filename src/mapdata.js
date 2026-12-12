@@ -1443,6 +1443,7 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
         const rand = randomFrom(seed);
         const placed = [];
         outside.forEach(sub => {
+            sub.attach = true;   // drawn with the lot, never as a free pin
             placeOutside(sub, block, placed, rand);
             placed.push(sub);
         });
