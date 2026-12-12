@@ -745,7 +745,7 @@ const LOT_TILES = () => `<pattern id="mz-cobble" width="240" height="240" patter
  */
 function lotGroupsSvg(lay, ctx) {
     const { mini, sel, nowItem, flagged, clipR } = ctx;
-    const style = settings().mapPlanStyle === 'window' ? 'window' : settings().mapPlanStyle === 'palette' ? 'palette' : 'fill';
+    const style = settings().mapPlanLook === 'window' ? 'window' : settings().mapPlanLook === 'palette' ? 'palette' : 'fill';
 
     /* one plan's furniture, in the owning item's own frame */
     const planParts = item => {
@@ -1627,7 +1627,7 @@ function syncLookChips() {
     win.querySelectorAll('[data-mz-map-plan]').forEach(button => {
         button.setAttribute('aria-pressed', String((button.dataset.mzMapPlan === '1') === planOn));
     });
-    const planStyle = settings().mapPlanStyle === 'window' ? 'window' : settings().mapPlanStyle === 'palette' ? 'palette' : 'fill';
+    const planStyle = settings().mapPlanLook === 'window' ? 'window' : settings().mapPlanLook === 'palette' ? 'palette' : 'fill';
     win.querySelectorAll('[data-mz-map-plan-style]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.mzMapPlanStyle === planStyle));
     });
@@ -2791,7 +2791,7 @@ function wireWin() {
             renderWin();
         } else if (button.dataset.mzMapPlanStyle !== undefined) {
             // LAB-FLOORPLAN: how a room's picture sits on its floor
-            settings().mapPlanStyle = button.dataset.mzMapPlanStyle;
+            settings().mapPlanLook = button.dataset.mzMapPlanStyle;
             saveSettings();
             ensure();
             renderWin();
