@@ -170,7 +170,7 @@ const DEFAULTS = {
     // room), 'window' (code-drawn floor, the picture inset as a framed
     // window), 'palette' (no picture; floor and top edge take the picture's
     // colours).
-    mapPlanStyle: 'fill',
+    mapPlanStyle: 'window',
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,

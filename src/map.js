@@ -226,6 +226,12 @@ const WIN_HTML = `
                 <button type="button" aria-pressed="false" data-mz-map-plan="0">Plan: Off</button>
                 <button type="button" aria-pressed="false" data-mz-map-plan="1">Plan: On</button>
             </div>
+            <!-- LAB-FLOORPLAN: how a room's picture sits on its floor -->
+            <div class="mz-map-seg" role="group" aria-label="Room pictures">
+                <button type="button" aria-pressed="false" data-mz-map-plan-style="fill">Rooms: Fill</button>
+                <button type="button" aria-pressed="false" data-mz-map-plan-style="window">Rooms: Window</button>
+                <button type="button" aria-pressed="false" data-mz-map-plan-style="palette">Rooms: Palette</button>
+            </div>
             <div class="mz-map-seg">
                 <button type="button" aria-pressed="true" data-mz-map-layer="trails">${svg('m-route')}Journeys</button>
                 <button type="button" aria-pressed="true" data-mz-map-layer="flags">Flags</button>
@@ -701,9 +707,11 @@ function tileOf(kind) {
                 const v = (tileRnd('vv', id) - 0.5) * 10;
                 const edge = d2 - d1 < 1.1;
                 const o = (py * S + px) * 4;
-                img.data[o] = (edge ? 196 : 214) + v;
-                img.data[o + 1] = (edge ? 188 : 208) + v;
-                img.data[o + 2] = (edge ? 168 : 192) + v;
+                // a warm beige/wood floor, never near-white: the room's
+                // outline and walls read against it
+                img.data[o] = (edge ? 128 : 158) + v;
+                img.data[o + 1] = (edge ? 102 : 128) + v;
+                img.data[o + 2] = (edge ? 72 : 94) + v;
                 img.data[o + 3] = 255;
             }
         }
@@ -844,18 +852,18 @@ function lotGroupsSvg(lay, ctx) {
     };
 
     /* the room's chip or label (7.5): a dark pill under a picture room, a
-       plain label on a bare floor. The chain's own spelling, screen-sized
-       like the plate names but smaller (12 >= 9 at every zoom). Coordinates
-       are the room's centred frame. */
+       plain label on a bare floor. The chain's own spelling, typed like an
+       outdoor node's label (the same family, the same zoom - indoor and
+       outdoor places read alike). Coordinates are the room's centred frame. */
     const roomLabel = (room, node, picture, light) => {
         if (!node) return '';
         const name = trunc(node.name, 18);
         const hy = room.h / 2;
         if (picture) {
-            const cw = name.length * 5.8 + 14;
-            return `<g transform="translate(0 ${f1(hy - 12)})"><g class="mzc-lot-fixscale"><g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="-7.5" width="${f1(cw)}" height="15" rx="7.5"/><text x="0" y="3.5" text-anchor="middle">${esc(name)}</text></g></g></g>`;
+            const cw = name.length * 6.5 + 16;
+            return `<g transform="translate(0 ${f1(hy - 12)})"><g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="-8.5" width="${f1(cw)}" height="17" rx="8.5"/><text y="3.7" text-anchor="middle">${esc(name)}</text></g></g>`;
         }
-        return `<g transform="translate(0 3)"><g class="mzc-lot-fixscale"><text class="mzc-roomlabel${light ? ' is-light' : ''}" text-anchor="middle">${esc(name)}</text></g></g>`;
+        return `<g transform="translate(0 3)"><text class="mzc-roomlabel${light ? ' is-light' : ''}" text-anchor="middle">${esc(name)}</text></g>`;
     };
     /* a palette floor decides its own label colour */
     const labelLight = img => {
@@ -900,12 +908,16 @@ function lotGroupsSvg(lay, ctx) {
         <g class="mzc-lot-platewrap${isInner ? ' is-inner' : ''}"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#mz-cobble)" mask="url(#${maskId})"/>${isInner ? `<path class="mzc-lot-wash" d="${outline.d}"/>` : ''}<path class="mzc-lot-edge" d="${outline.d}"/></g></g>`;
     };
 
+    /* the old type system's tier for a territory name: region 17px, city
+       11px, everything below 10.5px - one family for blobs and plates */
+    const nameTier = node => node.level === 0 ? 'mzc-name-region' : node.level === 1 ? 'mzc-name-city' : 'mzc-name-plot';
+
     /* a plate's name: as the chain writes it (no shouting capitals), centred
-       ABOVE its block and inside its shape, ~12px on screen down to zoom .4
-       and shrinking with the world after (the mock's cap) */
+       ABOVE its block and inside its shape - typed like the map's own
+       territory names, world-scaled and zoom-LOD'd like them */
     const plateNameSvg = plate => {
         const blockBox = plate.block;
-        return `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(plate.ax + blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(plate.ay + blockBox.y0)})"><g class="mzc-lot-fixscale"><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(plate.n.name)}</text></g></g></g>`;
+        return `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(plate.ax + blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(plate.ay + blockBox.y0)})"><text class="mzc-lot-name mzc-name ${nameTier(plate.n)}" y="-12" text-anchor="middle">${esc(plate.n.name)}</text></g></g>`;
     };
 
     const groups = [];
@@ -918,8 +930,9 @@ function lotGroupsSvg(lay, ctx) {
         // at the edge, a warm glow behind
         const plateSvg = plateWrapSvg(item, false);
 
-        // far: the constant-size glyph mark, and the name below it
-        const far = `<g class="mzc-lot-far"><g transform="translate(${f1(item.ax + box.x + box.w / 2)} ${f1(item.ay + box.y + box.h / 2)})"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g><g transform="translate(0 26)"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name mzc-lot-name-far" y="12" text-anchor="middle">${esc(item.n.name)}</text></g></g></g></g>`;
+        // far: the constant-size glyph mark, and the name below it (typed
+        // like the map's own names at its level - mini keeps its static fit)
+        const far = `<g class="mzc-lot-far"><g transform="translate(${f1(item.ax + box.x + box.w / 2)} ${f1(item.ay + box.y + box.h / 2)})"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g><g transform="translate(0 26)"><g${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name mzc-lot-name-far mzc-name ${nameTier(item.n)}" y="12" text-anchor="middle">${esc(item.n.name)}</text></g></g></g></g>`;
 
         const mid = [];
         const near = [];
@@ -970,13 +983,16 @@ function lotGroupsSvg(lay, ctx) {
                     if (img) clipR.add(pr);
                     const kids = (sub.kids || []).length;
                     const isNow = nowItem === sub || !!(nowItem && nowItem.hub && nowItem.n.id === node.id);
+                    // the sub-lot names itself like a plot blob ("Herb-
+                    // wright's Row"): the old family, its own zoom LOD
+                    const subLabel = `<text class="mzc-name mzc-name-plot" y="${f1(kids ? -(pr + 10) : pr + 14)}" text-anchor="middle">${esc(trunc(node.name, 22))}</text>`;
                     mid.push(`<g class="mzc-pin is-attach${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
                     ${isNow ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
                     <circle class="mzc-pin-disc" r="${f1(pr)}"/>
                     ${stopped ? icon('map', 0, 0, pr * 0.9) : ''}
                     ${img ? `<image data-href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
                     <circle class="mzc-pin-ring" r="${f1(pr)}"/>
-                    ${labelSvg(node.name, kids ? -(pr + 10) : pr + 14, 15)}
+                    ${subLabel}
                     <title>${esc(node.name)}</title></g>`);
                 }
             }
@@ -1611,6 +1627,10 @@ function syncLookChips() {
     win.querySelectorAll('[data-mz-map-plan]').forEach(button => {
         button.setAttribute('aria-pressed', String((button.dataset.mzMapPlan === '1') === planOn));
     });
+    const planStyle = settings().mapPlanStyle === 'window' ? 'window' : settings().mapPlanStyle === 'palette' ? 'palette' : 'fill';
+    win.querySelectorAll('[data-mz-map-plan-style]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.mzMapPlanStyle === planStyle));
+    });
 }
 
 function renderWin() {
@@ -2127,7 +2147,6 @@ function drawChart() {
         el,
         w: Number(el.dataset.w) || 1,
         glyph: el.querySelector('.mzc-lot-fixglyph'),
-        scales: el.querySelectorAll('.mzc-lot-fixscale'),
     }));
     applyLotLod();
     terrainDirty = true;
@@ -2162,11 +2181,12 @@ function applyTransform() {
    on-screen width picks the far/mid/near layer, with ~12% hysteresis so
    the level never flickers while zooming. Photo hrefs load only when a lot
    first reaches the near layer (50 lots must not pull 150 pictures), and
-   the glyph mark and name hold a constant size on screen. */
+   the glyph mark holds a constant size on screen. Names ride the world
+   like every other label - the map's own type system owns their sizes. */
 function applyLotLod() {
     const s = Math.max(view.s, 0.02);
     const inv = 1 / s;
-    for (const { el, w, glyph, scales } of lotEls) {
+    for (const { el, w, glyph } of lotEls) {
         const px = w * s;
         const prev = Number(el.dataset.lod) || 0;
         const level = prev === 0
@@ -2186,11 +2206,6 @@ function applyLotLod() {
         const wide = px > 70 ? '1' : '0';
         if (el.dataset.wide !== wide) el.dataset.wide = wide;
         if (glyph) glyph.setAttribute('transform', `scale(${Math.round(8 * inv * 100) / 100})`);
-        // the name holds ~12px on screen only down to zoom .4 - past that it
-        // shrinks with the world (the mock's cap: "huge even in zoom out" is
-        // exactly what an uncapped name becomes)
-        const nameScale = 1 / Math.max(s, 0.4);
-        scales.forEach(scale => scale.setAttribute('transform', `scale(${Math.round(nameScale * 1000) / 1000})`));
     }
 }
 
@@ -2771,6 +2786,12 @@ function wireWin() {
             // LAB-FLOORPLAN: the lab's A/B toggle - the layout cache key
             // reads the flag, so ensure() re-lays the chart either way.
             settings().mapPlan = button.dataset.mzMapPlan === '1';
+            saveSettings();
+            ensure();
+            renderWin();
+        } else if (button.dataset.mzMapPlanStyle !== undefined) {
+            // LAB-FLOORPLAN: how a room's picture sits on its floor
+            settings().mapPlanStyle = button.dataset.mzMapPlanStyle;
             saveSettings();
             ensure();
             renderWin();
