@@ -1322,17 +1322,32 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
 
     /* One ringed piece of a plate (an inner plate or an outdoor attachment)
        swept around the block: pack()'s deterministic sweep (seeded angle
-       steps, growing rho), the block a fixed obstacle rectangle, and the
-       FIRST free slot in the fixed sequence wins - so a placed piece holds
-       its spot while the story grows (only new room geometry swallowing the
-       spot moves it). The north side stays clear: the plate's name lives
-       above the block. Never dropped: if the sweep finds nothing, it stands
-       beyond the far edge. */
+       steps, growing rho), the block a fixed obstacle, and the FIRST free
+       slot in the fixed sequence wins - so a placed piece holds its spot
+       while the story grows (only new room geometry swallowing the spot
+       moves it). Clearance is footprint-aware (a plate's outline box, an
+       attachment's circle as a square) - origin distances would let two
+       off-centre plates collide. The north side stays clear: the plate's
+       name lives above the block. Never dropped: if the sweep finds
+       nothing, it stands beyond the far edge. */
     const placeOutside = (item, block, placed, rand) => {
         const rad = item.drawR || item.r;
-        const rectDist = (x, y) => Math.hypot(
-            Math.max(block.x0 - x, 0, x - block.x1),
-            Math.max(block.y0 - y, 0, y - block.y1));
+        const foot = it => {
+            const r2 = it.drawR || it.r;
+            return it.outline ? it.outline.box : { x: -r2, y: -r2, w: 2 * r2, h: 2 * r2 };
+        };
+        const me = foot(item);
+        const hits = (a, b) => a.x < b.x + b.w + 12 && b.x < a.x + a.w + 12
+            && a.y < b.y + b.h + 12 && b.y < a.y + a.h + 12;
+        const blockRect = { x: block.x0, y: block.y0, w: block.x1 - block.x0, h: block.y1 - block.y0 };
+        const clear = (x, y) => {
+            const mine = { x: x + me.x, y: y + me.y, w: me.w, h: me.h };
+            const over = p => {
+                const f = foot(p);
+                return hits(mine, { x: p.x + f.x, y: p.y + f.y, w: f.w, h: f.h });
+            };
+            return !hits(mine, blockRect) && placed.every(p => !over(p));
+        };
         const start = rand() * 6.2832;
         for (let rho = 0; rho < 4000; rho += 5) {
             for (let step = 0; step < 28; step += 1) {
@@ -1340,11 +1355,11 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
                 const x = Math.cos(angle) * rho;
                 const y = Math.sin(angle) * rho * 0.82;
                 if (y < block.y0) continue;   // never north: the name is there
-                if (rectDist(x, y) < rad + 14) continue;
-                if (!placed.every(p => Math.hypot(p.x - x, p.y - y) >= (p.drawR || p.r) + rad + 12)) continue;
-                item.x = x;
-                item.y = y;
-                return;
+                if (clear(x, y)) {
+                    item.x = x;
+                    item.y = y;
+                    return;
+                }
             }
         }
         item.x = block.x1 + rad + 60;

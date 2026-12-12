@@ -378,7 +378,9 @@
 
 .mzc-lot-glow { fill: color-mix(in srgb, var(--mz-accent) 14%, transparent); pointer-events: none; }
 .mzc-lot-plate { pointer-events: none; }
+.mzc-lot-wash { fill: color-mix(in srgb, var(--mz-surface-solid) 8%, transparent); pointer-events: none; }
 .mzc-lot-edge { fill: none; stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .5; stroke-width: 1.1px; stroke-dasharray: 1 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mzc-lot-platewrap.is-inner .mzc-lot-edge { stroke-opacity: .8; stroke-width: 1.3px; }
 .mzc-lot-name-mid { pointer-events: none; }
 .mzc-lot[data-lod="0"] .mzc-lot-name-mid { display: none; }
 .mzc-terr.is-dirt { fill: url(#mz-dirt); stroke: color-mix(in srgb, var(--mz-text) 32%, transparent); }

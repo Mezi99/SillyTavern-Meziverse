@@ -1112,10 +1112,69 @@ test('lots: inner plates ring the plan; a scene at the plate itself is its room'
     // the inner plates ring the central block and never overlap it
     const block = item.block;
     for (const plate of [armory, council]) {
-        const dx = Math.max(block.x0 - plate.x, 0, plate.x - block.x1);
-        const dy = Math.max(block.y0 - plate.y, 0, plate.y - block.y1);
-        assert.ok(Math.hypot(dx, dy) >= plate.r + 14 - 1e-6, `${plate.n.name} rings the grounds`);
+        const b = plate.outline.box;
+        const rect = { x: plate.x + b.x, y: plate.y + b.y, w: b.w, h: b.h };
+        const gap = Math.max(block.x0 - (rect.x + rect.w), rect.x - block.x1, block.y0 - (rect.y + rect.h), rect.y - block.y1);
+        assert.ok(gap >= 12 - 1e-6, `${plate.n.name} rings the grounds`);
     }
+});
+
+test('lots: every plate hugs its own rooms - and nothing else', () => {
+    const palace = buildAtlas(lotObs(
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory'], tag: 'Outdoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory', 'Training floor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'East Corridor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber', 'Main Hall'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Prince\u2019s Quarters', 'Private Study'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Infirmary Wing', 'Apprentices\u2019 Corridor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Infirmary Wing', 'Dispensary'], tag: 'Indoor', lot: 'Palace' },
+    ));
+    const byName = name => Object.values(palace.nodes).find(n => n.name === name);
+    const { out } = layLots(palace);
+    const item = out.items[byName('Palace').id];
+    const inner = ['Council Chamber', 'Prince\u2019s Quarters', 'Infirmary Wing'].map(name => out.items[byName(name).id]);
+    assert.ok(item.lot && inner.every(p => p && p.wing && p.outline), 'the palace and its three inner plates');
+
+    // every plate's own rooms lie inside its own outline box
+    for (const plate of [item, ...inner]) {
+        const box = plate.outline.box;
+        const own = plate.kids.filter(kid => kid.room);
+        assert.ok(own.length > 0, `${plate.n.name} holds its rooms`);
+        for (const kid of own) {
+            assert.ok(kid.x >= box.x && kid.x <= box.x + box.w && kid.y >= box.y && kid.y <= box.y + box.h,
+                `${kid.n.name} sits inside ${plate.n.name}'s plate`);
+        }
+    }
+    // inner plates never overlap each other
+    for (let i = 0; i < inner.length; i += 1) {
+        for (let j = i + 1; j < inner.length; j += 1) {
+            const bi = inner[i].outline.box;
+            const bj = inner[j].outline.box;
+            const a = { x: inner[i].x + bi.x, y: inner[i].y + bi.y, w: bi.w, h: bi.h };
+            const b = { x: inner[j].x + bj.x, y: inner[j].y + bj.y, w: bj.w, h: bj.h };
+            assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h),
+                `${inner[i].n.name} and ${inner[j].n.name} never overlap`);
+        }
+    }
+    // the lot's plate contains every inner plate, and no outer room hides in one
+    const outer = item.outline.box;
+    for (const plate of inner) {
+        const pb = plate.outline.box;
+        const b = { x: plate.x + pb.x, y: plate.y + pb.y, w: pb.w, h: pb.h };
+        assert.ok(b.x >= outer.x - 1 && b.x + b.w <= outer.x + outer.w + 1
+            && b.y >= outer.y - 1 && b.y + b.h <= outer.y + outer.h + 1,
+            `${plate.n.name} lies inside the palace plate`);
+        for (const kid of item.kids) {
+            if (!kid.room) continue;
+            assert.ok(!(kid.x >= b.x && kid.x <= b.x + b.w && kid.y >= b.y && kid.y <= b.y + b.h),
+                `${kid.n.name} never hides inside ${plate.n.name}`);
+        }
+    }
+    // the armory is ground: compact, unpinned as a plan, its floor inside it
+    const armory = out.items[byName('Armory').id];
+    assert.ok(armory.attach && !armory.plan, 'the armory is ground, never a plan');
+    assert.equal(armory.drawR, Math.min(60, Math.max(30, Math.min(Math.max(item.block.x1 - item.block.x0, 140), Math.max(item.block.y1 - item.block.y0, 100)) * 0.2)),
+        'attachments draw compact');
 });
 
 test('lots: one room with no ground stays ordinary; ground earns a plate', () => {

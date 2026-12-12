@@ -400,23 +400,12 @@ export function weatherFx(text) {
  * @param {object} layout `layoutAtlas` output (items with ax/ay/r/pin)
  * @param {object} atlas `buildAtlas` output (nodes carry stops/level/kind)
  * @param {object} derived `deriveLegs` output (nowId)
- * @param {object} [lotsInfo] LAB-FLOORPLAN: the lot resolution - lots and
- *   open outdoor containers draw their own SVG ground, never town ground
  * @returns {{pins:Array<{ax:number,ay:number,size:number,r:number}>,
  *            ters:Array<{ax:number,ay:number,r:number,w:number}>}}
  */
-export function townSources(layout, atlas, derived, lotsInfo = null) {
+export function townSources(layout, atlas, derived) {
     const items = (layout && layout.items) || {};
     const nodes = (atlas && atlas.nodes) || {};
-    // LAB-FLOORPLAN: with lots on, a lot's plate and an open outdoor
-    // container's blob carry their own SVG ground - the shader's town field
-    // stays away from both.
-    const lotIds = lotsInfo && lotsInfo.ids ? lotsInfo.ids : null;
-    const classOf = id => (lotsInfo && lotsInfo.classes ? lotsInfo.classes.get(id) : '') || '';
-    const hasIndoor = node => (node.children || []).some(id => {
-        const kid = nodes[id];
-        return kid && (classOf(id) === 'indoor' || hasIndoor(kid));
-    });
     const pins = [];
     const terIds = new Set();
     for (const item of Object.values(items)) {
@@ -440,7 +429,7 @@ export function townSources(layout, atlas, derived, lotsInfo = null) {
             if (at.kind === 'mobile' || at.kind === 'transient') continue;
             const holder = items[at.id];
             const lvl = Number.isFinite(at.level) ? at.level : 3;
-            if (holder && !holder.pin && !holder.wing && !holder.lot && (lvl === 1 || lvl === 2)) terIds.add(at.id);
+            if (holder && !holder.pin && (lvl === 1 || lvl === 2)) terIds.add(at.id);
         }
     }
     const ters = [];
@@ -448,7 +437,6 @@ export function townSources(layout, atlas, derived, lotsInfo = null) {
         const item = items[id];
         const node = nodes[id];
         if (!item || !node) continue;
-        if (lotIds && !hasIndoor(node)) continue;   // dirt blob, own ground
         ters.push({ ax: item.ax, ay: item.ay, r: item.r, w: node.level === 1 ? 0.55 : 0.8 });
     }
     return { pins, ters };
@@ -829,9 +817,8 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
      * @param {Array<object>} [sceneIn.walks] `trailWalks` output - the map's
      *        own walks, so the roads and corridors follow the dotted trail
      * @param {object} [sceneIn.record] the terrain record (see the module doc)
-     * @param {object} [sceneIn.lotsInfo] LAB-FLOORPLAN: the lot resolution
      */
-    const updateScene = ({ layout, atlas, derived = null, walks = null, record = null, lotsInfo = null }) => {
+    const updateScene = ({ layout, atlas, derived = null, walks = null, record = null }) => {
         const roots = (layout.roots || []).slice(0, 24);
         const reg = new Float32Array(24 * 4);
         const regB = new Float32Array(24 * 4);
@@ -847,7 +834,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             regP.set([region.rugged, region.forest, region.water, 0], i * 4);
             (region.colors || []).slice(0, 3).forEach((color, k) => rc.set(hexToRgb(color), i * 9 + k * 3));
         });
-        const towns = townSources(layout, atlas, derived, lotsInfo);
+        const towns = townSources(layout, atlas, derived);
         const rec = record || {};
         scene = {
             reg, regB, regP, rc,

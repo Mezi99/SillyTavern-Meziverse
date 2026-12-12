@@ -803,7 +803,7 @@ function lotGroupsSvg(lay, ctx) {
        centred frame (the group sits at the room centre). */
     const roomLabel = (room, node, picture, light) => {
         if (!node) return '';
-        const name = trunc(node.name, 18).toUpperCase();
+        const name = trunc(node.name, 18);
         const hy = room.h / 2;
         if (picture) {
             const cw = name.length * 5.8 + 14;
@@ -842,21 +842,24 @@ function lotGroupsSvg(lay, ctx) {
     };
 
     /* one plate's wrap: the cobble ground feathered at its own outline, a
-       warm glow behind, the fine dotted edge on the same path (7.2) */
-    const plateWrapSvg = plate => {
+       warm glow behind, the fine dotted edge on the same path (7.2). Self-
+       positioned in world coordinates - every piece of a lot's group is.
+       An inner plate gets a light wash and a firmer edge so buildings read
+       on the grounds. */
+    const plateWrapSvg = (plate, isInner) => {
         const outline = plate.outline;
         const box = outline.box;
         const maskId = `mz-lotmask-${plate.n.id}`;
-        return `<defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="${f1(box.x - 40)}" y="${f1(box.y - 40)}" width="${f1(box.w + 80)}" height="${f1(box.h + 80)}"><path d="${outline.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs>
-        <g class="mzc-lot-platewrap"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#mz-cobble)" mask="url(#${maskId})"/><path class="mzc-lot-edge" d="${outline.d}"/></g>`;
+        return `<g transform="translate(${f1(plate.ax)} ${f1(plate.ay)})"><defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="${f1(box.x - 40)}" y="${f1(box.y - 40)}" width="${f1(box.w + 80)}" height="${f1(box.h + 80)}"><path d="${outline.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs>
+        <g class="mzc-lot-platewrap${isInner ? ' is-inner' : ''}"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#mz-cobble)" mask="url(#${maskId})"/>${isInner ? `<path class="mzc-lot-wash" d="${outline.d}"/>` : ''}<path class="mzc-lot-edge" d="${outline.d}"/></g></g>`;
     };
 
-    /* a plate's name: centred ABOVE its block (7.2), ~12px on screen down to
-       zoom .4 and shrinking with the world after (the mock's cap) */
-    const plateNameSvg = (plate, small) => {
+    /* a plate's name: as the chain writes it (no shouting capitals), centred
+       ABOVE its block and inside its shape, ~12px on screen down to zoom .4
+       and shrinking with the world after (the mock's cap) */
+    const plateNameSvg = plate => {
         const blockBox = plate.block;
-        const boxW = plate.outline ? plate.outline.box.w : 100;
-        return `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(blockBox.y0)})"><g class="mzc-lot-fixscale"${small ? ` transform="scale(${f1(Math.max(boxW, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(plate.n.name.toUpperCase())}</text></g></g></g>`;
+        return `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(plate.ax + blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(plate.ay + blockBox.y0)})"><g class="mzc-lot-fixscale"><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(plate.n.name)}</text></g></g></g>`;
     };
 
     const groups = [];
@@ -867,10 +870,10 @@ function lotGroupsSvg(lay, ctx) {
         // the plate and its fine dotted outline: shared by every level -
         // the content-hugging abstract shape (7.2), cobble ground feathered
         // at the edge, a warm glow behind
-        const plateSvg = plateWrapSvg(item);
+        const plateSvg = plateWrapSvg(item, false);
 
         // far: the constant-size glyph mark, and the name below it
-        const far = `<g class="mzc-lot-far"><g transform="translate(${f1(box.x + box.w / 2)} ${f1(box.y + box.h / 2)})"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g><g transform="translate(0 26)"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name mzc-lot-name-far" y="12" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g></g></g>`;
+        const far = `<g class="mzc-lot-far"><g transform="translate(${f1(item.ax + box.x + box.w / 2)} ${f1(item.ay + box.y + box.h / 2)})"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g><g transform="translate(0 26)"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name mzc-lot-name-far" y="12" text-anchor="middle">${esc(item.n.name)}</text></g></g></g></g>`;
 
         const mid = [];
         const near = [];
@@ -895,8 +898,8 @@ function lotGroupsSvg(lay, ctx) {
             // an inner plate carries its own shape and name (the top lot's
             // wrap rides every lod, and its name has the far copy)
             if (!isTop && plate.outline) {
-                mid.push(plateWrapSvg(plate));
-                mid.push(plateNameSvg(plate, mini));
+                mid.push(plateWrapSvg(plate, true));
+                mid.push(plateNameSvg(plate));
             }
 
             if (!mini) {
@@ -953,7 +956,9 @@ function lotGroupsSvg(lay, ctx) {
         };
         collectPlates(item, true);
 
-        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}"><g transform="translate(${f1(item.ax)} ${f1(item.ay)})">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${plateNameSvg(item, mini)}</g></g>`);
+        // every piece above self-positions in world coordinates - the group
+        // carries no translate of its own (one frame, no doubling)
+        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${plateNameSvg(item)}</g>`);
     }
     return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }
@@ -1999,7 +2004,7 @@ function drawTerrain() {
     if (terrainStory !== signature) {
         terrainStory = signature;
         const fresh = chartWalks && chartWalks.sig === signature ? chartWalks.walks : null;
-        terrain.updateScene({ layout, atlas, derived, walks: fresh, record: terrainRecordForDraw(signature), lotsInfo: lotInfo });
+        terrain.updateScene({ layout, atlas, derived, walks: fresh, record: terrainRecordForDraw(signature) });
     }
     /* quality: the settings row speaks, a slow frame steps down and is
        remembered - one land, whatever the GPU can carry */
