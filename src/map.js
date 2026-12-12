@@ -841,89 +841,119 @@ function lotGroupsSvg(lay, ctx) {
         <title>${esc(node.name)}</title></g>`;
     };
 
+    /* one plate's wrap: the cobble ground feathered at its own outline, a
+       warm glow behind, the fine dotted edge on the same path (7.2) */
+    const plateWrapSvg = plate => {
+        const outline = plate.outline;
+        const box = outline.box;
+        const maskId = `mz-lotmask-${plate.n.id}`;
+        return `<defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="${f1(box.x - 40)}" y="${f1(box.y - 40)}" width="${f1(box.w + 80)}" height="${f1(box.h + 80)}"><path d="${outline.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs>
+        <g class="mzc-lot-platewrap"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#mz-cobble)" mask="url(#${maskId})"/><path class="mzc-lot-edge" d="${outline.d}"/></g>`;
+    };
+
+    /* a plate's name: centred ABOVE its block (7.2), ~12px on screen down to
+       zoom .4 and shrinking with the world after (the mock's cap) */
+    const plateNameSvg = (plate, small) => {
+        const blockBox = plate.block;
+        const boxW = plate.outline ? plate.outline.box.w : 100;
+        return `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(blockBox.y0)})"><g class="mzc-lot-fixscale"${small ? ` transform="scale(${f1(Math.max(boxW, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(plate.n.name.toUpperCase())}</text></g></g></g>`;
+    };
+
     const groups = [];
     for (const item of lay.order) {
         if (!item.lot) continue;
-        const outline = item.outline;
-        const box = outline ? outline.box : { x: -1, y: -1, w: 2, h: 2 };
-        const blockBox = item.block;
-        const planItems = [];
-        const roomItems = [];
-        const attachItems = [];
-        let hubItem = null;
-        const walkKids = parent => (parent.kids || []).forEach(kid => {
-            if (kid.wing) {
-                if (kid.plan) planItems.push(kid);
-                walkKids(kid);
-                return;
-            }
-            if (kid.room) roomItems.push(kid);
-            else if (kid.attach) attachItems.push(kid);
-            else if (kid.hub) hubItem = kid;
-        });
-        if (item.plan) planItems.push(item);
-        walkKids(item);
+        const box = item.outline ? item.outline.box : { x: -1, y: -1, w: 2, h: 2 };
 
         // the plate and its fine dotted outline: shared by every level -
         // the content-hugging abstract shape (7.2), cobble ground feathered
         // at the edge, a warm glow behind
-        const maskId = `mz-lotmask-${item.n.id}`;
-        const plateSvg = `<defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="${f1(box.x - 40)}" y="${f1(box.y - 40)}" width="${f1(box.w + 80)}" height="${f1(box.h + 80)}"><path d="${outline.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs>
-        <g class="mzc-lot-platewrap"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#mz-cobble)" mask="url(#${maskId})"/><path class="mzc-lot-edge" d="${outline.d}"/></g>`;
+        const plateSvg = plateWrapSvg(item);
 
         // far: the constant-size glyph mark, and the name below it
         const far = `<g class="mzc-lot-far"><g transform="translate(${f1(box.x + box.w / 2)} ${f1(box.y + box.h / 2)})"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g><g transform="translate(0 26)"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name mzc-lot-name-far" y="12" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g></g></g>`;
 
-        // mid: attachments (dotted shapes with their pins), room floors, walls
-        // near: picture fills, chips, doors, trails, the rooms themselves
         const mid = [];
         const near = [];
-        if (!mini) {
-            planItems.forEach(planItem => {
-                const parts = planParts(planItem);
-                mid.push(parts.floors, parts.walls);
-                near.push(parts.fills, parts.doors);
+
+        // every plate of the lot - itself and its inner plates, recursively
+        // (a palace's wings, a house's rooms-within-rooms, a galaxy's systems)
+        const collectPlates = (plate, isTop) => {
+            const planItems = [];
+            const roomItems = [];
+            const attachItems = [];
+            let hubItem = null;
+            (plate.kids || []).forEach(kid => {
+                if (kid.wing) {
+                    collectPlates(kid, false);
+                    return;
+                }
+                if (kid.room) roomItems.push(kid);
+                else if (kid.attach) attachItems.push(kid);
+                else if (kid.hub) hubItem = kid;
             });
-        }
-        for (const sub of attachItems) {
-            const seed = `${item.n.id}${sub.n.name}`;
-            mid.push(`<path class="mzc-attach" d="${blob(sub.ax, sub.ay, Math.max(sub.r + 10, 22), hashFold(seed), 0.1)}"/>`);
+            if (plate.plan) planItems.push(plate);
+            // an inner plate carries its own shape and name (the top lot's
+            // wrap rides every lod, and its name has the far copy)
+            if (!isTop && plate.outline) {
+                mid.push(plateWrapSvg(plate));
+                mid.push(plateNameSvg(plate, mini));
+            }
+
             if (!mini) {
-                const node = sub.n;
-                const img = thumbOf(node);
-                const clip = `mzc-c${sub.r}`;
-                if (img) clipR.add(sub.r);
-                mid.push(`<g class="mzc-pin is-attach" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
-                <circle class="mzc-pin-disc" r="${f1(sub.r)}"/>
-                ${icon('map', 0, 0, sub.r * 0.9)}
-                ${img ? `<image data-href="${esc(img)}" x="${f1(-sub.r)}" y="${f1(-sub.r)}" width="${f1(sub.r * 2)}" height="${f1(sub.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
-                <circle class="mzc-pin-ring" r="${f1(sub.r)}"/>
-                ${labelSvg(node.name, sub.r + 14, 15)}
-                <title>${esc(node.name)}</title></g>`);
+                planItems.forEach(planItem => {
+                    const parts = planParts(planItem);
+                    mid.push(parts.floors, parts.walls);
+                    near.push(parts.fills, parts.doors);
+                });
             }
-        }
-        if (!mini) {
-            roomItems.forEach(room => near.push(roomMark(room)));
-            if (hubItem) {
-                const node = hubItem.n;
-                const img = thumbOf(node);
-                const clip = `mzc-c${hubItem.r}`;
-                if (img) clipR.add(hubItem.r);
-                near.push(`<g class="mzc-pin is-hubpin" data-node="${esc(node.key)}" transform="translate(${f1(hubItem.ax)} ${f1(hubItem.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
-                <circle class="mzc-pin-disc" r="${f1(hubItem.r)}"/>
-                ${icon('map', 0, 0, hubItem.r * 0.9)}
-                ${img ? `<image data-href="${esc(img)}" x="${f1(-hubItem.r)}" y="${f1(-hubItem.r)}" width="${f1(hubItem.r * 2)}" height="${f1(hubItem.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
-                <circle class="mzc-pin-ring" r="${f1(hubItem.r)}"/>
-                <title>${esc(node.name)}</title></g>`);
+            for (const sub of attachItems) {
+                // outdoor things draw compact (the mock's sizing): one deep
+                // child must not balloon the plate - children ride behind
+                // the pin's count instead
+                const rad = sub.drawR || Math.max(sub.r + 10, 22);
+                mid.push(`<path class="mzc-attach" d="${blob(sub.ax, sub.ay, rad, hashFold(`${plate.n.id}${sub.n.name}`), 0.1)}"/>`);
+                if (!mini) {
+                    const node = sub.n;
+                    const img = thumbOf(node);
+                    const pr = Math.min(sub.r, PIN_R);
+                    const clip = `mzc-c${pr}`;
+                    if (img) clipR.add(pr);
+                    const hidden = (node.children || []).filter(id => nodes[id] && nodes[id].kind !== 'mobile' && nodes[id].kind !== 'transient').length;
+                    mid.push(`<g class="mzc-pin is-attach${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
+                    ${nowItem === sub ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
+                    <circle class="mzc-pin-disc" r="${f1(pr)}"/>
+                    ${icon('map', 0, 0, pr * 0.9)}
+                    ${img ? `<image data-href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                    <circle class="mzc-pin-ring" r="${f1(pr)}"/>
+                    ${hidden ? `<g class="mzc-count" transform="translate(${f1(pr * 0.78)} ${f1(pr * 0.78)})"><circle r="7.5"/><text y="3" text-anchor="middle">${hidden}</text></g>` : ''}
+                    ${labelSvg(node.name, pr + 14, 15)}
+                    <title>${esc(node.name)}</title></g>`);
+                }
             }
-        }
+            // walks between separate structures stay honest dotted links
+            for (const [a, b] of plate.links || []) {
+                if (mini || !a || !b) continue;
+                near.push(`<path class="mzc-plantrail" d="M${f1(a.ax)} ${f1(a.ay)}Q${f1((a.ax + b.ax) / 2 + 14)} ${f1((a.ay + b.ay) / 2 - 14)} ${f1(b.ax)} ${f1(b.ay)}"/>`);
+            }
+            if (!mini) {
+                roomItems.forEach(room => near.push(roomMark(room)));
+                if (hubItem) {
+                    const node = hubItem.n;
+                    const img = thumbOf(node);
+                    const clip = `mzc-c${hubItem.r}`;
+                    if (img) clipR.add(hubItem.r);
+                    near.push(`<g class="mzc-pin is-hubpin" data-node="${esc(node.key)}" transform="translate(${f1(hubItem.ax)} ${f1(hubItem.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
+                    <circle class="mzc-pin-disc" r="${f1(hubItem.r)}"/>
+                    ${icon('map', 0, 0, hubItem.r * 0.9)}
+                    ${img ? `<image data-href="${esc(img)}" x="${f1(-hubItem.r)}" y="${f1(-hubItem.r)}" width="${f1(hubItem.r * 2)}" height="${f1(hubItem.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                    <circle class="mzc-pin-ring" r="${f1(hubItem.r)}"/>
+                    <title>${esc(node.name)}</title></g>`);
+                }
+            }
+        };
+        collectPlates(item, true);
 
-        // the name: centred ABOVE the indoor block (7.2), ~12px on screen
-        // however the world zooms; the far layer shows its own copy below
-        // the glyph instead
-        const name = `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(blockBox.y0)})"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g></g>`;
-
-        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}"><g transform="translate(${f1(item.ax)} ${f1(item.ay)})">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${name}</g></g>`);
+        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}"><g transform="translate(${f1(item.ax)} ${f1(item.ay)})">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${plateNameSvg(item, mini)}</g></g>`);
     }
     return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }
@@ -1215,8 +1245,9 @@ function renderChart(mode) {
     /* territory names: regions along an arc, like an atlas plate */
     const names = [];
     containers.forEach(item => {
-        // LAB-FLOORPLAN: a lot names itself above its block (the lab seam)
-        if (item.lot) return;
+        // LAB-FLOORPLAN: a lot or an inner plate names itself above its
+        // block (the lab seam)
+        if (item.lot || item.wing) return;
         const level = item.n.level;
         if (level === 0) {
             const ra = item.r * 0.74;
@@ -1278,7 +1309,7 @@ function renderChart(mode) {
     landItems.forEach(item => {
         // LAB-FLOORPLAN: rooms, attachments and a lot's hub draw inside
         // their lot's layers, never as free pins.
-        if (item.room || item.attach
+        if (item.room || item.attach || item.attachKid
             || (item.hub && lay.items[item.n.id] && (lay.items[item.n.id].lot || lay.items[item.n.id].wing))) return;
         const node = item.n;
         const isNow = nowItem === item;
@@ -2100,7 +2131,11 @@ function applyLotLod() {
         const wide = px > 70 ? '1' : '0';
         if (el.dataset.wide !== wide) el.dataset.wide = wide;
         if (glyph) glyph.setAttribute('transform', `scale(${Math.round(8 * inv * 100) / 100})`);
-        scales.forEach(scale => scale.setAttribute('transform', `scale(${Math.round(inv * 1000) / 1000})`));
+        // the name holds ~12px on screen only down to zoom .4 - past that it
+        // shrinks with the world (the mock's cap: "huge even in zoom out" is
+        // exactly what an uncapped name becomes)
+        const nameScale = 1 / Math.max(s, 0.4);
+        scales.forEach(scale => scale.setAttribute('transform', `scale(${Math.round(nameScale * 1000) / 1000})`));
     }
 }
 

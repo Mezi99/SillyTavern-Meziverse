@@ -1085,28 +1085,40 @@ test('lots: the school is a plate - rooms as a plan, its ground attached', () =>
     }
 });
 
-test('lots: wings lay side by side; one room with no ground stays ordinary', () => {
+test('lots: inner plates ring the plan; a scene at the plate itself is its room', () => {
     const palace = buildAtlas(lotObs(
         { chain: ['Kingdom', 'City', 'Palace', 'Armory', 'Training floor'], tag: 'Indoor', lot: 'Palace' },
         { chain: ['Kingdom', 'City', 'Palace', 'East Corridor'], tag: 'Indoor', lot: 'Palace' },
         { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber', 'Main Hall'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber'], tag: 'Indoor', lot: 'Palace' },
     ));
     const byName = name => Object.values(palace.nodes).find(n => n.name === name);
     const { out } = layLots(palace);
 
     const item = out.items[byName('Palace').id];
-    assert.ok(item.lot, 'the palace is a lot');
-    assert.ok(item.plan, 'the corridor is its own one-room plan');
-    assert.equal(item.plan.rooms.length, 1);
-    const armory = out.items[byName('Armory').id];
-    const council = out.items[byName('Council Chamber').id];
-    assert.ok(armory.wing && armory.plan && armory.plan.rooms.length === 1, 'the armory is a wing with its own small plan');
-    assert.ok(council.wing && council.plan && council.plan.rooms.length === 1);
-    assert.ok(armory.x < item.plan.rooms[0].x && item.plan.rooms[0].x < council.x,
-        'the plans lie side by side in first-seen order');
-    assert.ok(out.items[byName('Training floor').id].room, 'the wing shows its real room');
+    assert.ok(item.lot && item.plan, 'the palace grounds hold the direct rooms');
+    assert.equal(item.plan.rooms.length, 1, 'the corridor is a room on the grounds');
 
-    // one indoor place and no ground: an ordinary node, plate or not
+    const armory = out.items[byName('Armory').id];
+    assert.ok(armory.wing && armory.outline, 'the armory is an inner plate with a shape of its own');
+    assert.equal(armory.plan.rooms.length, 1, 'its covered floor is the room inside');
+
+    const council = out.items[byName('Council Chamber').id];
+    assert.ok(council.wing && council.plan && council.outline, 'the council chamber is an inner plate');
+    assert.equal(council.plan.rooms.length, 2, 'its hall AND the chamber itself - a scene ended there');
+    const self = out.items[`hub:${byName('Council Chamber').id}`];
+    assert.ok(self && self.selfRoom && self.room, 'the self-room sits inside its own plate');
+
+    // the inner plates ring the central block and never overlap it
+    const block = item.block;
+    for (const plate of [armory, council]) {
+        const dx = Math.max(block.x0 - plate.x, 0, plate.x - block.x1);
+        const dy = Math.max(block.y0 - plate.y, 0, plate.y - block.y1);
+        assert.ok(Math.hypot(dx, dy) >= plate.r + 14 - 1e-6, `${plate.n.name} rings the grounds`);
+    }
+});
+
+test('lots: one room with no ground stays ordinary; ground earns a plate', () => {
     const cabin = buildAtlas(lotObs(
         { chain: ['Land', 'Town', 'Cabin', 'Room'], tag: 'Indoor', lot: 'Cabin' },
     ));
