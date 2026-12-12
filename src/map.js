@@ -625,6 +625,7 @@ function paletteOf(src) {
 const tileRnd = (...key) => hashFold(key.map(String).join('|')) / 4294967296;
 let cobbleTile = '';
 let dirtTile = '';
+let voronoiTile = '';
 function tileOf(kind) {
     if (kind === 'cobble') {
         if (cobbleTile) return cobbleTile;
@@ -668,6 +669,48 @@ function tileOf(kind) {
         cobbleTile = canvas.toDataURL();
         return cobbleTile;
     }
+    if (kind === 'voronoi') {
+        if (voronoiTile) return voronoiTile;
+        const S = 120;
+        const canvas = document.createElement('canvas');
+        canvas.width = S;
+        canvas.height = S;
+        const x = canvas.getContext('2d');
+        const cell = 10;
+        const n = Math.ceil(S / cell);
+        const seeds = [];
+        for (let i = 0; i < n; i += 1) {
+            for (let j = 0; j < n; j += 1) {
+                seeds.push([(i + 0.15 + tileRnd('vx', i, j) * 0.7) * cell, (j + 0.15 + tileRnd('vy', i, j) * 0.7) * cell, i * n + j]);
+            }
+        }
+        const img = x.createImageData(S, S);
+        for (let py = 0; py < S; py += 1) {
+            for (let px = 0; px < S; px += 1) {
+                let d1 = 1e9;
+                let d2 = 1e9;
+                let id = 0;
+                for (const [sx, sy, k] of seeds) {
+                    for (const ox of [-S, 0, S]) {
+                        for (const oy of [-S, 0, S]) {
+                            const d = Math.hypot(px - (sx + ox), py - (sy + oy));
+                            if (d < d1) { d2 = d1; d1 = d; id = k; } else if (d < d2) d2 = d;
+                        }
+                    }
+                }
+                const v = (tileRnd('vv', id) - 0.5) * 10;
+                const edge = d2 - d1 < 1.1;
+                const o = (py * S + px) * 4;
+                img.data[o] = (edge ? 196 : 214) + v;
+                img.data[o + 1] = (edge ? 188 : 208) + v;
+                img.data[o + 2] = (edge ? 168 : 192) + v;
+                img.data[o + 3] = 255;
+            }
+        }
+        x.putImageData(img, 0, 0);
+        voronoiTile = canvas.toDataURL();
+        return voronoiTile;
+    }
     if (!dirtTile) {
         const S = 160;
         const canvas = document.createElement('canvas');
@@ -685,7 +728,7 @@ function tileOf(kind) {
     return dirtTile;
 }
 
-const LOT_TILES = () => `<pattern id="mz-cobble" width="240" height="240" patternUnits="userSpaceOnUse"><image href="${tileOf('cobble')}" width="240" height="240"/></pattern><pattern id="mz-dirt" width="160" height="160" patternUnits="userSpaceOnUse"><image href="${tileOf('dirt')}" width="160" height="160"/></pattern><filter id="mz-lotmask" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter><filter id="mz-lotglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>`;
+const LOT_TILES = () => `<pattern id="mz-cobble" width="240" height="240" patternUnits="userSpaceOnUse"><image href="${tileOf('cobble')}" width="240" height="240"/></pattern><pattern id="mz-dirt" width="160" height="160" patternUnits="userSpaceOnUse"><image href="${tileOf('dirt')}" width="160" height="160"/></pattern><pattern id="mz-voronoi" width="120" height="120" patternUnits="userSpaceOnUse"><image href="${tileOf('voronoi')}" width="120" height="120"/></pattern><filter id="mz-lotmask" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter><filter id="mz-lotglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>`;
 
 /**
  * Every lot (and wing) on the chart: ONE group per lot with far/mid/near
@@ -706,20 +749,21 @@ function lotGroupsSvg(lay, ctx) {
         const floors = [];
         const fills = [];
         for (const room of rooms) {
-            // lod 1: a translucent dark floor; lod 2: the picture or the
-            // plain floor (7.5).
+            // lod 1: a translucent dark floor; lod 2: the finished floor -
+            // the picture, or the code-drawn voronoi (the same language a
+            // passed-through room speaks until a response stops there)
             floors.push(`<rect class="mzc-roomfloor" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
             const node = lay.items[room.id] ? lay.items[room.id].n : null;
-            const img = node ? thumbOf(node) : '';
-            const half = { x: room.x + room.w / 2, y: room.y + room.h / 2 };
-            if (img && style !== 'palette') {
+            const img = node && node.stops > 0 ? thumbOf(node) : '';
+            if (img && style === 'fill') {
                 const id = `mz-r${room.id}`;
-                if (style === 'fill') {
-                    fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
-                } else {
-                    const m = Math.min(room.w, room.h) * 0.14;
-                    fills.push(`<clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
-                }
+                fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
+            } else if (img && style === 'window') {
+                // the code-drawn floor (voronoi) with the picture inset as a
+                // framed window
+                const id = `mz-r${room.id}`;
+                const m = Math.min(room.w, room.h) * 0.14;
+                fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
             } else if (img && style === 'palette') {
                 const pal = paletteOf(img);
                 if (pal) {
@@ -728,7 +772,8 @@ function lotGroupsSvg(lay, ctx) {
                     fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
                 }
             } else {
-                // a room with no picture draws the plain floor and its label
+                // a room with no picture (or only passed through) draws the
+                // voronoi floor and its label
                 fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
             }
         }
@@ -911,26 +956,26 @@ function lotGroupsSvg(lay, ctx) {
                 });
             }
             for (const sub of attachItems) {
-                // outdoor things draw compact (the mock's sizing): one deep
-                // child must not balloon the plate - children ride behind
-                // the pin's count instead
-                const rad = sub.drawR || Math.max(sub.r + 10, 22);
-                mid.push(`<path class="mzc-attach" d="${blob(sub.ax, sub.ay, rad, hashFold(`${plate.n.id}${sub.n.name}`), 0.1)}"/>`);
+                // the sub-lot: a dotted shape hugging its own node and its
+                // children's nodes - both draw, every story place shows -
+                // and every node keeps today's pin logic
+                const hug = sub.hug || { x: 0, y: 0, r: sub.drawR || Math.max(sub.r + 10, 22) };
+                mid.push(`<path class="mzc-attach" d="${blob(sub.ax + hug.x, sub.ay + hug.y, hug.r, hashFold(`${plate.n.id}${sub.n.name}`), 0.1)}"/>`);
                 if (!mini) {
                     const node = sub.n;
-                    const img = thumbOf(node);
-                    const pr = Math.min(sub.r, PIN_R);
+                    const stopped = node.stops > 0;
+                    const img = stopped ? thumbOf(node) : '';
+                    const pr = stopped ? PIN_R : 10;
                     const clip = `mzc-c${pr}`;
                     if (img) clipR.add(pr);
-                    const hidden = (node.children || []).filter(id => atlas.nodes[id] && atlas.nodes[id].kind !== 'mobile' && atlas.nodes[id].kind !== 'transient').length;
-                    mid.push(`<g class="mzc-pin is-attach${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
+                    const kids = (sub.kids || []).length;
+                    mid.push(`<g class="mzc-pin is-attach${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
                     ${nowItem === sub ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
                     <circle class="mzc-pin-disc" r="${f1(pr)}"/>
-                    ${icon('map', 0, 0, pr * 0.9)}
+                    ${stopped ? icon('map', 0, 0, pr * 0.9) : ''}
                     ${img ? `<image data-href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
                     <circle class="mzc-pin-ring" r="${f1(pr)}"/>
-                    ${hidden ? `<g class="mzc-count" transform="translate(${f1(pr * 0.78)} ${f1(pr * 0.78)})"><circle r="7.5"/><text y="3" text-anchor="middle">${hidden}</text></g>` : ''}
-                    ${labelSvg(node.name, pr + 14, 15)}
+                    ${labelSvg(node.name, kids ? -(pr + 10) : pr + 14, 15)}
                     <title>${esc(node.name)}</title></g>`);
                 }
             }
@@ -1252,8 +1297,8 @@ function renderChart(mode) {
     const names = [];
     containers.forEach(item => {
         // LAB-FLOORPLAN: a lot or an inner plate names itself above its
-        // block (the lab seam)
-        if (item.lot || item.wing) return;
+        // block, and an attachment names itself on its pin (the lab seam)
+        if (item.lot || item.wing || item.attach) return;
         const level = item.n.level;
         if (level === 0) {
             const ra = item.r * 0.74;
@@ -1313,9 +1358,10 @@ function renderChart(mode) {
     });
 
     landItems.forEach(item => {
-        // LAB-FLOORPLAN: rooms, attachments and a lot's hub draw inside
-        // their lot's layers, never as free pins.
-        if (item.room || item.attach || item.attachKid
+        // LAB-FLOORPLAN: rooms and a lot's hub draw inside their lot's
+        // layers, and a sub-lot draws its own node on its shape - their
+        // children draw as ordinary pins (every story place shows).
+        if (item.room || item.attach
             || (item.hub && lay.items[item.n.id] && (lay.items[item.n.id].lot || lay.items[item.n.id].wing))) return;
         const node = item.n;
         const isNow = nowItem === item;

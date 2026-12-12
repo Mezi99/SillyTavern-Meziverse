@@ -1333,8 +1333,11 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
     const placeOutside = (item, block, placed, rand) => {
         const rad = item.drawR || item.r;
         const foot = it => {
-            const r2 = it.drawR || it.r;
-            return it.outline ? it.outline.box : { x: -r2, y: -r2, w: 2 * r2, h: 2 * r2 };
+            if (it.outline) return it.outline.box;
+            const r2 = it.hug ? it.hug.r : (it.drawR || it.r);
+            const hx = it.hug ? it.hug.x : 0;
+            const hy = it.hug ? it.hug.y : 0;
+            return { x: hx - r2, y: hy - r2, w: 2 * r2, h: 2 * r2 };
         };
         const me = foot(item);
         const hits = (a, b) => a.x < b.x + b.w + 12 && b.x < a.x + a.w + 12
@@ -1432,14 +1435,25 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
         ringed.forEach(sub => {
             if (outside.includes(sub)) {
                 sub.attach = true;
-                sub.drawR = compact;
-                const hide = item => {
-                    for (const kid of item.kids || []) {
-                        kid.attachKid = true;
-                        hide(kid);
-                    }
-                };
-                hide(sub);
+                const kids = sub.kids || [];
+                if (kids.length) {
+                    // the sub-lot: a node for itself ABOVE the nodes of its
+                    // children (they pack around their own origin - shift
+                    // the cluster clear of the parent's pin), and a shape
+                    // that hugs them both
+                    let top = Infinity;
+                    for (const kid of kids) top = Math.min(top, kid.y - (kid.r || PIN_R));
+                    const dy = (PIN_R + 12) - top;
+                    for (const kid of kids) kid.y += dy;
+                    const dots = [{ x: 0, y: 0, r: PIN_R }, ...kids.map(k => ({ x: k.x, y: k.y, r: k.r || PIN_R }))];
+                    const cx = dots.reduce((sum, p) => sum + p.x, 0) / dots.length;
+                    const cy = dots.reduce((sum, p) => sum + p.y, 0) / dots.length;
+                    const rad = Math.max(...dots.map(p => Math.hypot(p.x - cx, p.y - cy) + p.r)) * 1.08;
+                    sub.hug = { x: cx, y: cy, r: rad };
+                } else {
+                    sub.hug = { x: 0, y: 0, r: compact };
+                }
+                sub.drawR = sub.hug.r;
             }
             placeOutside(sub, block, placed, rand);
             placed.push(sub);
@@ -1465,7 +1479,11 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
         for (const sub of inner) {
             if (sub.outline) rects.push({ x: sub.x + sub.outline.box.x, y: sub.y + sub.outline.box.y, w: sub.outline.box.w, h: sub.outline.box.h });
         }
-        const circles = placed.filter(p => p.attach).map(p => ({ x: p.x, y: p.y, r: (p.drawR || p.r) * 0.9 }));
+        const circles = placed.filter(p => p.attach).map(p => ({
+            x: p.x + (p.hug ? p.hug.x : 0),
+            y: p.y + (p.hug ? p.hug.y : 0),
+            r: (p.hug ? p.hug.r : p.drawR || p.r) * 0.9,
+        }));
         if (hub) circles.push({ x: hub.x, y: hub.y, r: PIN_R });
         const outline = lotOutline(rects, circles, node.fold, 30);
 

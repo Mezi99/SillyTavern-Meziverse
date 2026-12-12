@@ -22,8 +22,12 @@
  * module never learns about pixels beyond UNIT.
  */
 
-/** Pixels per grid unit - the room weight against the map's nodes. */
-export const UNIT = 15;
+/**
+ * Pixels per grid unit - the room weight against the map's nodes: a room
+ * lands at roughly a node pin's footprint, so indoor and outdoor places
+ * read at one weight and floorplans appear as you zoom in.
+ */
+export const UNIT = 8;
 
 /**
  * FNV-1a over a string - the same hash `hashFold` runs in mapdata.js, kept

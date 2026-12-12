@@ -1170,11 +1170,20 @@ test('lots: every plate hugs its own rooms - and nothing else', () => {
                 `${kid.n.name} never hides inside ${plate.n.name}`);
         }
     }
-    // the armory is ground: compact, unpinned as a plan, its floor inside it
+    // the armory is ground: a hugging shape with its own node and its
+    // children's nodes inside - every story place shows
     const armory = out.items[byName('Armory').id];
     assert.ok(armory.attach && !armory.plan, 'the armory is ground, never a plan');
-    assert.equal(armory.drawR, Math.min(48, Math.max(26, Math.min(Math.max(item.block.x1 - item.block.x0, 140), Math.max(item.block.y1 - item.block.y0, 100)) * 0.2)),
-        'attachments draw compact');
+    assert.ok(armory.hug, 'the armory hugs its own');
+    const dots = [{ x: 0, y: 0, r: 17 }, ...armory.kids.map(k => ({ x: k.x, y: k.y, r: k.r || 17 }))];
+    assert.ok(dots.length >= 2, 'the armory node AND its children');
+    for (const dot of dots) {
+        assert.ok(Math.hypot(dot.x - armory.hug.x, dot.y - armory.hug.y) + dot.r <= armory.hug.r + 1e-6,
+            'every node of the sub-lot rides inside its shape');
+    }
+    for (const kid of armory.kids) {
+        assert.ok(Number.isFinite(kid.x) && Number.isFinite(kid.y), `${kid.n.name} is drawn, never collapsed away`);
+    }
 });
 
 test('lots: one room with no ground stays ordinary; ground earns a plate', () => {
