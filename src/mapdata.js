@@ -220,7 +220,7 @@ export function sourceOf(message) {
  *
  * @param {object[]} messages SillyTavern's chat array
  * @param {{persona?: string}} [options]
- * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, locationTag:string, present:string[], last:boolean}>}
+ * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, locationTag:string, lot:string, present:string[], last:boolean}>}
  */
 export function extractObservations(messages, { persona = '' } = {}) {
     const list = Array.isArray(messages) ? messages : [];
@@ -241,6 +241,7 @@ export function extractObservations(messages, { persona = '' } = {}) {
                 hour: Number.isFinite(scene.hour) ? scene.hour : null,
                 weather: scene.weather || '',
                 locationTag: scene.locationTag || '',
+                lot: scene.lot || '',
                 present: scene.present || [],
                 last: false,
             });
@@ -290,6 +291,7 @@ export function extractStampObservations(messages, records = {}) {
             hour: null,
             weather: '',
             locationTag: '',
+            lot: '',
             present: [],
             last: true,
         });
@@ -353,7 +355,7 @@ export function isTransientFold(fold) {
  *   the bg store's alias map and the curator's merges feed this. Raw names or
  *   folds both work. `verdicts` is the chat's saved `{unique, same}` decision
  *   list; a resolved node keeps its place but stops raising flags.
- * @returns {{nodes:Record<string,object>, order:string[], roots:string[], flags:{same:string[][], mobilePending:string[], ambiguous:string[]}, observations:object[], resolved:Set<string>}}
+ * @returns {{nodes:Record<string,object>, order:string[], roots:string[], flags:{same:string[][], mobilePending:string[], ambiguous:string[], lotUnmatched:number}, observations:object[], resolved:Set<string>}}
  */
 export function buildAtlas(observations, { equivalences = [], verdicts = null } = {}) {
     const obs = (Array.isArray(observations) ? observations : [])
@@ -370,7 +372,7 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
         for (const part of entry.parts) part.fold = dsu.find(part.fold);
     }
 
-    const flags = { same: [], mobilePending: [], ambiguous: [] };
+    const flags = { same: [], mobilePending: [], ambiguous: [], lotUnmatched: 0 };
 
     /* The En Route rule: route context is not a place. A chain with the
        literal `En Route` keyword places nothing at or above it - a flight
@@ -487,6 +489,7 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
        the matched subtree, so a same-named place elsewhere is never stolen. */
     const place = (entry) => {
         let current = null;
+        const path = [];   // LAB-FLOORPLAN: where each chain part resolved to
 
         entry.parts.forEach((part, i) => {
             const next = entry.parts[i + 1] || null;
@@ -498,6 +501,7 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
                     node.trajectory.push({ obs: entry.obsIndex, positionId: current ? current.id : null, moving: !!entry.moving });
                 }
                 current = node;
+                path.push(node.id);
                 return;
             }
 
@@ -516,8 +520,10 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
             }
 
             touch(current, part, entry.obsIndex);
+            path.push(current.id);
         });
 
+        entry.path = path;
         return current;
     };
 
@@ -538,6 +544,17 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
         // a STOP: the response's narration ended at this place - the only
         // scenes that may own a picture (the bg watcher counts the last tag)
         if (entry.last && entry.nodeId) nodes[entry.nodeId].stops += 1;
+        // LAB-FLOORPLAN: a `lot` declaration is evidence - one vote on the
+        // chain level it names (matched by fold), never truth. A value that
+        // matches no part of its own chain is ignored and counted for the
+        // debug overlay.
+        if (entry.lot) {
+            const want = foldSegment(splitAspect(entry.lot).core);
+            const at = want ? entry.parts.findIndex(part => part.fold === want) : -1;
+            const target = at >= 0 && entry.path ? nodes[entry.path[at]] : null;
+            if (target) target.lotVotes = (target.lotVotes || 0) + 1;
+            else flags.lotUnmatched += 1;
+        }
     });
 
     /* Kinds: mobile and transient as detected, leaves as spots, containers by
@@ -642,6 +659,7 @@ function processObservation(entry) {
         hour: Number.isFinite(entry.hour) ? entry.hour : null,
         weather: entry.weather || '',
         locationTag: entry.locationTag || '',
+        lot: typeof entry.lot === 'string' ? entry.lot.trim() : '',
         present: Array.isArray(entry.present) ? entry.present : [],
         last: !!entry.last,
     };
