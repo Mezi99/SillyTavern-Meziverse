@@ -63,6 +63,7 @@ let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layou
 let layoutLots = null;    // LAB-FLOORPLAN: ...and so is the user's lot hand
 let lotClasses = null;    // LAB-FLOORPLAN: per-place indoor/outdoor verdicts
 let lotInfo = null;       // LAB-FLOORPLAN: the resolved lots ({ ids, why, rejected })
+let lotEls = [];          // LAB-FLOORPLAN: the chart's lot groups for the per-lot LOD
 let lastSignature = null;
 let lastChatId = null;
 let selectedKey = null;
@@ -581,36 +582,92 @@ function isOutdoor(node) {
     return !!kinded && kinded.locationTag === 'Outdoor';
 }
 
-/* LAB-FLOORPLAN: begin lab seam - the floor plans' furniture (see the
-   matching seam in mapdata.js and src/mapplan.js). Delete this function,
-   the two marked spots in renderChart and the css block to take the lab
-   out whole. */
+/* LAB-FLOORPLAN: begin lab seam - lots on the chart (see the matching seams
+   in mapdata.js and src/mapplan.js). Delete this block, the marked spots in
+   renderChart, the LOD loop in applyTransform and the css block to take the
+   lab out whole. */
+
+/* The far-zoom marks: thin-line, genre-neutral. The plan mark (a square
+   split by cross walls with door gaps) ships; the mock's doorway and site
+   marks are defined for later. Never a house icon - stories include space
+   stations, caves and fantasy sites. */
+const LOT_GLYPHS = `<symbol id="mz-lotmark" viewBox="-1.1 -1.1 2.2 2.2"><path d="M-1 -1H1V1H-1ZM0 -1V-.25M0 .25V1M-1 0H-.25M.25 0H1"/></symbol>
+<symbol id="mz-lotdoor" viewBox="-1.35 -1.2 2.7 2.4"><path d="M-.8 1V-.15A.8 .8 0 0 1 .8 -.15V1M-1.25 1H1.25"/></symbol>
+<symbol id="mz-lotsite" viewBox="-1.15 -1.15 2.3 2.3"><circle r=".72"/><circle r=".14"/><path d="M0 -1.05V-.8M0 .8V1.05M-1.05 0H-.8M.8 0H1.05"/></symbol>`;
+
+/* Palette colours per picture (the fill style without a photo in the room):
+   the picture's overall average for the top band, its lower 28% for the
+   floor - sampled once, cached forever, redrawn when the first sample
+   lands. */
+const planPalettes = new Map();
+let paletteTimer = 0;
+function paletteOf(src) {
+    if (!src) return null;
+    if (planPalettes.has(src)) return planPalettes.get(src);
+    planPalettes.set(src, null);
+    samplePicture(src).then(pixels => {
+        if (!pixels.length) return;
+        const low = pixels.slice(Math.floor(pixels.length * 0.72));
+        const mean = list => {
+            const sum = list.reduce((acc, [r, g, b]) => [acc[0] + r, acc[1] + g, acc[2] + b], [0, 0, 0]);
+            return sum.map(v => Math.round(v / Math.max(1, list.length)));
+        };
+        planPalettes.set(src, { band: mean(pixels), floor: mean(low.length ? low : pixels) });
+        clearTimeout(paletteTimer);
+        paletteTimer = setTimeout(() => renderWin(), 250);
+    });
+    return null;
+}
 
 /**
- * The plan group of every container that carries one, drawn over the
- * territory and under the pins: drop shadows per room, room floors, ONE
- * wall path (shared walls drawn once, door gaps cut out), door swings (a
- * dark under-stroke and a light stroke so they read on pictures AND plain
- * floors), and dotted trails for walks between rooms that share no wall.
- * Everything is container-local - the group translates to the container.
+ * Every lot (and wing) on the chart: ONE group per lot with far/mid/near
+ * layers, selected by the per-lot `data-lod` (the plate's on-screen width,
+ * set in applyTransform). The minimap draws the far layer only.
  */
-function planGroupSvg(lay) {
-    const groups = [];
-    for (const item of lay.order) {
-        if (!item.plan) continue;
-        const { rooms, doors, trails } = item.plan;
-        const shadows = [];
-        const floors = [];
-        for (const room of rooms) {
-            shadows.push(`<rect class="mzc-shadow" x="${f1(room.x + 5)}" y="${f1(room.y + 7)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
-            floors.push(`<rect class="mzc-floor${room.open ? ' is-open' : ''}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
-        }
+function lotGroupsSvg(lay, ctx) {
+    const { mini, sel, nowItem, flagged, clipR } = ctx;
+    const style = settings().mapPlanStyle === 'window' ? 'window' : settings().mapPlanStyle === 'palette' ? 'palette' : 'fill';
 
-        /* One set of unit segments over all room perimeters - shared walls
-           appear once - with each door's gap cut out of it. */
+    /* one plan's furniture, in the owning item's own frame */
+    const planParts = item => {
+        const { rooms, doors, trails } = item.plan;
         const unit = rooms.length ? rooms[0].w / rooms[0].gw : 1;
         const offX = rooms.length ? rooms[0].x - rooms[0].gx * unit : 0;
         const offY = rooms.length ? rooms[0].y - rooms[0].gy * unit : 0;
+
+        const floors = [];
+        const fills = [];
+        const marks = [];
+        for (const room of rooms) {
+            // lod 1: a translucent dark floor; lod 2: the picture or the
+            // plain floor, the chip or the label (7.5).
+            floors.push(`<rect class="mzc-roomfloor" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
+            const node = lay.items[room.id] ? lay.items[room.id].n : null;
+            const img = node ? thumbOf(node) : '';
+            const half = { x: room.x + room.w / 2, y: room.y + room.h / 2 };
+            if (img && style !== 'palette') {
+                const id = `mz-r${room.id}`;
+                if (style === 'fill') {
+                    fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
+                } else {
+                    const m = Math.min(room.w, room.h) * 0.14;
+                    fills.push(`<clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
+                }
+            }
+            if (img && style === 'palette') {
+                const pal = paletteOf(img);
+                if (pal) {
+                    const lum = 0.2126 * pal.floor[0] + 0.7152 * pal.floor[1] + 0.0722 * pal.floor[2];
+                    fills.push(`<rect class="mzc-roomfloor is-palette" style="--mzc-pic:rgb(${pal.floor.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><rect class="mzc-roomband" style="--mzc-band:rgb(${pal.band.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h * 0.08)}"/>`);
+                    marks.push(roomLabel(room, node, false, lum >= 140));
+                    continue;
+                }
+            }
+            marks.push(roomLabel(room, node, !!img, false));
+        }
+
+        /* one wall path over all perimeters - shared walls once - with the
+           door gaps cut out (7.5: hairlines, 1.1px at lod 1, 1.9 at 2) */
         const segs = new Map();
         for (const room of rooms) {
             for (let i = 0; i < room.gw; i += 1) {
@@ -637,8 +694,8 @@ function planGroupSvg(lay) {
                 : `M${f1(gx)} ${f1(gy)}L${f1(gx)} ${f1(gy + unit)}`;
         });
 
-        /* Doors: a gap in the wall and a quarter-arc swing into the smaller
-           room - hinge at the gap's start, leaf perpendicular to the wall. */
+        /* doors (lod 2): a quarter-arc swing into the smaller room, a dark
+           under-stroke and a light stroke so they read on photos AND floors */
         const swings = [];
         for (const door of doors) {
             const into = rooms.find(room => room.id === door.into) || rooms[0];
@@ -658,8 +715,6 @@ function planGroupSvg(lay) {
             swings.push(`<path class="mzc-door-under" d="${d}"/><path class="mzc-door-over" d="${d}"/>`);
         }
 
-        /* A walk between rooms that share no wall (the fire escape to the
-           bedroom through the window) stays an honest dotted trail. */
         const trailSvg = trails.map(([a, b]) => {
             const ax = a.x + a.w / 2;
             const ay = a.y + a.h / 2;
@@ -668,9 +723,128 @@ function planGroupSvg(lay) {
             return `<path class="mzc-plantrail" d="M${f1(ax)} ${f1(ay)}Q${f1((ax + bx) / 2 + 14)} ${f1((ay + by) / 2 - 14)} ${f1(bx)} ${f1(by)}"/>`;
         });
 
-        groups.push(`<g class="mzc-plan" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${shadows.join('')}${floors.join('')}<path class="mzc-wall" d="${wallD}"/>${swings.join('')}${trailSvg.join('')}</g>`);
+        return {
+            floors: `<g class="mzc-planfloors" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${floors.join('')}</g>`,
+            fills: `<g class="mzc-planfills" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${fills.join('')}${marks.join('')}</g>`,
+            walls: `<g class="mzc-planwalls" transform="translate(${f1(item.ax)} ${f1(item.ay)})"><path class="mzc-wall" d="${wallD}"/></g>`,
+            doors: `<g class="mzc-plandoors" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${swings.join('')}${trailSvg.join('')}</g>`,
+        };
+    };
+
+    /* the room's chip or label (7.5): a dark pill under a picture room, a
+       plain uppercase label on a bare floor */
+    const roomLabel = (room, node, picture, light) => {
+        if (!node) return '';
+        const name = trunc(node.name, 18).toUpperCase();
+        const cx = room.x + room.w / 2;
+        if (picture) {
+            const cw = name.length * 5.8 + 14;
+            return `<g class="mzc-roomchip"><rect x="${f1(cx - cw / 2)}" y="${f1(room.y + room.h - 20)}" width="${f1(cw)}" height="15" rx="7.5"/><text x="${f1(cx)}" y="${f1(room.y + room.h - 9)}" text-anchor="middle">${esc(name)}</text></g>`;
+        }
+        return `<text class="mzc-roomlabel${light ? ' is-light' : ''}" x="${f1(cx)}" y="${f1(room.y + room.h / 2 + 3)}" text-anchor="middle">${esc(name)}</text>`;
+    };
+
+    /* the room's live furniture (7.5): hit area, now-ring, badges, and the
+       small flat dot a passed-through place keeps */
+    const roomMark = item => {
+        const node = item.n;
+        const room = item.room;
+        const isNow = nowItem === item;
+        const isSel = sel === node.id;
+        const stopped = node.stops > 0;
+        const img = stopped ? thumbOf(node) : '';
+        const flag = flagged.has(node.id);
+        const people = isNow && derived.nowId ? Object.keys(derived.present[derived.nowId] || {}).slice(0, 3) : [];
+        const age = atlas.observations.length ? (atlas.observations.length - 1 - node.lastSeen) / atlas.observations.length : 0;
+        const half = { x: room.w / 2, y: room.h / 2 };
+        return `<g class="mzc-pin is-room lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="0" role="button" aria-label="${esc(node.name)}">
+        <rect class="mzc-roomhit" x="${f1(-half.x)}" y="${f1(-half.y)}" width="${f1(room.w)}" height="${f1(room.h)}" fill="transparent"/>
+        ${isNow ? `<rect class="mzc-roomnow" x="${f1(-half.x + 2)}" y="${f1(-half.y + 2)}" width="${f1(room.w - 4)}" height="${f1(room.h - 4)}"/>` : ''}
+        ${isNow && !img ? `<circle class="mzc-ping" r="14"/><circle class="mzc-ping p2" r="14"/>` : ''}
+        ${!stopped ? `<circle class="mzc-roomdot" r="10"/>` : ''}
+        ${flag ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
+        ${people.length ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
+        <title>${esc(node.name)}</title></g>`;
+    };
+
+    const groups = [];
+    for (const item of lay.order) {
+        if (!item.lot) continue;
+        const plate = item.plate;
+        const planItems = [];
+        const roomItems = [];
+        const attachItems = [];
+        let hubItem = null;
+        const walkKids = parent => (parent.kids || []).forEach(kid => {
+            if (kid.wing) {
+                if (kid.plan) planItems.push(kid);
+                walkKids(kid);
+                return;
+            }
+            if (kid.room) roomItems.push(kid);
+            else if (kid.attach) attachItems.push(kid);
+            else if (kid.hub) hubItem = kid;
+        });
+        if (item.plan) planItems.push(item);
+        walkKids(item);
+
+        // the plate and its fine dotted outline: shared by every level
+        const plateSvg = `<g class="mzc-lot-platewrap"><rect class="mzc-lot-glow" x="${f1(plate.x - 14)}" y="${f1(plate.y - 14)}" width="${f1(plate.w + 28)}" height="${f1(plate.h + 28)}" rx="36"/><rect class="mzc-lot-plate" x="${f1(plate.x)}" y="${f1(plate.y)}" width="${f1(plate.w)}" height="${f1(plate.h)}" rx="26"/><rect class="mzc-lot-edge" x="${f1(plate.x)}" y="${f1(plate.y)}" width="${f1(plate.w)}" height="${f1(plate.h)}" rx="26"/></g>`;
+
+        // far: the constant-size glyph mark
+        const far = `<g class="mzc-lot-far"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(plate.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g></g>`;
+
+        // mid: attachments (dotted shapes with their pins), room floors, walls
+        // near: picture fills, chips, doors, trails, the rooms themselves
+        const mid = [];
+        const near = [];
+        if (!mini) {
+            planItems.forEach(planItem => {
+                const parts = planParts(planItem);
+                mid.push(parts.floors, parts.walls);
+                near.push(parts.fills, parts.doors);
+            });
+        }
+        for (const sub of attachItems) {
+            const seed = `${item.n.id}${sub.n.name}`;
+            mid.push(`<path class="mzc-attach" d="${blob(sub.ax, sub.ay, Math.max(sub.r + 10, 22), hashFold(seed), 0.1)}"/>`);
+            if (!mini) {
+                const node = sub.n;
+                const img = thumbOf(node);
+                const clip = `mzc-c${sub.r}`;
+                if (img) clipR.add(sub.r);
+                mid.push(`<g class="mzc-pin is-attach" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
+                <circle class="mzc-pin-disc" r="${f1(sub.r)}"/>
+                ${icon('map', 0, 0, sub.r * 0.9)}
+                ${img ? `<image data-href="${esc(img)}" x="${f1(-sub.r)}" y="${f1(-sub.r)}" width="${f1(sub.r * 2)}" height="${f1(sub.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                <circle class="mzc-pin-ring" r="${f1(sub.r)}"/>
+                ${labelSvg(node.name, sub.r + 14, 15)}
+                <title>${esc(node.name)}</title></g>`);
+            }
+        }
+        if (!mini) {
+            roomItems.forEach(room => near.push(roomMark(room)));
+            if (hubItem) {
+                const node = hubItem.n;
+                const img = thumbOf(node);
+                const clip = `mzc-c${hubItem.r}`;
+                if (img) clipR.add(hubItem.r);
+                near.push(`<g class="mzc-pin is-hubpin" data-node="${esc(node.key)}" transform="translate(${f1(hubItem.ax)} ${f1(hubItem.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
+                <circle class="mzc-pin-disc" r="${f1(hubItem.r)}"/>
+                ${icon('map', 0, 0, hubItem.r * 0.9)}
+                ${img ? `<image data-href="${esc(img)}" x="${f1(-hubItem.r)}" y="${f1(-hubItem.r)}" width="${f1(hubItem.r * 2)}" height="${f1(hubItem.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                <circle class="mzc-pin-ring" r="${f1(hubItem.r)}"/>
+                <title>${esc(node.name)}</title></g>`);
+            }
+        }
+
+        // the name: on the plate's top edge, ~12px on screen however the
+        // world zooms; at lod 0 only when the plate is wide enough to read
+        const name = `<g class="mzc-lot-fixname" transform="translate(${f1(plate.x + plate.w / 2)} ${f1(plate.y)})"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(plate.w, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="16" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g>`;
+
+        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(plate.w)}" data-node="${esc(item.n.key)}"><g transform="translate(${f1(item.ax)} ${f1(item.ay)})">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${name}</g></g>`);
     }
-    return groups.length ? `<g class="mzc-plans">${groups.join('')}</g>` : '';
+    return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }
 /* LAB-FLOORPLAN: end lab seam */
 
@@ -941,9 +1115,10 @@ function renderChart(mode) {
         const cls = item.n.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
         const amp = level === 0 ? 0.12 : level === 1 ? 0.09 : 0.07;
         const d = blob(item.ax, item.ay, item.r, hashFold(item.n.fold), amp);
-        // LAB-FLOORPLAN: a plan lies on its territory - the blob stays for
-        // selection and the terrain colours but goes quiet under it.
-        terr.push(`<path class="mzc-terr mzc-${cls}${item.plan ? ' is-plan' : ''}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
+        // LAB-FLOORPLAN: a lot's plate IS its territory - the old blob is
+        // not drawn for lots or their wings.
+        if (item.lot || item.wing) return;
+        terr.push(`<path class="mzc-terr mzc-${cls}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
         if (ALIGN_DEBUG) align.push(`<path d="${d}"/>`);
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
@@ -964,12 +1139,11 @@ function renderChart(mode) {
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
 
-    // LAB-FLOORPLAN: the floor plans go over the territory and under the
-    // pins; the minimap keeps nodes instead (a plan is not readable there).
-    if (!mini) {
-        const plansSvg = planGroupSvg(lay);
-        if (plansSvg) parts.push(plansSvg);
-    }
+    // LAB-FLOORPLAN: the lots - plates, glyph marks and plans, over the
+    // territory and under the journeys (7.1-7.5). The minimap draws the
+    // far layer only (a plan is not readable at that size).
+    const lotsSvg = lotGroupsSvg(lay, { mini, sel, nowItem, flagged, clipR });
+    if (lotsSvg) parts.push(lotsSvg);
 
     /* journeys: dotted legs, thicker the more travelled, the latest flowing.
        The walks are shared with the terrain's roads and fog corridors - one
@@ -1011,6 +1185,10 @@ function renderChart(mode) {
     });
 
     landItems.forEach(item => {
+        // LAB-FLOORPLAN: rooms, attachments and a lot's hub draw inside
+        // their lot's layers, never as free pins.
+        if (item.room || item.attach
+            || (item.hub && lay.items[item.n.id] && (lay.items[item.n.id].lot || lay.items[item.n.id].wing))) return;
         const node = item.n;
         const isNow = nowItem === item;
         const isSel = sel === node.id;
@@ -1036,35 +1214,6 @@ function renderChart(mode) {
         const hiddenKids = node.children.filter(id => nodes[id].kind !== 'mobile' && nodes[id].kind !== 'transient').length;
 
         if (markers) markers.push([item.ax, item.ay]);
-        // LAB-FLOORPLAN: a plan's room draws as its rectangle - the SAME
-        // group semantics (data-node, tabindex, title), so selection, the
-        // right rail and the pointer hit-testing are untouched; the hit
-        // area is the room itself. The pin (and its ping) stays on the
-        // room - a picture fill replaces it in a later lab phase.
-        if (item.room && !mini) {
-            const room = item.room;
-            const half = { x: room.w / 2, y: room.h / 2 };
-            const isHall = room.cls === 'hall';
-            const pinX = isHall ? -half.x + 20 : 0;
-            pins.push(`<g class="mzc-pin is-room lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
-        <rect class="mzc-roomhit" x="${f1(-half.x)}" y="${f1(-half.y)}" width="${f1(room.w)}" height="${f1(room.h)}" fill="transparent"/>
-        ${isNow ? `<rect class="mzc-roomnow" x="${f1(-half.x + 2)}" y="${f1(-half.y + 2)}" width="${f1(room.w - 4)}" height="${f1(room.h - 4)}"/>` : ''}
-        ${isNow ? `<circle class="mzc-ping" cx="${f1(pinX)}" r="${r + 4}"/><circle class="mzc-ping p2" cx="${f1(pinX)}" r="${r + 4}"/>` : ''}
-        <g transform="translate(${f1(pinX)} 0)">
-        <circle class="mzc-pin-disc" r="${r}"/>
-        ${stopped ? icon('map', 0, 0, r * 0.9) : ''}
-        ${img ? `<image href="${esc(img)}" x="${-r}" y="${-r}" width="${2 * r}" height="${2 * r}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
-        <circle class="mzc-pin-ring" r="${r}"/>
-        </g>
-        ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
-        ${parked && !mini ? `<g class="mzc-parked" transform="translate(${f1(half.x - 10)} ${f1(-half.y + 10)})"><circle r="8"/>${icon(`m-${travelMode(parked.name).glyph}`, 0, 0, 10)}</g>` : ''}
-        ${people.length ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
-        ${label ? (isHall
-            ? `<text class="mzc-pin-label" x="${f1(-half.x + 36)}" y="3.5" text-anchor="start">${esc(trunc(node.name, 18))}</text>`
-            : `<text class="mzc-pin-label" x="0" y="${f1(half.y - 6)}" text-anchor="middle">${esc(trunc(node.name, 18))}</text>`) : ''}
-        <title>${esc(node.name)}</title></g>`);
-            return;
-        }
         pins.push(`<g class="mzc-pin lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}${mini && !label ? ' is-quiet' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
         ${isNow ? `<circle class="mzc-ping" r="${r + 4}"/><circle class="mzc-ping p2" r="${r + 4}"/>` : ''}
         <circle class="mzc-pin-disc" r="${r}"/>
@@ -1796,6 +1945,14 @@ function drawChart() {
     els.chart.innerHTML = (ALIGN_DEBUG ? '<div class="mz-align-badge" data-mz-align-badge></div>' : '')
         + (insideKey ? deckBar() : '') + fullSvg(width, height, insideKey ? 'deck' : 'full');
     bindChart();
+    // LAB-FLOORPLAN: the per-lot LOD registry (7.4)
+    lotEls = [...els.chart.querySelectorAll('.mzc-lot')].map(el => ({
+        el,
+        w: Number(el.dataset.w) || 1,
+        glyph: el.querySelector('.mzc-lot-fixglyph'),
+        scale: el.querySelector('.mzc-lot-fixscale'),
+    }));
+    applyLotLod();
     terrainDirty = true;
     scheduleTerrain();
 }
@@ -1812,6 +1969,7 @@ function applyTransform() {
     const world = chart.querySelector('.mzc-world');
     if (world) world.style.transform = worldMatrix(view);
     chart.dataset.zoom = view.s < 0.5 ? 0 : view.s < 1.1 ? 1 : 2;
+    applyLotLod();   // LAB-FLOORPLAN: per-lot detail follows the on-screen size
     terrainDirty = true;
     lastViewChange = performance.now();
     /* the land draws soft while the hand moves, then once more sharp */
@@ -1821,6 +1979,38 @@ function applyTransform() {
         scheduleTerrain();
     }, 150);
     scheduleTerrain();
+}
+
+/* LAB-FLOORPLAN: per-lot detail by on-screen size (7.4) - the plate's
+   on-screen width picks the far/mid/near layer, with ~12% hysteresis so
+   the level never flickers while zooming. Photo hrefs load only when a lot
+   first reaches the near layer (50 lots must not pull 150 pictures), and
+   the glyph mark and name hold a constant size on screen. */
+function applyLotLod() {
+    const s = Math.max(view.s, 0.02);
+    const inv = 1 / s;
+    for (const { el, w, glyph, scale } of lotEls) {
+        const px = w * s;
+        const prev = Number(el.dataset.lod) || 0;
+        const level = prev === 0
+            ? (px >= 150 * 1.12 ? (px >= 340 * 1.12 ? 2 : 1) : 0)
+            : prev === 1
+                ? (px >= 340 * 1.12 ? 2 : (px < 150 * 0.88 ? 0 : 1))
+                : (px < 340 * 0.88 ? (px < 150 * 0.88 ? 0 : 1) : 2);
+        if (level !== prev) {
+            el.dataset.lod = String(level);
+            if (level === 2) {
+                el.querySelectorAll('image[data-href]').forEach(image => {
+                    image.setAttribute('href', image.dataset.href);
+                    image.removeAttribute('data-href');
+                });
+            }
+        }
+        const wide = px > 70 ? '1' : '0';
+        if (el.dataset.wide !== wide) el.dataset.wide = wide;
+        if (glyph) glyph.setAttribute('transform', `scale(${Math.round(8 * inv * 100) / 100})`);
+        if (scale) scale.setAttribute('transform', `scale(${Math.round(inv * 1000) / 1000})`);
+    }
 }
 
 /** The chart's world extents - finite always. A NaN bounds would flow into
