@@ -1049,15 +1049,15 @@ test('lots: the school is a plate - rooms as a plan, its ground attached', () =>
     assert.equal(park.room, undefined, 'the parking lot is never a room');
     assert.ok(park.pin, '...it keeps its pin as an attachment');
 
-    // the plate contains every room and every attachment
-    const plate = item.plate;
+    // the plate's outline contains every room and every attachment
+    const box = item.outline.box;
     for (const sub of item.kids) {
         assert.ok(
-            sub.x >= plate.x && sub.x <= plate.x + plate.w && sub.y >= plate.y && sub.y <= plate.y + plate.h,
+            sub.x >= box.x && sub.x <= box.x + box.w && sub.y >= box.y && sub.y <= box.y + box.h,
             `${sub.n.name} sits inside the plate`);
     }
-    // the circle encloses the plate's corners
-    for (const [cx, cy] of [[plate.x, plate.y], [plate.x + plate.w, plate.y], [plate.x, plate.y + plate.h], [plate.x + plate.w, plate.y + plate.h]]) {
+    // the circle encloses the outline's corners
+    for (const [cx, cy] of [[box.x, box.y], [box.x + box.w, box.y], [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]]) {
         assert.ok(Math.hypot(cx, cy) <= item.r, 'the container circle encloses the plate');
     }
     assert.ok(Object.values(out.bounds).every(Number.isFinite), 'bounds stays finite');
@@ -1122,10 +1122,32 @@ test('lots: wings lay side by side; one room with no ground stays ordinary', () 
     ));
     const shedOut = layLots(shed).out;
     const shedItem = shedOut.items[Object.values(shed.nodes).find(n => n.name === 'Shed').id];
-    assert.ok(shedItem.lot && shedItem.plate, 'ground earns the shed a plate');
+    assert.ok(shedItem.lot && shedItem.outline, 'ground earns the shed a plate');
     assert.equal(shedItem.plan, null, 'fewer than two rooms: no plan');
     const roomSub = shedItem.kids.find(k => k.n.name === 'Room');
     assert.ok(roomSub.pin && !roomSub.room, 'the single room is its pin');
+});
+
+test('lots: an outdoor container is the lot\u2019s ground, never a wing', () => {
+    const palace = buildAtlas(lotObs(
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory'], tag: 'Outdoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory', 'Training floor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'East Corridor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber', 'Main Hall'], tag: 'Indoor', lot: 'Palace' },
+    ));
+    const byName = name => Object.values(palace.nodes).find(n => n.name === name);
+    const { out } = layLots(palace);
+    const item = out.items[byName('Palace').id];
+    assert.ok(item.lot, 'the palace is a lot');
+
+    const armory = out.items[byName('Armory').id];
+    assert.ok(armory.attach, 'the armory is the lot\u2019s outdoor ground, whatever it holds');
+    assert.equal(armory.wing, undefined, '...never a wing plan');
+    assert.equal(armory.room, undefined, '...and never a room');
+    assert.ok(out.items[byName('Training floor').id].pin, 'its covered floor rides inside it');
+
+    const council = out.items[byName('Council Chamber').id];
+    assert.ok(council.wing && council.plan, 'an indoor container with rooms is still a wing');
 });
 
 test('lots: a door needs two rooms, scene after scene', () => {

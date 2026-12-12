@@ -619,6 +619,74 @@ function paletteOf(src) {
     return null;
 }
 
+/* The lot ground's tiles (7.2): procedural like the approved mock's -
+   cobble stones (a jittered grid's Voronoi, dark mortar edges) and speckled
+   dirt - drawn once per session and cached as data URIs. */
+const tileRnd = (...key) => hashFold(key.map(String).join('|')) / 4294967296;
+let cobbleTile = '';
+let dirtTile = '';
+function tileOf(kind) {
+    if (kind === 'cobble') {
+        if (cobbleTile) return cobbleTile;
+        const S = 240;
+        const canvas = document.createElement('canvas');
+        canvas.width = S;
+        canvas.height = S;
+        const x = canvas.getContext('2d');
+        const cell = 22;
+        const n = Math.ceil(S / cell);
+        const seeds = [];
+        for (let i = 0; i < n; i += 1) {
+            for (let j = 0; j < n; j += 1) {
+                seeds.push([(i + 0.15 + tileRnd('cx', i, j) * 0.7) * cell, (j + 0.15 + tileRnd('cy', i, j) * 0.7) * cell, i * n + j]);
+            }
+        }
+        const img = x.createImageData(S, S);
+        for (let py = 0; py < S; py += 1) {
+            for (let px = 0; px < S; px += 1) {
+                let d1 = 1e9;
+                let d2 = 1e9;
+                let id = 0;
+                for (const [sx, sy, k] of seeds) {
+                    for (const ox of [-S, 0, S]) {
+                        for (const oy of [-S, 0, S]) {
+                            const d = Math.hypot(px - (sx + ox), py - (sy + oy));
+                            if (d < d1) { d2 = d1; d1 = d; id = k; } else if (d < d2) d2 = d;
+                        }
+                    }
+                }
+                const v = (tileRnd('cv', id) - 0.5) * 14;
+                const edge = d2 - d1 < 2.2;
+                const o = (py * S + px) * 4;
+                img.data[o] = edge ? 30 : 58 + v;
+                img.data[o + 1] = edge ? 29 : 55 + v;
+                img.data[o + 2] = edge ? 24 : 46 + v;
+                img.data[o + 3] = 255;
+            }
+        }
+        x.putImageData(img, 0, 0);
+        cobbleTile = canvas.toDataURL();
+        return cobbleTile;
+    }
+    if (!dirtTile) {
+        const S = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = S;
+        canvas.height = S;
+        const x = canvas.getContext('2d');
+        x.fillStyle = '#4a3e2e';
+        x.fillRect(0, 0, S, S);
+        for (let i = 0; i < 900; i += 1) {
+            x.fillStyle = tileRnd('d', i) < 0.5 ? 'rgba(30,24,16,.35)' : 'rgba(120,104,78,.28)';
+            x.fillRect(tileRnd('dx', i) * S, tileRnd('dy', i) * S, 1 + tileRnd('ds', i) * 2.2, 1 + tileRnd('ds2', i) * 2);
+        }
+        dirtTile = canvas.toDataURL();
+    }
+    return dirtTile;
+}
+
+const LOT_TILES = () => `<pattern id="mz-cobble" width="240" height="240" patternUnits="userSpaceOnUse"><image href="${tileOf('cobble')}" width="240" height="240"/></pattern><pattern id="mz-dirt" width="160" height="160" patternUnits="userSpaceOnUse"><image href="${tileOf('dirt')}" width="160" height="160"/></pattern><filter id="mz-lotmask" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter><filter id="mz-lotglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>`;
+
 /**
  * Every lot (and wing) on the chart: ONE group per lot with far/mid/near
  * layers, selected by the per-lot `data-lod` (the plate's on-screen width,
@@ -776,7 +844,9 @@ function lotGroupsSvg(lay, ctx) {
     const groups = [];
     for (const item of lay.order) {
         if (!item.lot) continue;
-        const plate = item.plate;
+        const outline = item.outline;
+        const box = outline ? outline.box : { x: -1, y: -1, w: 2, h: 2 };
+        const blockBox = item.block;
         const planItems = [];
         const roomItems = [];
         const attachItems = [];
@@ -794,11 +864,15 @@ function lotGroupsSvg(lay, ctx) {
         if (item.plan) planItems.push(item);
         walkKids(item);
 
-        // the plate and its fine dotted outline: shared by every level
-        const plateSvg = `<g class="mzc-lot-platewrap"><rect class="mzc-lot-glow" x="${f1(plate.x - 14)}" y="${f1(plate.y - 14)}" width="${f1(plate.w + 28)}" height="${f1(plate.h + 28)}" rx="36"/><rect class="mzc-lot-plate" x="${f1(plate.x)}" y="${f1(plate.y)}" width="${f1(plate.w)}" height="${f1(plate.h)}" rx="26"/><rect class="mzc-lot-edge" x="${f1(plate.x)}" y="${f1(plate.y)}" width="${f1(plate.w)}" height="${f1(plate.h)}" rx="26"/></g>`;
+        // the plate and its fine dotted outline: shared by every level -
+        // the content-hugging abstract shape (7.2), cobble ground feathered
+        // at the edge, a warm glow behind
+        const maskId = `mz-lotmask-${item.n.id}`;
+        const plateSvg = `<defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="${f1(box.x - 40)}" y="${f1(box.y - 40)}" width="${f1(box.w + 80)}" height="${f1(box.h + 80)}"><path d="${outline.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs>
+        <g class="mzc-lot-platewrap"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#mz-cobble)" mask="url(#${maskId})"/><path class="mzc-lot-edge" d="${outline.d}"/></g>`;
 
-        // far: the constant-size glyph mark
-        const far = `<g class="mzc-lot-far"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(plate.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g></g>`;
+        // far: the constant-size glyph mark, and the name below it
+        const far = `<g class="mzc-lot-far"><g transform="translate(${f1(box.x + box.w / 2)} ${f1(box.y + box.h / 2)})"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g><g transform="translate(0 26)"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name mzc-lot-name-far" y="12" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g></g></g>`;
 
         // mid: attachments (dotted shapes with their pins), room floors, walls
         // near: picture fills, chips, doors, trails, the rooms themselves
@@ -844,11 +918,12 @@ function lotGroupsSvg(lay, ctx) {
             }
         }
 
-        // the name: on the plate's top edge, ~12px on screen however the
-        // world zooms; at lod 0 only when the plate is wide enough to read
-        const name = `<g class="mzc-lot-fixname" transform="translate(${f1(plate.x + plate.w / 2)} ${f1(plate.y)})"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(plate.w, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="16" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g>`;
+        // the name: centred ABOVE the indoor block (7.2), ~12px on screen
+        // however the world zooms; the far layer shows its own copy below
+        // the glyph instead
+        const name = `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(blockBox.x0 + blockBox.w / 2)} ${f1(blockBox.y0)})"><g class="mzc-lot-fixscale"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name" y="-12" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text></g></g></g>`;
 
-        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(plate.w)}" data-node="${esc(item.n.key)}"><g transform="translate(${f1(item.ax)} ${f1(item.ay)})">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${name}</g></g>`);
+        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}"><g transform="translate(${f1(item.ax)} ${f1(item.ay)})">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${name}</g></g>`);
     }
     return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }
@@ -1105,6 +1180,12 @@ function renderChart(mode) {
         return node ? node.fold : '';
     };
     const containers = lay.order.filter(item => !item.pin);
+    // LAB-FLOORPLAN: an open outdoor container (no indoor place below) keeps
+    // its blob on dirt, never town ground
+    const hasIndoorBelow = node => !!lotClasses && (node.children || []).some(id => {
+        const kid = nodes[id];
+        return kid && (lotClasses.get(id) === 'indoor' || hasIndoorBelow(kid));
+    });
     const rings = [];
     containers.filter(item => item.n.level === 0).forEach(item => {
         for (let k = 3; k >= 1; k -= 1) {
@@ -1122,9 +1203,11 @@ function renderChart(mode) {
         const amp = level === 0 ? 0.12 : level === 1 ? 0.09 : 0.07;
         const d = blob(item.ax, item.ay, item.r, hashFold(item.n.fold), amp);
         // LAB-FLOORPLAN: a lot's plate IS its territory - the old blob is
-        // not drawn for lots or their wings.
+        // not drawn for lots or their wings - and an open outdoor container
+        // keeps its blob on dirt instead of town ground.
         if (item.lot || item.wing) return;
-        terr.push(`<path class="mzc-terr mzc-${cls}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
+        const dirt = lotInfo && (Number.isFinite(item.n.level) ? item.n.level : 3) >= 2 && !hasIndoorBelow(item.n);
+        terr.push(`<path class="mzc-terr mzc-${cls}${dirt ? ' is-dirt' : ''}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
         if (ALIGN_DEBUG) align.push(`<path d="${d}"/>`);
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
@@ -1132,6 +1215,8 @@ function renderChart(mode) {
     /* territory names: regions along an arc, like an atlas plate */
     const names = [];
     containers.forEach(item => {
+        // LAB-FLOORPLAN: a lot names itself above its block (the lab seam)
+        if (item.lot) return;
         const level = item.n.level;
         if (level === 0) {
             const ra = item.r * 0.74;
@@ -1255,7 +1340,7 @@ function renderChart(mode) {
         }
     }
 
-    const defs = `<defs>${[...clipR].map(r => `<clipPath id="mzc-c${r}"><circle r="${r}"/></clipPath>`).join('')}</defs>`;
+    const defs = `<defs>${[...clipR].map(r => `<clipPath id="mzc-c${r}"><circle r="${r}"/></clipPath>`).join('')}${lotInfo ? LOT_TILES() : ''}</defs>`;
     /* the alignment guard (?mzmapdebug=1): the territories again, in red,
        riding over the land - if a red outline ever leaves its coast at any
        zoom, the chart and the terrain disagree about where things are -
@@ -1270,8 +1355,8 @@ function renderChart(mode) {
                 const item = lay.items[id];
                 if (!item) continue;
                 const why = lotInfo.why.get(id) || '';
-                const shape = item.plate
-                    ? `<rect x="${f1(item.ax + item.plate.x)}" y="${f1(item.ay + item.plate.y)}" width="${f1(item.plate.w)}" height="${f1(item.plate.h)}" rx="26"/>`
+                const shape = item.outline
+                    ? `<rect x="${f1(item.ax + item.outline.box.x)}" y="${f1(item.ay + item.outline.box.y)}" width="${f1(item.outline.box.w)}" height="${f1(item.outline.box.h)}" rx="26"/>`
                     : `<circle cx="${f1(item.ax)}" cy="${f1(item.ay)}" r="${f1(item.r)}"/>`;
                 outlines.push(`${shape}<text x="${f1(item.ax)}" y="${f1(item.ay)}" text-anchor="middle">${esc(id)} \u00b7 ${why}</text>`);
             }
@@ -1956,7 +2041,7 @@ function drawChart() {
         el,
         w: Number(el.dataset.w) || 1,
         glyph: el.querySelector('.mzc-lot-fixglyph'),
-        scale: el.querySelector('.mzc-lot-fixscale'),
+        scales: el.querySelectorAll('.mzc-lot-fixscale'),
     }));
     applyLotLod();
     terrainDirty = true;
@@ -1995,7 +2080,7 @@ function applyTransform() {
 function applyLotLod() {
     const s = Math.max(view.s, 0.02);
     const inv = 1 / s;
-    for (const { el, w, glyph, scale } of lotEls) {
+    for (const { el, w, glyph, scales } of lotEls) {
         const px = w * s;
         const prev = Number(el.dataset.lod) || 0;
         const level = prev === 0
@@ -2015,7 +2100,7 @@ function applyLotLod() {
         const wide = px > 70 ? '1' : '0';
         if (el.dataset.wide !== wide) el.dataset.wide = wide;
         if (glyph) glyph.setAttribute('transform', `scale(${Math.round(8 * inv * 100) / 100})`);
-        if (scale) scale.setAttribute('transform', `scale(${Math.round(inv * 1000) / 1000})`);
+        scales.forEach(scale => scale.setAttribute('transform', `scale(${Math.round(inv * 1000) / 1000})`));
     }
 }
 

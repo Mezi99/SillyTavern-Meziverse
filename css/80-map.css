@@ -376,9 +376,12 @@
 .mzc-lot[data-lod="1"] .mzc-wall { stroke-width: 1.1px; }
 .mzc-lot[data-lod="2"] .mzc-wall { stroke-width: 1.9px; }
 
-.mzc-lot-glow { fill: color-mix(in srgb, var(--mz-accent) 13%, transparent); filter: blur(12px); pointer-events: none; }
-.mzc-lot-plate { fill: color-mix(in srgb, var(--mzc-land-3) 62%, transparent); pointer-events: none; }
+.mzc-lot-glow { fill: color-mix(in srgb, var(--mz-accent) 14%, transparent); pointer-events: none; }
+.mzc-lot-plate { pointer-events: none; }
 .mzc-lot-edge { fill: none; stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .5; stroke-width: 1.1px; stroke-dasharray: 1 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mzc-lot-name-mid { pointer-events: none; }
+.mzc-lot[data-lod="0"] .mzc-lot-name-mid { display: none; }
+.mzc-terr.is-dirt { fill: url(#mz-dirt); stroke: color-mix(in srgb, var(--mz-text) 32%, transparent); }
 #mz-lotmark :is(path, circle), #mz-lotdoor :is(path, circle), #mz-lotsite :is(path, circle) { fill: none; stroke: color-mix(in srgb, var(--mz-text) 78%, transparent); stroke-width: 1.15px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .mzc-lot-fixglyph { pointer-events: none; }
 .mzc-lot-name { fill: color-mix(in srgb, var(--mz-text) 82%, transparent); font-family: Georgia, 'Times New Roman', serif; font-size: 12px; font-weight: 500; letter-spacing: 1.2px; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; stroke-linejoin: round; stroke-opacity: .7; }

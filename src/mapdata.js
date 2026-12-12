@@ -35,6 +35,7 @@
 
 import { describeScenes } from './scene.js';
 import { planLayout } from './mapplan.js';   // LAB-FLOORPLAN: the floor-plan lab's pure module
+import { lotOutline } from './maplots.js';   // LAB-FLOORPLAN: the content-hugging plate outline
 
 /* ---------- chain splitting ---------- */
 
@@ -1344,7 +1345,8 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
        sweep (seeded angle steps, growing rho), the block a fixed obstacle
        rectangle, and the FIRST free slot in the fixed sequence wins - so an
        attachment already placed holds its spot while the story grows (only
-       new room geometry swallowing the spot moves it). Never dropped: if the
+       new room geometry swallowing the spot moves it). The north side stays
+       clear: the lot's name lives above the block. Never dropped: if the
        sweep finds nothing, it stands beyond the far edge. */
     const placeOutside = (item, block, placed, rand) => {
         const rectDist = (x, y) => Math.hypot(
@@ -1356,6 +1358,7 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
                 const angle = start + step * 6.2832 / 28;
                 const x = Math.cos(angle) * rho;
                 const y = Math.sin(angle) * rho * 0.82;
+                if (y < block.y0) continue;   // never north: the name is there
                 if (rectDist(x, y) < item.r + 14) continue;
                 if (!placed.every(p => Math.hypot(p.x - x, p.y - y) >= p.r + item.r + 12)) continue;
                 item.x = x;
@@ -1374,7 +1377,11 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
        the whole story; a growing story cannot). */
     const buildBlock = (node, subs, wantHub, isLot) => {
         const rooms = subs.filter(s => s.pin && classOf(s.n.id) === 'indoor');
-        const wings = subs.filter(s => !s.pin && holdsIndoor(s.n));
+        // A wing is an INDOOR container (a floor, an annex - it inherits
+        // indoor from its rooms). An outdoor-classed container is outside
+        // ground whatever it holds - an armory with a covered floor is the
+        // lot's yard, never a wing.
+        const wings = subs.filter(s => !s.pin && classOf(s.n.id) === 'indoor' && holdsIndoor(s.n));
         const outside = subs.filter(s => !s.hub && !rooms.includes(s) && !wings.includes(s));
 
         // A building with one indoor place and no ground of its own stays an
@@ -1454,22 +1461,45 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
             x1: Math.max(0, block.x1, ...placed.map(p => p.x + p.r)),
             y1: Math.max(0, block.y1, ...placed.map(p => p.y + p.r)),
         };
-        const plate = {
-            x: content.x0 - 30,
-            y: content.y0 - 30,
-            w: content.x1 - content.x0 + 60,
-            h: content.y1 - content.y0 + 60,
-        };
+
+        // The hub pin (the story stood at the lot itself) goes above the
+        // name, and the outline hugs it too so it stays inside the plate.
+        let hub = null;
+        if (wantHub) {
+            hub = { x: (block.x0 + block.x1) / 2, y: block.y0 - PIN_R - 30 };
+            subs.push({ n: node, x: hub.x, y: hub.y, r: PIN_R, pin: true, hub: true, kids: [] });
+        }
+
+        // The plate: the content-hugging abstract outline (section 7.2 of
+        // the lab spec) - the rooms of every plan (wings included) and the
+        // attachments, offset by a noisy pad. Every lot gets its own shape.
+        const rects = [];
+        for (const slot of slots) {
+            if (slot.wing) {
+                for (const room of slot.wing.plan ? slot.wing.plan.rooms : []) {
+                    rects.push({ x: slot.wing.x + room.x, y: slot.wing.y + room.y, w: room.w, h: room.h });
+                }
+            } else {
+                for (const room of slot.built.rooms) rects.push({ x: room.x, y: room.y, w: room.w, h: room.h });
+            }
+        }
+        if (lonePin) rects.push({ x: -PIN_R, y: -PIN_R, w: 2 * PIN_R, h: 2 * PIN_R });
+        const circles = placed.map(p => ({ x: p.x, y: p.y, r: Math.max(p.r + 10, 22) * 0.9 }));
+        if (hub) circles.push({ x: hub.x, y: hub.y, r: PIN_R });
+        const outline = isLot ? lotOutline(rects, circles, node.fold, 30) : null;
 
         let reach = 0;
-        for (const [cx, cy] of [[plate.x, plate.y], [plate.x + plate.w, plate.y], [plate.x, plate.y + plate.h], [plate.x + plate.w, plate.y + plate.h]]) {
-            reach = Math.max(reach, Math.hypot(cx, cy));
+        if (outline) {
+            for (const [cx, cy] of [[outline.box.x, outline.box.y], [outline.box.x + outline.box.w, outline.box.y],
+                [outline.box.x, outline.box.y + outline.box.h], [outline.box.x + outline.box.w, outline.box.y + outline.box.h]]) {
+                reach = Math.max(reach, Math.hypot(cx, cy));
+            }
+        } else {
+            for (const [cx, cy] of [[content.x0, content.y0], [content.x1, content.y0], [content.x0, content.y1], [content.x1, content.y1]]) {
+                reach = Math.max(reach, Math.hypot(cx, cy));
+            }
         }
-        if (wantHub) {
-            const hub = { x: (content.x0 + content.x1) / 2, y: content.y0 - PIN_R - 12 };
-            subs.push({ n: node, x: hub.x, y: hub.y, r: PIN_R, pin: true, hub: true, kids: [] });
-            reach = Math.max(reach, Math.hypot(hub.x, hub.y) + PIN_R);
-        }
+        if (hub) reach = Math.max(reach, Math.hypot(hub.x, hub.y) + PIN_R);
 
         const direct = slots.find(slot => slot.built) || null;
         return {
@@ -1480,7 +1510,7 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
             kids: subs,
             plan: direct ? { rooms: direct.built.rooms, doors: direct.built.doors, trails: direct.built.trails } : null,
             block,
-            plate,
+            ...(outline ? { outline } : {}),
         };
     };
     /* LAB-FLOORPLAN: end lab seam helpers */
@@ -1501,7 +1531,8 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
            below is exactly today's. */
         if (lotsOn && node.kind !== 'mobile' && node.kind !== 'transient') {
             const isLot = lots.has(node.id);
-            const isWing = !isLot && hasLotAbove(node) && holdsIndoor(node);
+            const isWing = !isLot && hasLotAbove(node)
+                && classOf(node.id) === 'indoor' && holdsIndoor(node);
             if (isLot || isWing) {
                 const built = buildBlock(node, subs, wantsHub, isLot);
                 if (built) return built;

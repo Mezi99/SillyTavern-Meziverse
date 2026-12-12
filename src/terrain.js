@@ -400,16 +400,17 @@ export function weatherFx(text) {
  * @param {object} layout `layoutAtlas` output (items with ax/ay/r/pin)
  * @param {object} atlas `buildAtlas` output (nodes carry stops/level/kind)
  * @param {object} derived `deriveLegs` output (nowId)
- * @param {object} [lotsInfo] LAB-FLOORPLAN: the lot resolution ({ ids, classes })
+ * @param {object} [lotsInfo] LAB-FLOORPLAN: the lot resolution - lots and
+ *   open outdoor containers draw their own SVG ground, never town ground
  * @returns {{pins:Array<{ax:number,ay:number,size:number,r:number}>,
- *            ters:Array<{ax:number,ay:number,r:number,w:number,hw?:number,hh?:number,rad?:number}>,
- *            dirts:Array<{ax:number,ay:number,r:number,w:number}>}}
+ *            ters:Array<{ax:number,ay:number,r:number,w:number}>}}
  */
 export function townSources(layout, atlas, derived, lotsInfo = null) {
     const items = (layout && layout.items) || {};
     const nodes = (atlas && atlas.nodes) || {};
-    // LAB-FLOORPLAN: with lots on, a lot's plate is the town ground (a
-    // rounded box, not a disc) and an outdoor-only container reads as dirt.
+    // LAB-FLOORPLAN: with lots on, a lot's plate and an open outdoor
+    // container's blob carry their own SVG ground - the shader's town field
+    // stays away from both.
     const lotIds = lotsInfo && lotsInfo.ids ? lotsInfo.ids : null;
     const classOf = id => (lotsInfo && lotsInfo.classes ? lotsInfo.classes.get(id) : '') || '';
     const hasIndoor = node => (node.children || []).some(id => {
@@ -439,39 +440,18 @@ export function townSources(layout, atlas, derived, lotsInfo = null) {
             if (at.kind === 'mobile' || at.kind === 'transient') continue;
             const holder = items[at.id];
             const lvl = Number.isFinite(at.level) ? at.level : 3;
-            if (holder && !holder.pin && !holder.wing && (lvl === 1 || lvl === 2 || holder.lot)) terIds.add(at.id);
+            if (holder && !holder.pin && !holder.wing && !holder.lot && (lvl === 1 || lvl === 2)) terIds.add(at.id);
         }
     }
     const ters = [];
-    const dirts = [];
     for (const id of terIds) {
         const item = items[id];
         const node = nodes[id];
         if (!item || !node) continue;
-        const w = node.level === 1 ? 0.55 : 0.8;
-        // LAB-FLOORPLAN: a lot's plate is a rectangle - the ground follows
-        // its shape (rounded box), never a disc over a plate.
-        if (item.lot && item.plate) {
-            const plate = item.plate;
-            ters.push({
-                ax: item.ax + plate.x + plate.w / 2,
-                ay: item.ay + plate.y + plate.h / 2,
-                r: Math.hypot(plate.w / 2, plate.h / 2),
-                w,
-                hw: plate.w / 2,
-                hh: plate.h / 2,
-                rad: 26,
-            });
-            continue;
-        }
-        // LAB-FLOORPLAN: open outdoor land reads as dirt, not town ground.
-        if (lotIds && !hasIndoor(node)) {
-            dirts.push({ ax: item.ax, ay: item.ay, r: item.r, w });
-            continue;
-        }
-        ters.push({ ax: item.ax, ay: item.ay, r: item.r, w });
+        if (lotIds && !hasIndoor(node)) continue;   // dirt blob, own ground
+        ters.push({ ax: item.ax, ay: item.ay, r: item.r, w: node.level === 1 ? 0.55 : 0.8 });
     }
-    return { pins, ters, dirts };
+    return { pins, ters };
 }
 
 /**
@@ -559,8 +539,7 @@ uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
 uniform vec3 uRC[MAXR*3];
 uniform vec4 uWeather;
 uniform vec4 uPin[MAXP],uTer[MAXT],uLeg[MAXL];
-uniform vec4 uTerB[MAXT],uDirt[MAXT];   // LAB-FLOORPLAN: plate boxes and dirt discs
-uniform int uNP,uNT,uNL,uND;
+uniform int uNP,uNT,uNL;
 uniform float uRelief,uWater,uForest,uTowns;
 
 float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -582,23 +561,11 @@ void regionField(vec2 p,out float S,out int rid){
 }
 
 /* where the towns are: the mockup's field, verbatim - pin gaussians and
-   city/plot discs, MAX-combined so stacking never grows the town.
-   LAB-FLOORPLAN: a lot's plate is a rounded box (uTerB carries its half
-   extents and corner radius) - full ground inside, fading over 26px out. */
-float sdRoundBox(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
+   city/plot discs, MAX-combined so stacking never grows the town */
 float townField(vec2 p){
   float t=0.;
   for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];if(q.z>.5){float d=length(p-q.xy);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
-  for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];vec4 b=uTerB[i];
-    if(b.x>.5){float d=sdRoundBox(p-q.xy,b.xy,b.z);t=max(t,(1.-ss(0.,26.,d))*q.w);}
-    else{float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}}
-  return t;
-}
-/* LAB-FLOORPLAN: open outdoor land - a muted dirt tone at its territory
-   discs, so lots (town ground) and open land read differently */
-float dirtField(vec2 p){
-  float t=0.;
-  for(int i=0;i<MAXT;i++){if(i>=uND)break;vec4 q=uDirt[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
+  for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
   return t;
 }
 float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
@@ -695,10 +662,6 @@ void main(){
   vec2 vv=tw>.01?vor(sp/15.):vec2(1.,.5);float blk=vv.y;float street=1.-ss(.0,.11,vv.x);
   vec3 tc=uTownC*(.36+.1*mix(.5,blk,zf))*(1.-.3*street*zf);
   land=mix(land,tc,tw*.8);
-  /* LAB-FLOORPLAN: open outdoor land reads as a muted dirt tone, never
-     town ground - the record's palette leaned toward brown-grey */
-  float dirtW=ss(.3,.5,dirtField(p));
-  land=mix(land,mix(uTownC,vec3(.36,.31,.24),.62),dirtW*.5);
   land=mix(land,ink*.9,road*.55);
   vec3 wat=mix(uSea*.9,uShallow*.6,ss(.10,.30,h0));
   wat+=ink*caus(sp*.012,t*.5+3.)*.06*ss(.12,.30,h0)*(1.-.6*uNight);
@@ -843,8 +806,6 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
     let scene = null;
     const pinBuf = new Float32Array(48 * 4);
     const terBuf = new Float32Array(20 * 4);
-    const terBBuf = new Float32Array(20 * 4);   // LAB-FLOORPLAN: plate boxes
-    const dirtBuf = new Float32Array(20 * 4);   // LAB-FLOORPLAN: dirt discs
     const legBuf = new Float32Array(64 * 4);
     let qIndex = Math.max(0, Math.min(TERRAIN_QUALITY.length - 1, quality));
     /* Session-only quality guard: a GPU timer (when the driver exposes one)
@@ -893,7 +854,6 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             nRegions: roots.length,
             pins: towns.pins,
             ters: towns.ters,
-            dirts: towns.dirts || [],   // LAB-FLOORPLAN
             legs: roadCurves(layout, atlas, derived, walks),
             sea: hexToRgb(rec.sea || '#143a45'),
             shallow: hexToRgb(rec.shallow || '#2b7b82'),
@@ -971,25 +931,12 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             if (nt >= terCap) break;
             if (ter.ax + ter.r < x0 || ter.ax - ter.r > x1 || ter.ay + ter.r < y0 || ter.ay - ter.r > y1) continue;
             terBuf.set([ter.ax, ter.ay, ter.r, ter.w], nt * 4);
-            // LAB-FLOORPLAN: a lot's plate carries its half extents and
-            // corner radius; a plain disc says 0 and keeps the old field
-            terBBuf.set([ter.hw || 0, ter.hh || 0, ter.rad || 0, 0], nt * 4);
             nt += 1;
-        }
-        let nd = 0;
-        for (const dirt of scene.dirts) {
-            if (nd >= terCap) break;
-            if (dirt.ax + dirt.r < x0 || dirt.ax - dirt.r > x1 || dirt.ay + dirt.r < y0 || dirt.ay - dirt.r > y1) continue;
-            dirtBuf.set([dirt.ax, dirt.ay, dirt.r, dirt.w], nd * 4);
-            nd += 1;
         }
         gl.uniform4fv(U.uPin, pinBuf);
         gl.uniform1i(U.uNP, np);
         gl.uniform4fv(U.uTer, terBuf);
         gl.uniform1i(U.uNT, nt);
-        gl.uniform4fv(U.uTerB, terBBuf);
-        gl.uniform4fv(U.uDirt, dirtBuf);
-        gl.uniform1i(U.uND, nd);
         /* the roads: culled like the towns, with a per-road share of the
            segment budget - a close-up road runs smooth, an overview samples
            coarser, and every road reaches its node exactly */

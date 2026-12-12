@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { buildAtlas } from '../src/mapdata.js';
-import { classifyPlaces, resolveLots } from '../src/maplots.js';
+import { classifyPlaces, lotOutline, resolveLots } from '../src/maplots.js';
 import { describeScene } from '../src/scene.js';
 
 const obs = (...entries) => entries.map((entry, i) => ({
@@ -173,4 +173,49 @@ test('the school: its parking lot is never a room', () => {
     const outside = kids.filter(node => classes.get(node.id) === 'outdoor');
     assert.deepEqual(rooms.map(node => node.name).sort(), ['Gym', 'Main Hallway'], 'rooms only');
     assert.deepEqual(outside.map(node => node.name), ['Parking Lot'], 'attached ground, never a room');
+});
+
+/* the plate outline: a polyline path 'M..L..Z' - straight to test */
+const parsePath = d => d.slice(1, -1).split('L').map(pair => pair.trim().split(/\s+/).map(Number));
+const insidePoly = (pts, x, y) => {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i, i += 1) {
+        const [xi, yi] = pts[i];
+        const [xj, yj] = pts[j];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+};
+const containsRect = (pts, r) => [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]
+    .every(([x, y]) => insidePoly(pts, x, y));
+
+test('lotOutline: the plate hugs its content - deterministic, never empty', () => {
+    const rects = [{ x: -50, y: -40, w: 100, h: 80 }, { x: 90, y: -20, w: 60, h: 50 }];
+    const circles = [{ x: -120, y: 60, r: 30 }];
+    const a = lotOutline(rects, circles, 'school');
+    assert.deepEqual(a, lotOutline(rects, circles, 'school'), 'the same lot always draws the same shape');
+    assert.notDeepEqual(a.d, lotOutline(rects, circles, 'other').d, 'two lots get two shapes');
+
+    const pts = parsePath(a.d);
+    assert.ok(pts.length >= 8, 'the outline is a real loop');
+    for (const r of rects) assert.ok(containsRect(pts, r), 'every room rectangle lies inside the plate');
+    for (const c of circles) {
+        for (let k = 0; k < 8; k += 1) {
+            const angle = (k / 8) * Math.PI * 2;
+            assert.ok(insidePoly(pts, c.x + Math.cos(angle) * c.r, c.y + Math.sin(angle) * c.r),
+                'the attachment circle lies inside the plate');
+        }
+    }
+    for (const [x, y] of pts) {
+        assert.ok(x >= a.box.x - 0.1 && x <= a.box.x + a.box.w + 0.1, 'the box wraps the outline');
+        assert.ok(y >= a.box.y - 0.1 && y <= a.box.y + a.box.h + 0.1, 'the box wraps the outline');
+    }
+
+    // one room and no attachments still gets a plate
+    const solo = lotOutline([{ x: 0, y: 0, w: 60, h: 45 }], [], 'cabin');
+    assert.ok(parsePath(solo.d).length >= 8, 'one room still gets a shape');
+    assert.ok(containsRect(parsePath(solo.d), { x: 0, y: 0, w: 60, h: 45 }));
+
+    // no content at all never returns an empty path
+    assert.ok(parsePath(lotOutline([], [], 'void').d).length >= 4, 'the outline is never empty');
 });
