@@ -1004,7 +1004,7 @@ function lotGroupsSvg(lay, ctx) {
 
         // every piece above self-positions in world coordinates - the group
         // carries no translate of its own (one frame, no doubling)
-        groups.push(`<g class="mzc-lot" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${plateNameSvg(item)}</g>`);
+        groups.push(`<g class="mzc-lot${sel === item.n.id ? ' is-sel' : ''}" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${plateNameSvg(item)}</g>`);
     }
     return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }
@@ -1283,10 +1283,11 @@ function renderChart(mode) {
         const cls = item.n.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
         const amp = level === 0 ? 0.12 : level === 1 ? 0.09 : 0.07;
         const d = blob(item.ax, item.ay, item.r, hashFold(item.n.fold), amp);
-        // LAB-FLOORPLAN: a lot's plate IS its territory - the old blob is
-        // not drawn for lots or their wings - and an open outdoor container
-        // keeps its blob on dirt instead of town ground.
-        if (item.lot || item.wing) return;
+        // LAB-FLOORPLAN: a lot's plate IS its territory (and an inner
+        // plate's or a sub-lot's shape is its own) - the old blob is not
+        // drawn for any of them - and an open outdoor container keeps its
+        // blob on dirt instead of town ground.
+        if (item.lot || item.wing || item.attach) return;
         const dirt = lotInfo && (Number.isFinite(item.n.level) ? item.n.level : 3) >= 2 && !hasIndoorBelow(item.n);
         terr.push(`<path class="mzc-terr mzc-${cls}${dirt ? ' is-dirt' : ''}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
         if (ALIGN_DEBUG) align.push(`<path d="${d}"/>`);
