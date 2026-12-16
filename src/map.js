@@ -63,7 +63,7 @@ let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layou
 let layoutLots = null;    // LAB-FLOORPLAN: ...and so is the user's lot hand
 let lotClasses = null;    // LAB-FLOORPLAN: per-place indoor/outdoor verdicts
 let lotInfo = null;       // LAB-FLOORPLAN: the resolved lots ({ ids, why, rejected })
-let lotEls = [];          // LAB-FLOORPLAN: the chart's lot groups for the per-lot LOD
+
 let lastSignature = null;
 let lastChatId = null;
 let selectedKey = null;
@@ -597,8 +597,7 @@ function isOutdoor(node) {
    split by cross walls with door gaps) ships; the mock's doorway and site
    marks are defined for later. Never a house icon - stories include space
    stations, caves and fantasy sites. */
-const LOT_GLYPHS = `<symbol id="mz-lotmark" viewBox="-1.1 -1.1 2.2 2.2"><path d="M-1 -1H1V1H-1ZM0 -1V-.25M0 .25V1M-1 0H-.25M.25 0H1"/></symbol>
-<symbol id="mz-lotdoor" viewBox="-1.35 -1.2 2.7 2.4"><path d="M-.8 1V-.15A.8 .8 0 0 1 .8 -.15V1M-1.25 1H1.25"/></symbol>
+const LOT_GLYPHS = `<symbol id="mz-lotdoor" viewBox="-1.35 -1.2 2.7 2.4"><path d="M-.8 1V-.15A.8 .8 0 0 1 .8 -.15V1M-1.25 1H1.25"/></symbol>
 <symbol id="mz-lotsite" viewBox="-1.15 -1.15 2.3 2.3"><circle r=".72"/><circle r=".14"/><path d="M0 -1.05V-.8M0 .8V1.05M-1.05 0H-.8M.8 0H1.05"/></symbol>`;
 
 /* Palette colours per picture (the fill style without a photo in the room):
@@ -739,9 +738,9 @@ function tileOf(kind) {
 const LOT_TILES = () => `<pattern id="mz-cobble" width="240" height="240" patternUnits="userSpaceOnUse"><image href="${tileOf('cobble')}" width="240" height="240"/></pattern><pattern id="mz-dirt" width="160" height="160" patternUnits="userSpaceOnUse"><image href="${tileOf('dirt')}" width="160" height="160"/></pattern><pattern id="mz-voronoi" width="120" height="120" patternUnits="userSpaceOnUse"><image href="${tileOf('voronoi')}" width="120" height="120"/></pattern><filter id="mz-lotmask" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter><filter id="mz-lotglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>`;
 
 /**
- * Every lot (and wing) on the chart: ONE group per lot with far/mid/near
- * layers, selected by the per-lot `data-lod` (the plate's on-screen width,
- * set in applyTransform). The minimap draws the far layer only.
+ * Every lot (and wing) on the chart: ONE group per lot - its plate, the
+ * plan's mid/near layers (drawn whole on every surface, the node map's
+ * way) and its name.
  */
 function lotGroupsSvg(lay, ctx) {
     const { mini, sel, nowItem, flagged, clipR } = ctx;
@@ -765,13 +764,13 @@ function lotGroupsSvg(lay, ctx) {
             const img = node && node.stops > 0 ? thumbOf(node) : '';
             if (img && style === 'fill') {
                 const id = `mz-r${room.id}`;
-                fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
+                fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
             } else if (img && style === 'window') {
                 // the code-drawn floor (voronoi) with the picture inset as a
                 // framed window
                 const id = `mz-r${room.id}`;
                 const m = Math.min(room.w, room.h) * 0.14;
-                fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image data-href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
+                fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
             } else if (img && style === 'palette') {
                 const pal = paletteOf(img);
                 if (pal) {
@@ -884,14 +883,14 @@ function lotGroupsSvg(lay, ctx) {
         const people = isNow && derived.nowId ? Object.keys(derived.present[derived.nowId] || {}).slice(0, 3) : [];
         const age = atlas.observations.length ? (atlas.observations.length - 1 - node.lastSeen) / atlas.observations.length : 0;
         const half = { x: room.w / 2, y: room.h / 2 };
-        return `<g class="mzc-pin is-room lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="0" role="button" aria-label="${esc(node.name)}">
+        return `<g class="mzc-pin is-room lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
         <rect class="mzc-roomhit" x="${f1(-half.x)}" y="${f1(-half.y)}" width="${f1(room.w)}" height="${f1(room.h)}" fill="transparent"/>
         ${isNow ? `<rect class="mzc-roomnow" x="${f1(-half.x + 2)}" y="${f1(-half.y + 2)}" width="${f1(room.w - 4)}" height="${f1(room.h - 4)}"/>` : ''}
         ${isNow && !img ? `<circle class="mzc-ping" r="14"/><circle class="mzc-ping p2" r="14"/>` : ''}
         ${!stopped ? `<circle class="mzc-roomdot" r="10"/>` : ''}
-        ${flag ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
-        ${people.length ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
-        ${roomLabel(room, node, !!img, labelLight(img))}
+        ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
+        ${people.length && !mini ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
+        ${!mini || isNow ? roomLabel(room, node, !!img, labelLight(img)) : ''}
         <title>${esc(node.name)}</title></g>`;
     };
 
@@ -923,16 +922,11 @@ function lotGroupsSvg(lay, ctx) {
     const groups = [];
     for (const item of lay.order) {
         if (!item.lot) continue;
-        const box = item.outline ? item.outline.box : { x: -1, y: -1, w: 2, h: 2 };
 
         // the plate and its fine dotted outline: shared by every level -
         // the content-hugging abstract shape (7.2), cobble ground feathered
         // at the edge, a warm glow behind
         const plateSvg = plateWrapSvg(item, false);
-
-        // far: the constant-size glyph mark, and the name below it (typed
-        // like the map's own names at its level - mini keeps its static fit)
-        const far = `<g class="mzc-lot-far"><g transform="translate(${f1(item.ax + box.x + box.w / 2)} ${f1(item.ay + box.y + box.h / 2)})"><g class="mzc-lot-fixglyph"${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 22)})"` : ''}><use href="#mz-lotmark" x="-1.1" y="-1.1" width="2.2" height="2.2"/></g><g transform="translate(0 26)"><g${mini ? ` transform="scale(${f1(Math.max(box.w, 60) / 300)})"` : ''}><text class="mzc-lot-name mzc-lot-name-far mzc-name ${nameTier(item.n)}" y="12" text-anchor="middle">${esc(item.n.name)}</text></g></g></g></g>`;
 
         const mid = [];
         const near = [];
@@ -961,67 +955,63 @@ function lotGroupsSvg(lay, ctx) {
                 mid.push(plateNameSvg(plate));
             }
 
-            if (!mini) {
-                planItems.forEach(planItem => {
-                    const parts = planParts(planItem);
-                    mid.push(parts.floors, parts.walls);
-                    near.push(parts.fills, parts.doors);
-                });
-            }
+            planItems.forEach(planItem => {
+                const parts = planParts(planItem);
+                mid.push(parts.floors, parts.walls);
+                near.push(parts.fills, parts.doors);
+            });
             for (const sub of attachItems) {
                 // the sub-lot: a dotted shape hugging its own node and its
                 // children's nodes - both draw, every story place shows -
                 // and every node keeps today's pin logic
                 const hug = sub.hug || { x: 0, y: 0, r: sub.drawR || Math.max(sub.r + 10, 22) };
                 mid.push(`<path class="mzc-attach" d="${blob(sub.ax + hug.x, sub.ay + hug.y, hug.r, hashFold(`${plate.n.id}${sub.n.name}`), 0.1)}"/>`);
-                if (!mini) {
-                    const node = sub.n;
-                    const stopped = node.stops > 0;
-                    const img = stopped ? thumbOf(node) : '';
-                    const pr = stopped ? PIN_R : 10;
-                    const clip = `mzc-c${pr}`;
-                    if (img) clipR.add(pr);
-                    const kids = (sub.kids || []).length;
-                    const isNow = nowItem === sub || !!(nowItem && nowItem.hub && nowItem.n.id === node.id);
-                    // the sub-lot names itself like a plot blob ("Herb-
-                    // wright's Row"): the old family, its own zoom LOD
-                    const subLabel = `<text class="mzc-name mzc-name-plot" y="${f1(kids ? -(pr + 10) : pr + 14)}" text-anchor="middle">${esc(trunc(node.name, 22))}</text>`;
-                    mid.push(`<g class="mzc-pin is-attach${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
+                const node = sub.n;
+                const stopped = node.stops > 0;
+                const img = stopped ? thumbOf(node) : '';
+                const pr = stopped ? PIN_R : 10;
+                const clip = `mzc-c${pr}`;
+                if (img) clipR.add(pr);
+                const kids = (sub.kids || []).length;
+                const isNow = nowItem === sub || !!(nowItem && nowItem.hub && nowItem.n.id === node.id);
+                // the sub-lot names itself like a plot blob ("Herb-
+                // wright's Row"): the old family, its own zoom LOD
+                const subLabel = `<text class="mzc-name mzc-name-plot" y="${f1(kids ? -(pr + 10) : pr + 14)}" text-anchor="middle">${esc(trunc(node.name, 22))}</text>`;
+                mid.push(`<g class="mzc-pin is-attach${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
                     ${isNow ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
                     <circle class="mzc-pin-disc" r="${f1(pr)}"/>
                     ${stopped ? icon('map', 0, 0, pr * 0.9) : ''}
-                    ${img ? `<image data-href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                    ${img ? `<image href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
                     <circle class="mzc-pin-ring" r="${f1(pr)}"/>
-                    ${subLabel}
+                    ${!mini || isNow ? subLabel : ''}
                     <title>${esc(node.name)}</title></g>`);
-                }
             }
             // walks between separate structures stay honest dotted links
             for (const [a, b] of plate.links || []) {
-                if (mini || !a || !b) continue;
+                if (!a || !b) continue;
                 near.push(`<path class="mzc-plantrail" d="M${f1(a.ax)} ${f1(a.ay)}Q${f1((a.ax + b.ax) / 2 + 14)} ${f1((a.ay + b.ay) / 2 - 14)} ${f1(b.ax)} ${f1(b.ay)}"/>`);
             }
-            if (!mini) {
-                roomItems.forEach(room => near.push(roomMark(room)));
-                if (hubItem) {
-                    const node = hubItem.n;
-                    const img = thumbOf(node);
-                    const clip = `mzc-c${hubItem.r}`;
-                    if (img) clipR.add(hubItem.r);
-                    near.push(`<g class="mzc-pin is-hubpin" data-node="${esc(node.key)}" transform="translate(${f1(hubItem.ax)} ${f1(hubItem.ay)})" tabindex="0" role="button" aria-label="${esc(node.name)}">
+            roomItems.forEach(room => near.push(roomMark(room)));
+            if (hubItem) {
+                const node = hubItem.n;
+                const img = thumbOf(node);
+                const clip = `mzc-c${hubItem.r}`;
+                if (img) clipR.add(hubItem.r);
+                near.push(`<g class="mzc-pin is-hubpin" data-node="${esc(node.key)}" transform="translate(${f1(hubItem.ax)} ${f1(hubItem.ay)})" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
                     <circle class="mzc-pin-disc" r="${f1(hubItem.r)}"/>
                     ${icon('map', 0, 0, hubItem.r * 0.9)}
-                    ${img ? `<image data-href="${esc(img)}" x="${f1(-hubItem.r)}" y="${f1(-hubItem.r)}" width="${f1(hubItem.r * 2)}" height="${f1(hubItem.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                    ${img ? `<image href="${esc(img)}" x="${f1(-hubItem.r)}" y="${f1(-hubItem.r)}" width="${f1(hubItem.r * 2)}" height="${f1(hubItem.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
                     <circle class="mzc-pin-ring" r="${f1(hubItem.r)}"/>
                     <title>${esc(node.name)}</title></g>`);
-                }
             }
         };
         collectPlates(item, true);
 
         // every piece above self-positions in world coordinates - the group
-        // carries no translate of its own (one frame, no doubling)
-        groups.push(`<g class="mzc-lot${sel === item.n.id ? ' is-sel' : ''}" data-lod="${mini ? 0 : 1}" data-wide="1" data-w="${f1(box.w)}" data-node="${esc(item.n.key)}">${plateSvg}${far}${mini ? '' : `<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>`}${plateNameSvg(item)}</g>`);
+        // carries no translate of its own (one frame, no doubling). The plan
+        // draws whole at every zoom and on every surface: it just gets
+        // smaller, like a node map's pins.
+        groups.push(`<g class="mzc-lot${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}">${plateSvg}<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>${plateNameSvg(item)}</g>`);
     }
     return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }
@@ -2142,13 +2132,6 @@ function drawChart() {
     els.chart.innerHTML = (ALIGN_DEBUG ? '<div class="mz-align-badge" data-mz-align-badge></div>' : '')
         + (insideKey ? deckBar() : '') + fullSvg(width, height, insideKey ? 'deck' : 'full');
     bindChart();
-    // LAB-FLOORPLAN: the per-lot LOD registry (7.4)
-    lotEls = [...els.chart.querySelectorAll('.mzc-lot')].map(el => ({
-        el,
-        w: Number(el.dataset.w) || 1,
-        glyph: el.querySelector('.mzc-lot-fixglyph'),
-    }));
-    applyLotLod();
     terrainDirty = true;
     scheduleTerrain();
 }
@@ -2165,7 +2148,6 @@ function applyTransform() {
     const world = chart.querySelector('.mzc-world');
     if (world) world.style.transform = worldMatrix(view);
     chart.dataset.zoom = view.s < 0.5 ? 0 : view.s < 1.1 ? 1 : 2;
-    applyLotLod();   // LAB-FLOORPLAN: per-lot detail follows the on-screen size
     terrainDirty = true;
     lastViewChange = performance.now();
     /* the land draws soft while the hand moves, then once more sharp */
@@ -2175,38 +2157,6 @@ function applyTransform() {
         scheduleTerrain();
     }, 150);
     scheduleTerrain();
-}
-
-/* LAB-FLOORPLAN: per-lot detail by on-screen size (7.4) - the plate's
-   on-screen width picks the far/mid/near layer, with ~12% hysteresis so
-   the level never flickers while zooming. Photo hrefs load only when a lot
-   first reaches the near layer (50 lots must not pull 150 pictures), and
-   the glyph mark holds a constant size on screen. Names ride the world
-   like every other label - the map's own type system owns their sizes. */
-function applyLotLod() {
-    const s = Math.max(view.s, 0.02);
-    const inv = 1 / s;
-    for (const { el, w, glyph } of lotEls) {
-        const px = w * s;
-        const prev = Number(el.dataset.lod) || 0;
-        const level = prev === 0
-            ? (px >= 150 * 1.12 ? (px >= 340 * 1.12 ? 2 : 1) : 0)
-            : prev === 1
-                ? (px >= 340 * 1.12 ? 2 : (px < 150 * 0.88 ? 0 : 1))
-                : (px < 340 * 0.88 ? (px < 150 * 0.88 ? 0 : 1) : 2);
-        if (level !== prev) {
-            el.dataset.lod = String(level);
-            if (level === 2) {
-                el.querySelectorAll('image[data-href]').forEach(image => {
-                    image.setAttribute('href', image.dataset.href);
-                    image.removeAttribute('data-href');
-                });
-            }
-        }
-        const wide = px > 70 ? '1' : '0';
-        if (el.dataset.wide !== wide) el.dataset.wide = wide;
-        if (glyph) glyph.setAttribute('transform', `scale(${Math.round(8 * inv * 100) / 100})`);
-    }
 }
 
 /** The chart's world extents - finite always. A NaN bounds would flow into

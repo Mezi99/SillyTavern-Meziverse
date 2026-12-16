@@ -1,5 +1,22 @@
 # Meziverse — version log
 
+## 2.17.1 - 2026-12-17
+
+**Lab fixes from the author's test batches** - the floor-plan lab (2.17.0) measured against real chats. Still off by default (`mapPlan`), still excisable at the `LAB-FLOORPLAN` seams; `main` stays the tested v2.16.6.
+
+### One type system (batch 2)
+- The lab's labels overruled the map: they held ~12px **on screen** at every zoom while every other label shrinks with the world, so palace text towered over unreadable nodes. Now every lab label rides the world and gates on the zoom exactly like its outdoor twin - room names and chips wear the **pin-label family** (10.5px, 9.5px passed), sub-lots and inner plates the **plot-blob family** ("Herbwright's Row"), lot names the **territory classes by level** (region 17 / city 11 / plot 10.5px). The screen-size counter-scale is gone; the type system's `data-zoom` tiers do the balancing.
+
+### Window pictures, warm floors (batch 2)
+- Room pictures default to **`window`**: the code-drawn floor with the picture inset as a framed window. A **Rooms: Fill / Window / Palette** chip group makes the look switchable; the setting is renamed `mapPlanLook` so a stored old default (`fill`) can never shadow the choice again.
+- The voronoi floor is a warm beige/wood brown (was near-white): room outlines and wall strokes read against it.
+
+### The node map's rules (step 1)
+- Indoor bg images only loaded when a plate hit 340px on screen while outdoor pins showed theirs immediately - one asymmetry, two fixes in the direction the author chose: **images load eagerly and never unload** (the node map never unloaded either), and **the plan draws whole at every zoom** - floorplans, pictures, chips and sub-lot pins just get smaller. The far/mid/near layers, the on-screen-size switch (`applyLotLod`) and the square plan-mark glyph are deleted outright - less code, one rule. The minimap draws the same world at its own crop, exactly as it always drew node pins with their images.
+
+### Evaluating the lab
+- Unchanged from 2.17.0: the author's chats, the palace, 50+ lots, the override chips, `mapPlan` off identical to today. If the lab fails, every seam is tagged `LAB-FLOORPLAN` and the frozen baseline test proves the map returns to today's.
+
 ## 2.17.0 - 2026-12-12
 
 **Lab: floor plans for indoor places — lots, plates and pictures.** Off by default and awaiting the author's evaluation: `mapPlan` off draws the v2.16.6 map byte for byte (a frozen-layout test enforces it). Where the first try drew "Tetris blocks on a fog map", this round changes WHERE and HOW plans appear. The LLM names the site (a new `lot` attribute in the scene tag); the site draws as an **abstract plate that hugs its own rooms and yards** — cobble ground feathered at the edge, fine dotted outline — so every lot has its own organic shape instead of the map filling with same-looking boxes; its indoor rooms become a floor plan whose rooms show their own pictures, so two houses with the same rooms (both a kitchen, both a bedroom) look different at a glance; its yards and parking lots attach around it as dotted shapes, never as rooms; and detail follows the plate's on-screen size, so a map with 50+ lots stays readable.
