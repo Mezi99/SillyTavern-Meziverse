@@ -6,7 +6,7 @@
 
 - **Room pictures rest at `saturate(.3)`** (was .6): the plan reads harder, the full-colour room pops.
 - **The hover text shift is gone**: full colour is now `filter: saturate(1)` - never `filter: none` - so the image stays on one rendering path and the label text never re-rasterizes (and shifts) when the value changes. Labels sit outside every filtered element.
-- **The rail's Indoor/Outdoor reads the map's own verdicts** (the classifier's majority), not the first tagged scene - the card and the layout agree now.
+- **The rail's Indoor/Outdoor reads the map's own verdicts** (the classifier's majority), not the first tagged scene - and the old fallback compared against `'Outdoor'` while the stored tag is the normalized `'outdoor'`, so it always said Indoor. The card and the layout agree now (a container still inherits what lives inside it - a street holding only apartments reads as its scenes do).
 - **The map is a view.** The Auto/Yes/No lot override is deleted from the map window; every place in a site shows **"Part of: \<lot\>"** (a site's own card keeps its name and the resolver's reason). Corrections belong to the scenes - and each Seen row now has the narration pane's **pencil** beside its Turn button: it jumps to the turn and opens the scene's own editor.
 - **The legend folds** ("Legend" head, closed by default, remembers while open).
 - **Node / Floorplan**: the "Plan: Off/On" chips are a map-mode switch now (a diorama joins later); the settings switch reads "Floorplan mode".
