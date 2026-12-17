@@ -1,5 +1,90 @@
 # Meziverse — version log
 
+## 2.17.5 - 2026-12-17
+
+**THE FLOOR-PLAN LAB IS APPROVED - it ships as the map's Floorplan mode.** Four test batches against real chats settled it (v2.17.0-v2.17.5): lots draw as content-hugging plates whose picture rooms tell two houses with the same rooms apart; the names are a hierarchy again (the site as written, the inner lot small-caps in the accent, fitted room labels that never spill their room); the ground and floors are vector stone in skin-aware tones; the plan draws whole at every zoom, the node map's rules; pictures rest muted and mark the story's room in full colour; and the map is a view - the rail shows "Part of: <lot>" and corrections belong to the scenes. The **Node | Floorplan** switch is the map's mode now (a diorama joins in the next upgrade). Wrapped to `main`: `mapPlan` off still draws the classic node map byte for byte (the frozen test stays), and the `LAB-FLOORPLAN` seams are marked approved - they document the feature's boundaries now.
+
+### The third polish batch: one room is enough
+
+- **A lone bedroom is a room, never a node.** The "two rooms" wall is gone: a resolved lot with ONE indoor place plates and plans it (passed-through rooms keep their small dot, as the rooms rules always said). Only a lot with nothing to draw stays ordinary. Eli's Bedroom draws on Eli's Apartment's plate now.
+- **The initials badges are gone** from the map (who is present in the current scene) - "where was last seen" comes later uncluttered. The rail's "Who has been here" stays.
+- **The hover ring is non-scaling** (`vector-effect` on the yellow outline - it drew in world units and fattened with the zoom).
+
+## 2.17.4 - 2026-12-17
+
+**The lab graduates to a map mode** - the author's verdict after the test batches. Seven polish fixes before inclusion:
+
+- **Room pictures rest at `saturate(.3)`** (was .6): the plan reads harder, the full-colour room pops.
+- **The hover text shift is gone**: full colour is now `filter: saturate(1)` - never `filter: none` - so the image stays on one rendering path and the label text never re-rasterizes (and shifts) when the value changes. Labels sit outside every filtered element.
+- **The rail's Indoor/Outdoor reads the map's own verdicts** (the classifier's majority), not the first tagged scene - and the old fallback compared against `'Outdoor'` while the stored tag is the normalized `'outdoor'`, so it always said Indoor. The card and the layout agree now (a container still inherits what lives inside it - a street holding only apartments reads as its scenes do).
+- **The map is a view.** The Auto/Yes/No lot override is deleted from the map window; every place in a site shows **"Part of: \<lot\>"** (a site's own card keeps its name and the resolver's reason). Corrections belong to the scenes - and each Seen row now has the narration pane's **pencil** beside its Turn button: it jumps to the turn and opens the scene's own editor.
+- **The legend folds** ("Legend" head, closed by default, remembers while open).
+- **Node / Floorplan**: the "Plan: Off/On" chips are a map-mode switch now (a diorama joins later); the settings switch reads "Floorplan mode".
+- **Flags are off by default** (chip, legend and rail all follow).
+
+## 2.17.3 - 2026-12-17
+
+**One room fill, muted at rest** (the designer's second note). Two small changes inside the seam:
+
+- **Fill is the only look.** Window and Palette are deleted outright - chips, setting, branches, `paletteOf`, CSS. A picture room's picture fills its floor rectangle edge to edge, the ONE picture path per room (the later isometric diorama wraps the same thumbnail onto the room's walls). Stale `mapPlanStyle`/`mapPlanLook` values are dropped from stored settings.
+- **Pictures rest muted.** A room's picture is drawn at reduced saturation only (`--mzc-room-sat`, 0.6 - never dimmed, never tinted) and returns to the unmodified original for the room the story is in, the selected room, and a hovered room (a short fade; instant under reduced motion; no hover emulation on touch - now and selected carry there). Ten full-colour photos no longer read as a collage: the walls, doors and plan carry, and the current room is the focal point. Outdoor pins stay full colour always.
+- **No pill.** The current room's label is the same fitted text as every room's - its picture's full colour marks it (the accent chip is gone).
+
+## 2.17.2 - 2026-12-17
+
+**The polish round: labels, ground tiles, colours** - the designer's review of the floor-plan lab (FLOORPLAN_POLISH, against her reference mock). No layout, placement or lot-resolution changes; still off by default, still excisable at the `LAB-FLOORPLAN` seams.
+
+### The names are a hierarchy again
+- Where every label wore one size and weight, the three levels are now told apart at a glance: the **site** is the biggest (12.5px/650, as the chain writes it), the **inner lot** is small, uppercase and in the accent ("CHOI APARTMENT", 8.2px), outdoor pin labels sit between (9px, tuned globally - the node map follows), and **room labels fit their room**: one line at 8px, else smaller, else two lines at the word split, else an ellipsis (the full name stays in the title and detail card). The dark pill over picture rooms is gone - it was the main thing hiding the pictures - and the one chip that survives is the selected/now room's, an accent pill with the full name.
+- Lot names never collide: a small deterministic placer tries each anchor (site above its block, inner below), against every room, pin and already-placed name, then nudges outward; a lot name is never dropped.
+
+### The ground is vector
+- The bitmap tiles stair-stepped into big square pixels above zoom 1 and cost ~60M `Math.hypot` calls on first draw. The stones are SVG paths now (exact Voronoi cells of a jittered grid, mortar gaps, round-joined strokes): crisp at every zoom, a few milliseconds to build, and coloured from CSS tokens. Five patterns - site ground (cool slate), building ground (warm umber, a step darker), and three floor tones - plus vector dirt.
+
+### Floors in three tones
+- A bare room's floor takes its tone from the same name that fixes its size: cool tile for kitchens and baths, stone for halls and passages, warm wood for living rooms. Site ground, building ground and floors are three distinct looks; the bare floors are no longer the brightest thing on the map. The colours are skin-relative (`color-mix` from the theme's surface), the dark skin landing on the designer's judged hexes.
+
+### Tests
+- `fitLabel` (acceptance 9: at most two lines, fits or clips), `roomSize` tones, `placeLotName` anchors and nudges: 504 tests.
+
+## 2.17.1 - 2026-12-17
+
+**Lab fixes from the author's test batches** - the floor-plan lab (2.17.0) measured against real chats. Still off by default (`mapPlan`), still excisable at the `LAB-FLOORPLAN` seams; `main` stays the tested v2.16.6.
+
+### One type system (batch 2)
+- The lab's labels overruled the map: they held ~12px **on screen** at every zoom while every other label shrinks with the world, so palace text towered over unreadable nodes. Now every lab label rides the world and gates on the zoom exactly like its outdoor twin - room names and chips wear the **pin-label family** (10.5px, 9.5px passed), sub-lots and inner plates the **plot-blob family** ("Herbwright's Row"), lot names the **territory classes by level** (region 17 / city 11 / plot 10.5px). The screen-size counter-scale is gone; the type system's `data-zoom` tiers do the balancing.
+
+### Window pictures, warm floors (batch 2)
+- Room pictures default to **`window`**: the code-drawn floor with the picture inset as a framed window. A **Rooms: Fill / Window / Palette** chip group makes the look switchable; the setting is renamed `mapPlanLook` so a stored old default (`fill`) can never shadow the choice again.
+- The voronoi floor is a warm beige/wood brown (was near-white): room outlines and wall strokes read against it.
+
+### The node map's rules (step 1)
+- Indoor bg images only loaded when a plate hit 340px on screen while outdoor pins showed theirs immediately - one asymmetry, two fixes in the direction the author chose: **images load eagerly and never unload** (the node map never unloaded either), and **the plan draws whole at every zoom** - floorplans, pictures, chips and sub-lot pins just get smaller. The far/mid/near layers, the on-screen-size switch (`applyLotLod`) and the square plan-mark glyph are deleted outright - less code, one rule. The minimap draws the same world at its own crop, exactly as it always drew node pins with their images.
+
+### Evaluating the lab
+- Unchanged from 2.17.0: the author's chats, the palace, 50+ lots, the override chips, `mapPlan` off identical to today. If the lab fails, every seam is tagged `LAB-FLOORPLAN` and the frozen baseline test proves the map returns to today's.
+
+## 2.17.0 - 2026-12-12
+
+**Lab: floor plans for indoor places — lots, plates and pictures.** Off by default and awaiting the author's evaluation: `mapPlan` off draws the v2.16.6 map byte for byte (a frozen-layout test enforces it). Where the first try drew "Tetris blocks on a fog map", this round changes WHERE and HOW plans appear. The LLM names the site (a new `lot` attribute in the scene tag); the site draws as an **abstract plate that hugs its own rooms and yards** — cobble ground feathered at the edge, fine dotted outline — so every lot has its own organic shape instead of the map filling with same-looking boxes; its indoor rooms become a floor plan whose rooms show their own pictures, so two houses with the same rooms (both a kitchen, both a bedroom) look different at a glance; its yards and parking lots attach around it as dotted shapes, never as rooms; and detail follows the plate's on-screen size, so a map with 50+ lots stays readable.
+
+### What the first try taught us
+- Hard rectangles with bold 4.5px walls at every zoom read as Tetris blocks over the soft ink-and-fog land — and a parking lot became a room, because the old rule asked the CONTAINER whether it was indoor. Now walls are hairlines (1.1px mid, 1.9px near), the plate's ground lives in the shader where the town ground always was, and every place decides indoor/outdoor from the scenes that stood at it.
+- The building's name sat on a round blob far from its plan: the plan now owns the plate, and the name sits on the plate's top edge.
+
+### The pieces
+- **The `lot` attribute** (`<scene ... lot="Royal Palace">`, alias `site`): one level name from the tag's own location — the whole site — only on Indoor scenes. One vote per matching chain level; declarations are evidence, never truth. Old chats work without it.
+- **Classification per place** (`classifyPlaces`): the `locationTag` majority of the scenes that stood at the node, else the descendants', ties to the most recent; no evidence is never a room.
+- **Resolution** (`resolveLots`): the user's hand beats the LLM's word beats a structural guess (the nearest ancestor that owns outdoor ground; else the nearest that is not a floor or wing; never a region or city). A lot never contains another lot; a user's **No** forbids a node outright.
+- **Layout**: one central mini-plan per plate (its rooms, walls and doors) anchored on the lot's origin, with inner plates and outdoor attachments ringing it — and inner plates recurse: an indoor container with places inside draws its own content-hugging plate (a palace's wings, a house's rooms-within-rooms, a galaxy's systems). A scene that ended at a plate itself shows that plate as a room of its own. A room placed once never moves; a building with one room and no ground stays an ordinary node.
+- **The look**: far = plate + dotted outline + a constant-size plan-mark glyph + the name; mid = attachments + inner plates + hairline walls + translucent floors; near = picture fills (`fill` / `window` / `palette`), name chips, door swings, dotted trails and links between separate structures, the now-ring and badges. Photos load only when a lot first reaches near. The minimap keeps the far layer only. Outdoor attachments draw compact (the mock's sizing — one deep child never balloons a plate) and the name holds 12px on screen only down to zoom ≈ 0.4, then shrinks with the world.
+- **The ground**: cobble and dirt tiles drawn in SVG and masked by each plate's own outline (the mock's look, no shader work), so lots and open outdoor land read differently — and the lab excises that much cleaner. `terrain.js` stays pre-lab exactly: the town field keeps lifting and glowing the ground under the plates (cutting it once drowned the story's ground — the "all blue" report). A chat's land colours come from its own terrain record, derived from the story's pictures — hand-editable, and "Re-derive" in Map settings re-reads them.
+- **The user's hand**: right-rail **Site: Auto / Yes / No** chips with the resolver's reason, stored per chat; `?mzmapdebug=1` outlines every resolved lot in red with its id and why.
+
+### Evaluating the lab
+- The author's school, house and apartment chats; the palace (wings side by side); 50+ lots (zoom in/out, no flicker, no plans far out); the override chips; `mapPlan` off identical to today; reduced motion; a room whose picture fails to load.
+- If the lab fails: every seam is tagged `LAB-FLOORPLAN`, the two pure modules delete whole, and the frozen baseline test proves the map returns to today's. Findings get recorded either way.
+
 ## 2.16.6 - 2026-12-11
 
 The crossfade is re-cut for transparent cutouts: the outgoing sprite now leaves with the incoming one instead of popping at the end, the white edge flashes are gone, and face swaps start without a stall.

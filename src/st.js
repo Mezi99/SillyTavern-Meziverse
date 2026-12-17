@@ -363,6 +363,49 @@ export function addMapVerdict(kind, keys) {
     return saveChatMetadata() ? 'saved' : 'memory-only';
 }
 
+/**
+ * The user's hand-set lot decisions for this chat (LAB-FLOORPLAN): per node
+ * KEY, true forces the node to be a lot, false forbids it, absent = let the
+ * resolver decide. A bad store reads as no decisions at all.
+ *
+ * @returns {Map<string, boolean>}
+ */
+export function lotOverrides() {
+    const value = ctx()?.chatMetadata?.meziverse?.lots;
+    const out = new Map();
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+    for (const [key, flag] of Object.entries(value)) {
+        const name = typeof key === 'string' ? key.trim() : '';
+        if (name && typeof flag === 'boolean') out.set(name, flag);
+    }
+    return out;
+}
+
+/**
+ * Sets one node's lot verdict (true = a lot, false = never, null = back to
+ * automatic) and asks SillyTavern to persist it. The decision lives in the
+ * chat, so it outlives a reload.
+ *
+ * @returns {'saved'|'memory-only'|'failed'}
+ */
+export function setLotOverride(key, value) {
+    const context = ctx();
+    const metadata = context?.chatMetadata;
+    if (!metadata || typeof metadata !== 'object') return 'failed';
+    const name = typeof key === 'string' ? key.trim() : '';
+    if (!name || (value !== true && value !== false && value !== null)) return 'failed';
+
+    if (!metadata.meziverse || typeof metadata.meziverse !== 'object') metadata.meziverse = {};
+    const store = metadata.meziverse.lots;
+    if (!store || typeof store !== 'object' || Array.isArray(store)) metadata.meziverse.lots = {};
+    const target = metadata.meziverse.lots;
+
+    if (value === null) delete target[name];
+    else target[name] = value;
+
+    return saveChatMetadata() ? 'saved' : 'memory-only';
+}
+
 /** The active persona's name, or ''. */
 export function personaName() {
     try {

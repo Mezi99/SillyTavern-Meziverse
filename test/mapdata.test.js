@@ -19,6 +19,7 @@ import {
     walkSegments,
     worldMatrix,
 } from '../src/mapdata.js';
+import { classifyPlaces, resolveLots } from '../src/maplots.js';
 
 const obs = (...chains) => chains.map((chain, i) => ({
     at: { msgIndex: i, tagIndex: 0 },
@@ -969,4 +970,303 @@ test('layoutAtlas hubs: only where the story stood, passed or journeyed', () => 
     const layout = layoutAtlas(atlas, { depth: 99, landings: new Set() });
     const stationId = Object.values(atlas.nodes).find(n => n.name === 'Station').id;
     assert.equal(layout.items[`hub:${stationId}`], undefined, 'a parent the story never stood in keeps no pin');
+});
+
+/* ---------- the floor-plan lab (LAB-FLOORPLAN, src/mapplan.js) ---------- */
+
+/* The no-plans layout, frozen BEFORE the lab seam landed: items as
+   [id, hub, x, y, ax, ay, r, pin], bounds, and where every anchor lands.
+   Test 7 compares against this - the lab must never move the old code. */
+const PLAN_BASELINE = '{"items":[["n1",0,0,0,0,0,547.0586,0],["n2",0,0,0,0,0,397.0532,0],["n3",0,0,0,0,0,102.3855,0],["n4",0,0,0,0,0,17,1],["n5",0,47.1722,13.5928,47.1722,13.5928,17,1],["n6",0,-46.011,16.0475,-46.011,16.0475,17,1],["n10",0,32.1965,-36.5649,32.1965,-36.5649,17,1],["n13",0,-31.7053,-36.8523,-31.7053,-36.8523,17,1],["n3",1,7.4717,48.817,7.4717,48.817,17,1],["n7",0,230.0851,55.9816,230.0851,55.9816,102.2555,0],["n8",0,0,0,230.0851,55.9816,17,1],["n14",0,-46.4433,15.187,183.6418,71.1687,17,1],["n7",1,47.6912,12.3151,277.7763,68.2967,17,1],["n2",1,-152.0486,24.6851,-152.0486,24.6851,17,1],["n1",1,444.0472,59.8213,444.0472,59.8213,17,1],["n11",0,-842.9018,48.7985,-842.9018,48.7985,165.2335,0],["n12",0,0,0,-842.9018,48.7985,17,1],["n11",1,57.7382,-32.4527,-785.1636,16.3458,17,1]],"bounds":{"x0":-1008.1354,"x1":547.0586,"y0":-547.0586,"y1":547.0586},"anchors":[["n1","hub:n1"],["n2","hub:n2"],["n3","hub:n3"],["n4","n4"],["n5","n5"],["n6","n6"],["n7","hub:n7"],["n8","n8"],["n9",null],["n10","n10"],["n11","hub:n11"],["n12","n12"],["n13","n13"],["n14","n14"]]}';
+
+test('lab plans: without the plans option the layout is byte-identical to today', () => {
+    const atlas = buildAtlas(obs(
+        ['USA', 'Metro City', 'Choi House', 'Hallway'],
+        ['USA', 'Metro City', 'Choi House', 'Kitchen'],
+        ['USA', 'Metro City', 'Choi House', 'Hallway'],
+        ['USA', 'Metro City', 'Choi House', 'Bedroom'],
+        ['USA', 'Metro City', 'The Docks', 'Pier 9'],
+        ['USA', 'Metro City', 'En Route', 'Jin\u2019s Lotus Emira'],
+        ['USA', 'Metro City', 'Choi House', 'Bathroom'],
+        ['Fifth Street Walk-Up', 'Unit 4B - Bedroom'],
+        ['USA', 'Metro City', 'Choi House', 'Study'],
+        ['USA', 'Metro City', 'The Docks', 'Pier 10'],
+    ));
+    const landings = new Set(Object.values(atlas.nodes).filter(n => n.children.length > 0).map(n => n.id));
+    const out = layoutAtlas(atlas, { depth: 4, landings });
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    const items = out.order.map(item => [item.n.id, item.hub ? 1 : 0, r4(item.x), r4(item.y), r4(item.ax), r4(item.ay), r4(item.r), item.pin ? 1 : 0]);
+    const anchors = Object.values(atlas.nodes).map(n => {
+        const a = out.anchor(n.id);
+        return [n.id, a ? (a.hub ? `hub:${a.n.id}` : a.n.id) : null];
+    });
+    const snap = {
+        items,
+        bounds: Object.fromEntries(Object.entries(out.bounds).map(([k, v]) => [k, r4(v)])),
+        anchors,
+    };
+    assert.equal(JSON.stringify(snap), PLAN_BASELINE,
+        'the lab never touches the no-plans code path - frozen before the seam landed');
+});
+
+const lotObs = (...entries) => entries.map((entry, i) => ({
+    at: { msgIndex: i, tagIndex: 0 },
+    chain: entry.chain,
+    date: '',
+    time: '',
+    hour: null,
+    weather: '',
+    locationTag: entry.tag || '',
+    lot: entry.lot || '',
+    present: [],
+    last: false,
+}));
+
+const layLots = atlas => {
+    const classes = classifyPlaces(atlas);
+    const lots = resolveLots(atlas, classes, {});
+    return { out: layoutAtlas(atlas, { depth: 99, landings: lots.ids, lots: lots.ids, classes }), classes, lots };
+};
+
+test('lots: the school is a plate - rooms as a plan, its ground attached', () => {
+    const school = buildAtlas(lotObs(
+        { chain: ['USA', 'NYC', 'Queens', 'St. Ignatius Prep', 'Main Hallway'], tag: 'Indoor', lot: 'St. Ignatius Prep' },
+        { chain: ['USA', 'NYC', 'Queens', 'St. Ignatius Prep', 'Gym'], tag: 'Indoor', lot: 'St. Ignatius Prep' },
+        { chain: ['USA', 'NYC', 'Queens', 'St. Ignatius Prep', 'Parking Lot'], tag: 'Outdoor', lot: 'St. Ignatius Prep' },
+        { chain: ['USA', 'NYC', 'Queens', 'St. Ignatius Prep', 'Pool deck'], tag: 'Outdoor', lot: 'St. Ignatius Prep' },
+    ));
+    const prep = Object.values(school.nodes).find(n => n.name === 'St. Ignatius Prep');
+    const { out } = layLots(school);
+
+    const item = out.items[prep.id];
+    assert.ok(item.lot, 'the school is a lot');
+    assert.ok(item.plan, 'its indoor rooms form a plan');
+    assert.equal(item.plan.rooms.length, 2, 'two rooms, one plan');
+    const hall = out.items[Object.values(school.nodes).find(n => n.name === 'Main Hallway').id];
+    const park = out.items[Object.values(school.nodes).find(n => n.name === 'Parking Lot').id];
+    assert.ok(hall.room, 'the hallway is a room');
+    assert.equal(hall.x, hall.room.x + hall.room.w / 2, 'the room pin stands at its room centre');
+    assert.equal(park.room, undefined, 'the parking lot is never a room');
+    assert.ok(park.pin, '...it keeps its pin as an attachment');
+
+    // the plate's outline contains every room and every attachment
+    const box = item.outline.box;
+    for (const sub of item.kids) {
+        assert.ok(
+            sub.x >= box.x && sub.x <= box.x + box.w && sub.y >= box.y && sub.y <= box.y + box.h,
+            `${sub.n.name} sits inside the plate`);
+    }
+    // the circle encloses the outline's corners
+    for (const [cx, cy] of [[box.x, box.y], [box.x + box.w, box.y], [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]]) {
+        assert.ok(Math.hypot(cx, cy) <= item.r, 'the container circle encloses the plate');
+    }
+    assert.ok(Object.values(out.bounds).every(Number.isFinite), 'bounds stays finite');
+    for (const id of Object.keys(school.nodes)) {
+        assert.ok(out.anchor(id), `anchor resolves ${id}`);
+    }
+    const hub = item.kids.find(k => k.hub);
+    assert.ok(hub, 'the hub pin is kept, above the plan');
+    assert.ok(hub.y < item.plan.rooms.reduce((m, r) => Math.min(m, r.y), Infinity), '...just above the plan');
+
+    // attachments clear the block and each other
+    const attachments = item.kids.filter(k => k.pin && !k.hub && !k.room);
+    const block = item.block;
+    for (const sub of attachments) {
+        const dx = Math.max(block.x0 - sub.x, 0, sub.x - block.x1);
+        const dy = Math.max(block.y0 - sub.y, 0, sub.y - block.y1);
+        assert.ok(Math.hypot(dx, dy) >= sub.r + 14 - 1e-6, `${sub.n.name} clears the plan block`);
+    }
+    for (let i = 0; i < attachments.length; i += 1) {
+        for (let j = i + 1; j < attachments.length; j += 1) {
+            assert.ok(
+                Math.hypot(attachments[i].x - attachments[j].x, attachments[i].y - attachments[j].y) >= attachments[i].r + attachments[j].r,
+                'attachments never overlap');
+        }
+    }
+});
+
+test('lots: inner plates ring the plan; a scene at the plate itself is its room', () => {
+    const palace = buildAtlas(lotObs(
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory', 'Training floor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'East Corridor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber', 'Main Hall'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber'], tag: 'Indoor', lot: 'Palace' },
+    ));
+    const byName = name => Object.values(palace.nodes).find(n => n.name === name);
+    const { out } = layLots(palace);
+
+    const item = out.items[byName('Palace').id];
+    assert.ok(item.lot && item.plan, 'the palace grounds hold the direct rooms');
+    assert.equal(item.plan.rooms.length, 1, 'the corridor is a room on the grounds');
+
+    const armory = out.items[byName('Armory').id];
+    assert.ok(armory.wing && armory.outline, 'the armory is an inner plate with a shape of its own');
+    assert.equal(armory.plan.rooms.length, 1, 'its covered floor is the room inside');
+
+    const council = out.items[byName('Council Chamber').id];
+    assert.ok(council.wing && council.plan && council.outline, 'the council chamber is an inner plate');
+    assert.equal(council.plan.rooms.length, 2, 'its hall AND the chamber itself - a scene ended there');
+    const self = out.items[`hub:${byName('Council Chamber').id}`];
+    assert.ok(self && self.selfRoom && self.room, 'the self-room sits inside its own plate');
+
+    // the inner plates ring the central block and never overlap it
+    const block = item.block;
+    for (const plate of [armory, council]) {
+        const b = plate.outline.box;
+        const rect = { x: plate.x + b.x, y: plate.y + b.y, w: b.w, h: b.h };
+        const gap = Math.max(block.x0 - (rect.x + rect.w), rect.x - block.x1, block.y0 - (rect.y + rect.h), rect.y - block.y1);
+        assert.ok(gap >= 12 - 1e-6, `${plate.n.name} rings the grounds`);
+    }
+});
+
+test('lots: every plate hugs its own rooms - and nothing else', () => {
+    const palace = buildAtlas(lotObs(
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory'], tag: 'Outdoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory', 'Training floor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'East Corridor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber', 'Main Hall'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Prince\u2019s Quarters', 'Private Study'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Infirmary Wing', 'Apprentices\u2019 Corridor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Infirmary Wing', 'Dispensary'], tag: 'Indoor', lot: 'Palace' },
+    ));
+    const byName = name => Object.values(palace.nodes).find(n => n.name === name);
+    const { out } = layLots(palace);
+    const item = out.items[byName('Palace').id];
+    const inner = ['Council Chamber', 'Prince\u2019s Quarters', 'Infirmary Wing'].map(name => out.items[byName(name).id]);
+    assert.ok(item.lot && inner.every(p => p && p.wing && p.outline), 'the palace and its three inner plates');
+
+    // every plate's own rooms lie inside its own outline box
+    for (const plate of [item, ...inner]) {
+        const box = plate.outline.box;
+        const own = plate.kids.filter(kid => kid.room);
+        assert.ok(own.length > 0, `${plate.n.name} holds its rooms`);
+        for (const kid of own) {
+            assert.ok(kid.x >= box.x && kid.x <= box.x + box.w && kid.y >= box.y && kid.y <= box.y + box.h,
+                `${kid.n.name} sits inside ${plate.n.name}'s plate`);
+        }
+    }
+    // inner plates never overlap each other
+    for (let i = 0; i < inner.length; i += 1) {
+        for (let j = i + 1; j < inner.length; j += 1) {
+            const bi = inner[i].outline.box;
+            const bj = inner[j].outline.box;
+            const a = { x: inner[i].x + bi.x, y: inner[i].y + bi.y, w: bi.w, h: bi.h };
+            const b = { x: inner[j].x + bj.x, y: inner[j].y + bj.y, w: bj.w, h: bj.h };
+            assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h),
+                `${inner[i].n.name} and ${inner[j].n.name} never overlap`);
+        }
+    }
+    // the lot's plate contains every inner plate, and no outer room hides in one
+    const outer = item.outline.box;
+    for (const plate of inner) {
+        const pb = plate.outline.box;
+        const b = { x: plate.x + pb.x, y: plate.y + pb.y, w: pb.w, h: pb.h };
+        assert.ok(b.x >= outer.x - 1 && b.x + b.w <= outer.x + outer.w + 1
+            && b.y >= outer.y - 1 && b.y + b.h <= outer.y + outer.h + 1,
+            `${plate.n.name} lies inside the palace plate`);
+        for (const kid of item.kids) {
+            if (!kid.room) continue;
+            assert.ok(!(kid.x >= b.x && kid.x <= b.x + b.w && kid.y >= b.y && kid.y <= b.y + b.h),
+                `${kid.n.name} never hides inside ${plate.n.name}`);
+        }
+    }
+    // the armory is ground: a hugging shape with its own node and its
+    // children's nodes inside - every story place shows
+    const armory = out.items[byName('Armory').id];
+    assert.ok(armory.attach && !armory.plan, 'the armory is ground, never a plan');
+    assert.ok(armory.hug, 'the armory hugs its own');
+    const dots = [{ x: 0, y: 0, r: 17 }, ...armory.kids.map(k => ({ x: k.x, y: k.y, r: k.r || 17 }))];
+    assert.ok(dots.length >= 2, 'the armory node AND its children');
+    for (const dot of dots) {
+        assert.ok(Math.hypot(dot.x - armory.hug.x, dot.y - armory.hug.y) + dot.r <= armory.hug.r + 1e-6,
+            'every node of the sub-lot rides inside its shape');
+    }
+    for (const kid of armory.kids) {
+        assert.ok(Number.isFinite(kid.x) && Number.isFinite(kid.y), `${kid.n.name} is drawn, never collapsed away`);
+    }
+});
+
+test('lots: one room is enough - a lone bedroom plates and plans', () => {
+    const cabin = buildAtlas(lotObs(
+        { chain: ['Land', 'Town', 'Cabin', 'Room'], tag: 'Indoor', lot: 'Cabin' },
+    ));
+    const cabinOut = layLots(cabin).out;
+    const cabinItem = cabinOut.items[Object.values(cabin.nodes).find(n => n.name === 'Cabin').id];
+    assert.ok(cabinItem.lot && cabinItem.outline, 'the one-room cabin plates');
+    assert.ok(cabinItem.plan && cabinItem.plan.rooms.length === 1, 'and plans its one room');
+    const cabinRoom = cabinItem.kids.find(k => k.n.name === 'Room');
+    assert.ok(cabinRoom.room, 'the bedroom is a room, never a node');
+
+    // one room plus ground: a plate AND a plan
+    const shed = buildAtlas(lotObs(
+        { chain: ['Land', 'Town', 'Shed', 'Room'], tag: 'Indoor', lot: 'Shed' },
+        { chain: ['Land', 'Town', 'Shed', 'Yard'], tag: 'Outdoor', lot: 'Shed' },
+    ));
+    const shedOut = layLots(shed).out;
+    const shedItem = shedOut.items[Object.values(shed.nodes).find(n => n.name === 'Shed').id];
+    assert.ok(shedItem.lot && shedItem.outline, 'ground earns the shed a plate');
+    assert.ok(shedItem.plan && shedItem.plan.rooms.length === 1, 'one room still plans');
+    const roomSub = shedItem.kids.find(k => k.n.name === 'Room');
+    assert.ok(roomSub.room, 'the single room is a room');
+});
+
+test('lots: an outdoor container is the lot\u2019s ground, never a wing', () => {
+    const palace = buildAtlas(lotObs(
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory'], tag: 'Outdoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Armory', 'Training floor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'East Corridor'], tag: 'Indoor', lot: 'Palace' },
+        { chain: ['Kingdom', 'City', 'Palace', 'Council Chamber', 'Main Hall'], tag: 'Indoor', lot: 'Palace' },
+    ));
+    const byName = name => Object.values(palace.nodes).find(n => n.name === name);
+    const { out } = layLots(palace);
+    const item = out.items[byName('Palace').id];
+    assert.ok(item.lot, 'the palace is a lot');
+
+    const armory = out.items[byName('Armory').id];
+    assert.ok(armory.attach, 'the armory is the lot\u2019s outdoor ground, whatever it holds');
+    assert.equal(armory.wing, undefined, '...never a wing plan');
+    assert.equal(armory.room, undefined, '...and never a room');
+    assert.ok(out.items[byName('Training floor').id].pin, 'its covered floor rides inside it');
+
+    const council = out.items[byName('Council Chamber').id];
+    assert.ok(council.wing && council.plan, 'an indoor container with rooms is still a wing');
+});
+
+test('lots: a door needs two rooms, scene after scene', () => {
+    const planKeys = atlas => {
+        const { out } = layLots(atlas);
+        const item = Object.values(out.items).find(i => i.lot && i.plan);
+        return [
+            ...item.plan.doors.map(d => [d.a, d.b].sort().join('|')),
+            ...item.plan.trails.map(([a, b]) => [a.id, b.id].sort().join('|')),
+        ].sort();
+    };
+    const key = (atlas, a, b) => {
+        const id = Object.fromEntries(Object.values(atlas.nodes).map(n => [n.name, n.id]));
+        return [id[a], id[b]].sort().join('|');
+    };
+
+    const adjacent = buildAtlas(lotObs(
+        { chain: ['Land', 'Town', 'House', 'A'], tag: 'Indoor', lot: 'House' },
+        { chain: ['Land', 'Town', 'House', 'B'], tag: 'Indoor', lot: 'House' },
+        { chain: ['Land', 'Town', 'House', 'A'], tag: 'Indoor', lot: 'House' },
+        { chain: ['Land', 'Town', 'House', 'C'], tag: 'Indoor', lot: 'House' },
+        { chain: ['Land', 'Town', 'House', 'C'], tag: 'Indoor', lot: 'House' },
+    ));
+    assert.deepEqual(planKeys(adjacent), [key(adjacent, 'A', 'B'), key(adjacent, 'A', 'C')].sort(),
+        'consecutive scenes in two rooms are one pair; a repeated room is none');
+
+    const elsewhere = buildAtlas(lotObs(
+        { chain: ['Land', 'Town', 'House', 'A'], tag: 'Indoor', lot: 'House' },
+        { chain: ['Far', 'Away', 'Docks', 'Pier 9'], tag: 'Outdoor' },
+        { chain: ['Land', 'Town', 'House', 'B'], tag: 'Indoor', lot: 'House' },
+    ));
+    assert.deepEqual(planKeys(elsewhere), [], 'a scene elsewhere in between breaks the pair');
+
+    const transit = buildAtlas(lotObs(
+        { chain: ['Land', 'Town', 'House', 'A'], tag: 'Indoor', lot: 'House' },
+        { chain: ['En Route'], tag: '' },
+        { chain: ['Land', 'Town', 'House', 'B'], tag: 'Indoor', lot: 'House' },
+    ));
+    assert.deepEqual(planKeys(transit), [], 'a transit observation stands nowhere, so it pairs nothing');
 });

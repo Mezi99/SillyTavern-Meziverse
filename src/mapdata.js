@@ -34,6 +34,8 @@
  */
 
 import { describeScenes } from './scene.js';
+import { planLayout } from './mapplan.js';   // LAB-FLOORPLAN: the floor-plan lab's pure module
+import { lotOutline } from './maplots.js';   // LAB-FLOORPLAN: the content-hugging plate outline
 
 /* ---------- chain splitting ---------- */
 
@@ -219,7 +221,7 @@ export function sourceOf(message) {
  *
  * @param {object[]} messages SillyTavern's chat array
  * @param {{persona?: string}} [options]
- * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, locationTag:string, present:string[], last:boolean}>}
+ * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, locationTag:string, lot:string, present:string[], last:boolean}>}
  */
 export function extractObservations(messages, { persona = '' } = {}) {
     const list = Array.isArray(messages) ? messages : [];
@@ -240,6 +242,7 @@ export function extractObservations(messages, { persona = '' } = {}) {
                 hour: Number.isFinite(scene.hour) ? scene.hour : null,
                 weather: scene.weather || '',
                 locationTag: scene.locationTag || '',
+                lot: scene.lot || '',
                 present: scene.present || [],
                 last: false,
             });
@@ -289,6 +292,7 @@ export function extractStampObservations(messages, records = {}) {
             hour: null,
             weather: '',
             locationTag: '',
+            lot: '',
             present: [],
             last: true,
         });
@@ -352,7 +356,7 @@ export function isTransientFold(fold) {
  *   the bg store's alias map and the curator's merges feed this. Raw names or
  *   folds both work. `verdicts` is the chat's saved `{unique, same}` decision
  *   list; a resolved node keeps its place but stops raising flags.
- * @returns {{nodes:Record<string,object>, order:string[], roots:string[], flags:{same:string[][], mobilePending:string[], ambiguous:string[]}, observations:object[], resolved:Set<string>}}
+ * @returns {{nodes:Record<string,object>, order:string[], roots:string[], flags:{same:string[][], mobilePending:string[], ambiguous:string[], lotUnmatched:number}, observations:object[], resolved:Set<string>}}
  */
 export function buildAtlas(observations, { equivalences = [], verdicts = null } = {}) {
     const obs = (Array.isArray(observations) ? observations : [])
@@ -369,7 +373,7 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
         for (const part of entry.parts) part.fold = dsu.find(part.fold);
     }
 
-    const flags = { same: [], mobilePending: [], ambiguous: [] };
+    const flags = { same: [], mobilePending: [], ambiguous: [], lotUnmatched: 0 };
 
     /* The En Route rule: route context is not a place. A chain with the
        literal `En Route` keyword places nothing at or above it - a flight
@@ -486,6 +490,7 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
        the matched subtree, so a same-named place elsewhere is never stolen. */
     const place = (entry) => {
         let current = null;
+        const path = [];   // LAB-FLOORPLAN: where each chain part resolved to
 
         entry.parts.forEach((part, i) => {
             const next = entry.parts[i + 1] || null;
@@ -497,6 +502,7 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
                     node.trajectory.push({ obs: entry.obsIndex, positionId: current ? current.id : null, moving: !!entry.moving });
                 }
                 current = node;
+                path.push(node.id);
                 return;
             }
 
@@ -515,8 +521,10 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
             }
 
             touch(current, part, entry.obsIndex);
+            path.push(current.id);
         });
 
+        entry.path = path;
         return current;
     };
 
@@ -537,6 +545,17 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
         // a STOP: the response's narration ended at this place - the only
         // scenes that may own a picture (the bg watcher counts the last tag)
         if (entry.last && entry.nodeId) nodes[entry.nodeId].stops += 1;
+        // LAB-FLOORPLAN: a `lot` declaration is evidence - one vote on the
+        // chain level it names (matched by fold), never truth. A value that
+        // matches no part of its own chain is ignored and counted for the
+        // debug overlay.
+        if (entry.lot) {
+            const want = foldSegment(splitAspect(entry.lot).core);
+            const at = want ? entry.parts.findIndex(part => part.fold === want) : -1;
+            const target = at >= 0 && entry.path ? nodes[entry.path[at]] : null;
+            if (target) target.lotVotes = (target.lotVotes || 0) + 1;
+            else flags.lotUnmatched += 1;
+        }
     });
 
     /* Kinds: mobile and transient as detected, leaves as spots, containers by
@@ -641,6 +660,7 @@ function processObservation(entry) {
         hour: Number.isFinite(entry.hour) ? entry.hour : null,
         weather: entry.weather || '',
         locationTag: entry.locationTag || '',
+        lot: typeof entry.lot === 'string' ? entry.lot.trim() : '',
         present: Array.isArray(entry.present) ? entry.present : [],
         last: !!entry.last,
     };
@@ -1216,10 +1236,11 @@ function pack(items, gap, seed) {
  * journey edge draws to it, so collapsing the depth never loses a leg.
  *
  * @param {object} atlas the `buildAtlas` result
- * @param {{depth?: number}} [options] 2, 3 or 4 levels, or 99 for everything
+ * @param {{depth?: number, lots?: Set<string>, classes?: Map<string, string>}} [options] 2, 3 or 4 levels,
+ *   or 99 for everything; `lots`/`classes` are the lab's lot resolution (see the LAB-FLOORPLAN seam below)
  * @returns {{items:Record<string,object>, order:object[], roots:object[], bounds:{x0:number,x1:number,y0:number,y1:number}, anchor:(id:string)=>object|null}}
  */
-export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } = {}) {
+export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lots = null, classes = null } = {}) {
     const nodes = atlas?.nodes || {};
     const landAt = landings instanceof Set ? landings : new Set(landings || []);
     const kidsOf = node => (node.children || [])
@@ -1233,6 +1254,256 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } =
     const expands = node => kidsOf(node).length > 0
         && (depth === 99 || levelOf(node) < depth - 1);
 
+    /* LAB-FLOORPLAN: begin the feature's seam - lots and their floor plans
+       (src/mapplan.js, src/maplots.js). APPROVED v2.17.5, shipped as the
+       map's Floorplan mode; the seam marks the feature's boundary: delete
+       this block, the block branch in `lay`, the two lines in `walk` and the
+       mapplan.js import to leave Node mode only. */
+    const lotsOn = lots instanceof Set && classes instanceof Map;
+    const classOf = id => (classes instanceof Map ? classes.get(id) : '') || '';
+    const indoorCount = node => {
+        let count = 0;
+        const walk = at => {
+            for (const id of at.children || []) {
+                const kid = nodes[id];
+                if (!kid || kid.kind === 'mobile' || kid.kind === 'transient') continue;
+                if (classOf(kid.id) === 'indoor') count += 1;
+                walk(kid);
+            }
+        };
+        walk(node);
+        return count;
+    };
+    const hasLotAbove = node => {
+        for (let up = node.parentId ? nodes[node.parentId] : null; up; up = up.parentId ? nodes[up.parentId] : null) {
+            if (lots.has(up.id)) return true;
+        }
+        return false;
+    };
+
+    /* Where each observation STOOD - its deepest node, with transit
+       observations and vehicle rides standing nowhere. The walked pairs a
+       plan's doors come from read this; deriveLegs stays untouched. */
+    const ownOf = lotsOn
+        ? (Array.isArray(atlas?.observations) ? atlas.observations : []).map(entry => {
+            if (!entry || entry.transit || !entry.nodeId) return null;
+            for (let at = nodes[entry.nodeId]; at; at = at.parentId ? nodes[at.parentId] : null) {
+                if (at.kind === 'mobile' || at.kind === 'transient') return null;
+            }
+            return entry.nodeId;
+        })
+        : [];
+    /* The walked pairs of ONE plate: consecutive observations that stood in
+       two DIFFERENT of its places (a place's descendants map up to the
+       direct child; a scene that ended at the plate itself maps to its
+       self-room). Consecutive is adjacent in the observation list - a scene
+       anywhere in between, a transit observation or a vehicle ride breaks
+       the pair, so a walk that crossed outside is never a door. Pairs
+       between places that are not both rooms of the plan become LINKS (the
+       honest dotted trail between two separate structures). */
+    const planPairs = (node, roomIds, childIds) => {
+        const pairs = [];
+        const childOf = fromId => {
+            if (fromId === node.id) return roomIds.has(node.id) ? node.id : null;
+            for (let at = nodes[fromId]; at; at = at.parentId ? nodes[at.parentId] : null) {
+                if (at.parentId === node.id) return childIds.has(at.id) ? at.id : null;
+            }
+            return null;
+        };
+        for (let i = 0; i < ownOf.length - 1; i += 1) {
+            const a = ownOf[i];
+            const b = ownOf[i + 1];
+            if (!a || !b || a === b) continue;
+            const ca = childOf(a);
+            const cb = childOf(b);
+            if (ca && cb && ca !== cb) pairs.push([ca, cb]);
+        }
+        return pairs;
+    };
+
+    /* One ringed piece of a plate (an inner plate or an outdoor attachment)
+       swept around the block: pack()'s deterministic sweep (seeded angle
+       steps, growing rho), the block a fixed obstacle, and the FIRST free
+       slot in the fixed sequence wins - so a placed piece holds its spot
+       while the story grows (only new room geometry swallowing the spot
+       moves it). Clearance is footprint-aware (a plate's outline box, an
+       attachment's circle as a square) - origin distances would let two
+       off-centre plates collide. The north side stays clear: the plate's
+       name lives above the block. Never dropped: if the sweep finds
+       nothing, it stands beyond the far edge. */
+    const placeOutside = (item, block, placed, rand) => {
+        const rad = item.drawR || item.r;
+        const foot = it => {
+            if (it.outline) return it.outline.box;
+            const r2 = it.hug ? it.hug.r : (it.drawR || it.r);
+            const hx = it.hug ? it.hug.x : 0;
+            const hy = it.hug ? it.hug.y : 0;
+            return { x: hx - r2, y: hy - r2, w: 2 * r2, h: 2 * r2 };
+        };
+        const me = foot(item);
+        const hits = (a, b) => a.x < b.x + b.w + 12 && b.x < a.x + a.w + 12
+            && a.y < b.y + b.h + 12 && b.y < a.y + a.h + 12;
+        const blockRect = { x: block.x0, y: block.y0, w: block.x1 - block.x0, h: block.y1 - block.y0 };
+        const clear = (x, y) => {
+            const mine = { x: x + me.x, y: y + me.y, w: me.w, h: me.h };
+            const over = p => {
+                const f = foot(p);
+                return hits(mine, { x: p.x + f.x, y: p.y + f.y, w: f.w, h: f.h });
+            };
+            return !hits(mine, blockRect) && placed.every(p => !over(p));
+        };
+        const start = rand() * 6.2832;
+        for (let rho = 0; rho < 4000; rho += 5) {
+            for (let step = 0; step < 28; step += 1) {
+                const angle = start + step * 6.2832 / 28;
+                const x = Math.cos(angle) * rho;
+                const y = Math.sin(angle) * rho * 0.82;
+                if (y < block.y0) continue;   // never north: the name is there
+                if (clear(x, y)) {
+                    item.x = x;
+                    item.y = y;
+                    return;
+                }
+            }
+        }
+        item.x = block.x1 + rad + 60;
+        item.y = (block.y0 + block.y1) / 2;
+    };
+
+    /* A lot - or an inner plate of one (plates all the way down: a palace's
+       wings, a house's rooms-within-rooms, a galaxy's systems). The level's
+       own rooms form one central mini-plan (walls and doors, anchored on the
+       origin - a room placed once never moves); its inner plates and outdoor
+       attachments ring around it; the content-hugging plate wraps a lot.
+       A reply that ended at the plate itself shows the plate as a room of
+       its own; the lot itself keeps its hub pin instead. */
+    const buildBlock = (node, subs, wantHub, isLot) => {
+        const rooms = subs.filter(s => s.pin && classOf(s.n.id) === 'indoor');
+        const inner = subs.filter(s => !s.pin && classOf(s.n.id) === 'indoor' && s.kids.length > 0);
+        const outside = subs.filter(s => !s.hub && !rooms.includes(s) && !inner.includes(s));
+
+        // A lot with at least one indoor place plates and plans - ONE room is
+        // enough (a lone bedroom is a room, never a node); only a lot with
+        // nothing to draw stays ordinary.
+        if (isLot && !outside.length && !inner.length && indoorCount(node) < 1) return null;
+
+        const seed = hashFold(node.fold);
+
+        // The self-room: a scene that ended at the plate itself draws the
+        // plate as a room inside its own plate.
+        const selfRoom = !isLot && ownOf.includes(node.id)
+            ? { n: node, r: PIN_R, pin: true, hub: true, selfRoom: true, kids: [] }
+            : null;
+        if (selfRoom) subs.push(selfRoom);   // a kid like any other (keyed hub:<id>)
+
+        // The central plan: the level's rooms (and the self-room) with their
+        // doors; walks to anything else become dotted links.
+        let built = null;
+        let links = [];
+        const planSubs = selfRoom ? [...rooms, selfRoom] : rooms;
+        if (planSubs.length) {
+            const roomIds = new Set(planSubs.map(s => s.n.id));
+            const childIds = new Set(subs.map(s => s.n.id));
+            childIds.add(node.id);
+            const roomPairs = [];
+            const byId = new Map(subs.map(s => [s.n.id, s]));
+            if (selfRoom) byId.set(node.id, selfRoom);
+            for (const [a, b] of planPairs(node, roomIds, childIds)) {
+                if (roomIds.has(a) && roomIds.has(b)) roomPairs.push([a, b]);
+                else if (byId.has(a) && byId.has(b)) links.push([byId.get(a), byId.get(b)]);
+            }
+            built = planLayout(planSubs.map(s => ({ id: s.n.id, name: s.n.name })), roomPairs, seed);
+            built.rooms.forEach((room, i) => {
+                const sub = planSubs[i];
+                sub.x = room.x + room.w / 2;
+                sub.y = room.y + room.h / 2;
+                sub.room = room;
+            });
+        }
+        const block = built ? built.box : { x0: -1, y0: -1, x1: 1, y1: 1 };
+
+        // The ring: inner plates and outdoor attachments, first-seen order
+        // around the block. Outdoor things draw compact (the mock's sizing)
+        // and their children ride behind the pin's count, never as free
+        // pins - one deep child must not balloon the plate.
+        const compact = Math.min(48, Math.max(26, Math.min(Math.max(block.x1 - block.x0, 140), Math.max(block.y1 - block.y0, 100)) * 0.2));
+        const ringed = subs.filter(s => inner.includes(s) || outside.includes(s));
+        const rand = randomFrom(seed);
+        const placed = [];
+        ringed.forEach(sub => {
+            if (outside.includes(sub)) {
+                sub.attach = true;
+                const kids = sub.kids || [];
+                if (kids.length) {
+                    // the sub-lot: a node for itself ABOVE the nodes of its
+                    // children (they pack around their own origin - shift
+                    // the cluster clear of the parent's pin), and a shape
+                    // that hugs them both
+                    let top = Infinity;
+                    for (const kid of kids) top = Math.min(top, kid.y - (kid.r || PIN_R));
+                    const dy = (PIN_R + 12) - top;
+                    for (const kid of kids) kid.y += dy;
+                    const dots = [{ x: 0, y: 0, r: PIN_R }, ...kids.map(k => ({ x: k.x, y: k.y, r: k.r || PIN_R }))];
+                    const cx = dots.reduce((sum, p) => sum + p.x, 0) / dots.length;
+                    const cy = dots.reduce((sum, p) => sum + p.y, 0) / dots.length;
+                    const rad = Math.max(...dots.map(p => Math.hypot(p.x - cx, p.y - cy) + p.r)) * 1.08;
+                    sub.hug = { x: cx, y: cy, r: rad };
+                } else {
+                    sub.hug = { x: 0, y: 0, r: compact };
+                }
+                sub.drawR = sub.hug.r;
+            }
+            placeOutside(sub, block, placed, rand);
+            placed.push(sub);
+        });
+
+        // The hub pin (the story stood at the lot itself) goes above the
+        // name, and the outline hugs it too so it stays inside the plate.
+        let hub = null;
+        if (wantHub && isLot) {
+            hub = { x: (block.x0 + block.x1) / 2, y: block.y0 - PIN_R - 30 };
+            subs.push({ n: node, x: hub.x, y: hub.y, r: PIN_R, pin: true, hub: true, kids: [] });
+        }
+
+        // The plate: the content-hugging abstract outline - this level's
+        // rooms, its inner plates' shapes and the attachments, under a
+        // noisy pad. Every plate gets its own shape.
+        const rects = [];
+        if (built) {
+            for (const room of built.rooms) rects.push({ x: room.x, y: room.y, w: room.w, h: room.h });
+        }
+        for (const sub of inner) {
+            if (sub.outline) rects.push({ x: sub.x + sub.outline.box.x, y: sub.y + sub.outline.box.y, w: sub.outline.box.w, h: sub.outline.box.h });
+        }
+        const circles = placed.filter(p => p.attach).map(p => ({
+            x: p.x + (p.hug ? p.hug.x : 0),
+            y: p.y + (p.hug ? p.hug.y : 0),
+            r: (p.hug ? p.hug.r : p.drawR || p.r) * 0.9,
+        }));
+        if (hub) circles.push({ x: hub.x, y: hub.y, r: PIN_R });
+        const outline = lotOutline(rects, circles, node.fold, 30);
+
+        let reach = 0;
+        for (const [cx, cy] of [[outline.box.x, outline.box.y], [outline.box.x + outline.box.w, outline.box.y],
+            [outline.box.x, outline.box.y + outline.box.h], [outline.box.x + outline.box.w, outline.box.y + outline.box.h]]) {
+            reach = Math.max(reach, Math.hypot(cx, cy));
+        }
+        if (hub) reach = Math.max(reach, Math.hypot(hub.x, hub.y) + PIN_R);
+
+        return {
+            n: node,
+            r: Math.max(reach + 8, PIN_R + PLACE_PAD.plot),
+            pin: false,
+            ...(isLot ? { lot: true } : { wing: true }),
+            kids: subs,
+            plan: built ? { rooms: built.rooms, doors: built.doors, trails: built.trails } : null,
+            links,
+            block,
+            outline,
+        };
+    };
+    /* LAB-FLOORPLAN: end lab seam helpers */
+
     const lay = node => {
         if (!expands(node)) return { n: node, r: PIN_R, pin: true, kids: [] };
         const subs = kidsOf(node).map(lay);
@@ -1243,6 +1514,22 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } =
            always sits inside the blob. */
         const wantsHub = node.kind !== 'mobile' && node.kind !== 'transient'
             && (landAt.has(node.id) || (node.stops || 0) > 0);
+        /* LAB-FLOORPLAN: a resolved lot - or a wing under one - draws as a
+           plate with its indoor plans in a row and its outdoor ground
+           attached around them. Off, or the rule failing, the code path
+           below is exactly today's. */
+        if (lotsOn && node.kind !== 'mobile' && node.kind !== 'transient') {
+            const isLot = lots.has(node.id);
+            // An inner plate: an indoor-classed container with places inside,
+            // under a lot - plates all the way down.
+            const isWing = !isLot && hasLotAbove(node)
+                && classOf(node.id) === 'indoor' && subs.length > 0;
+            if (isLot || isWing) {
+                const built = buildBlock(node, subs, wantsHub, isLot);
+                if (built) return built;
+            }
+        }
+        /* LAB-FLOORPLAN: end lab seam */
         if (wantsHub) subs.push({ n: node, r: PIN_R, pin: true, hub: true, kids: [] });
         const inner = pack(subs, levelOf(node) >= 2 ? 14 : 32, hashFold(node.fold));
         const pad = levelOf(node) === 0 ? PLACE_PAD.region : levelOf(node) === 1 ? PLACE_PAD.city : PLACE_PAD.plot;
@@ -1269,6 +1556,17 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null } =
         }
         item.ax = ox + item.x;
         item.ay = oy + item.y;
+        /* LAB-FLOORPLAN: plan geometry is container-relative - carry it to
+           absolute coordinates beside its item (the renderer draws from
+           these; nothing else reads them). */
+        if (item.room) {
+            item.room.ax = ox + item.room.x;
+            item.room.ay = oy + item.room.y;
+        }
+        if (item.plan) {
+            item.plan.ax = item.ax;
+            item.plan.ay = item.ay;
+        }
         /* a hub shares its node with the blob that holds it - keep both */
         out.items[item.hub ? `hub:${item.n.id}` : item.n.id] = item;
         out.order.push(item);

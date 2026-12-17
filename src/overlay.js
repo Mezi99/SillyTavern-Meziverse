@@ -47,7 +47,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-export const VERSION = '2.16.6';
+export const VERSION = '2.17.5';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -551,6 +551,10 @@ const FRAME_HTML = `
                         <span data-mz="map-depth-value">All</span>
                         <button type="button" data-mz-step="map-depth" data-dir="1" aria-label="Show more levels">+</button>
                     </div>
+                </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Floorplan mode</b><button type="button" class="mz-hint" data-tip="MAP MODE: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws the classic node map." aria-label="MAP MODE: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws the classic node map.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="false" aria-label="Floorplan mode" data-mz-action="map-plan"><i></i></button>
                 </div>
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Land</b><button type="button" class="mz-hint" data-tip="Terrain paints the story's land under the map; Flat is the plain chart." aria-label="Terrain paints the story's land under the map; Flat is the plain chart.">i</button></span>
@@ -1635,6 +1639,12 @@ function applyMap() {
     }
     for (const button of root.querySelectorAll('[data-mz-action="map-terrain-sky"]')) {
         const isOn = settings().mapTerrainSky !== false;
+        button.classList.toggle('is-on', isOn);
+        button.setAttribute('aria-checked', String(isOn));
+    }
+    // LAB-FLOORPLAN: the mode toggle (Node / Floorplan; approved v2.17.5)
+    for (const button of root.querySelectorAll('[data-mz-action="map-plan"]')) {
+        const isOn = !!settings().mapPlan;
         button.classList.toggle('is-on', isOn);
         button.setAttribute('aria-checked', String(isOn));
     }
@@ -3303,6 +3313,13 @@ function wireActions() {
                 break;
             case 'map-terrain-fog':
                 settings().mapTerrainFog = !settings().mapTerrainFog;
+                applyMap();
+                saveSettings();
+                break;
+            case 'map-plan':
+                // LAB-FLOORPLAN: the mode toggle - applyMap re-lays the
+                // chart (the layout cache key reads the flag).
+                settings().mapPlan = !settings().mapPlan;
                 applyMap();
                 saveSettings();
                 break;

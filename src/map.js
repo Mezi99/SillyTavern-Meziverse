@@ -27,7 +27,11 @@ import {
     stoodPlaces,
 } from './mapdata.js';
 import { recordSrc } from './backgrounds.js';
-import { bgStore, chatMessages, currentChatId, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
+import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
+import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
+import { faHtml } from './icons.js';
+import { locationTagValue } from './scene.js';
+import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
 import { mapMiniOn, mapOn, saveSettings, settings } from './settings.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord, weatherFx } from './terrain.js';
 
@@ -58,12 +62,18 @@ let atlas = null;
 let derived = null;
 let layout = null;
 let layoutDepth = null;
+let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layout's identity
+let layoutLots = null;    // LAB-FLOORPLAN: ...and so is the user's lot hand
+let lotClasses = null;    // LAB-FLOORPLAN: per-place indoor/outdoor verdicts
+let lotInfo = null;       // LAB-FLOORPLAN: the resolved lots ({ ids, why, rejected })
+
 let lastSignature = null;
 let lastChatId = null;
 let selectedKey = null;
 let visitsExpanded = false;
 let trails = true;
-let flagsShown = true;
+let flagsShown = false;
+let keyOpen = false;    // the legend's fold - closed until asked for
 let view = { tx: 0, ty: 0, s: 1, placed: false };
 let lastFocus = null;
 
@@ -215,9 +225,15 @@ const WIN_HTML = `
                 <button type="button" aria-pressed="true" data-mz-map-look="ink">Terrain</button>
                 <button type="button" aria-pressed="false" data-mz-map-look="flat">Flat</button>
             </div>
+            <!-- LAB-FLOORPLAN: the map mode - Node or Floorplan (a diorama
+                 joins later); same setting as the Floorplan mode switch -->
+            <div class="mz-map-seg" role="group" aria-label="Map mode">
+                <button type="button" aria-pressed="false" data-mz-map-plan="0">Node</button>
+                <button type="button" aria-pressed="false" data-mz-map-plan="1">Floorplan</button>
+            </div>
             <div class="mz-map-seg">
                 <button type="button" aria-pressed="true" data-mz-map-layer="trails">${svg('m-route')}Journeys</button>
-                <button type="button" aria-pressed="true" data-mz-map-layer="flags">Flags</button>
+                <button type="button" aria-pressed="false" data-mz-map-layer="flags">Flags</button>
                 <button type="button" aria-pressed="false" data-mz-map-layer="fog">Fog</button>
             </div>
             <div class="mz-map-seg is-round">
@@ -439,15 +455,31 @@ function ensure() {
         derived = atlas ? deriveLegs(atlas) : null;
         layout = null;
         layoutDepth = null;
+        layoutPlans = null;
 
         if (selectedKey && !findByKey(selectedKey)) selectedKey = null;
         if (!atlas) console.debug(`${LOG} no places to map`);
     }
 
     const depth = depthValue();
-    if (atlas && (layoutDepth !== depth || !layout)) {
+    const planOn = !!settings().mapPlan;
+    // LAB-FLOORPLAN: lots resolve beside the layout, and the user's hand
+    // (the override store) is part of the layout's identity.
+    const overrides = lotOverrides();
+    const overrideSig = [...overrides].map(([key, flag]) => `${key}=${flag}`).sort().join('|');
+    if (atlas && (layoutDepth !== depth || layoutPlans !== planOn || layoutLots !== overrideSig || !layout)) {
         layoutDepth = depth;
-        layout = layoutAtlas(atlas, { depth, landings: landingsFrom(derived) });
+        layoutPlans = planOn;
+        layoutLots = overrideSig;
+        lotClasses = planOn ? classifyPlaces(atlas) : null;
+        lotInfo = planOn ? resolveLots(atlas, lotClasses, overrides) : null;
+        layout = layoutAtlas(atlas, {
+            depth,
+            landings: landingsFrom(derived),
+            // LAB-FLOORPLAN: the resolved lots draw as plates with plans.
+            lots: planOn && lotInfo ? lotInfo.ids : undefined,
+            classes: planOn && lotClasses ? lotClasses : undefined,
+        });
     }
 
     if (atlas && insideKey) {
@@ -552,8 +584,418 @@ function isOutdoor(node) {
         const found = atlas.nodes[obs.nodeId];
         return found && found.parentId === node.id && obs.locationTag;
     });
-    return !!kinded && kinded.locationTag === 'Outdoor';
+    return !!kinded && locationTagValue(kinded.locationTag) === 'outdoor';
 }
+
+/* LAB-FLOORPLAN: begin the feature's seam - lots on the chart (see the
+   matching seams in mapdata.js and src/mapplan.js). APPROVED v2.17.5 and
+   shipped as the map's Floorplan mode; the seam marks the feature's
+   boundary: delete this block, the marked spots in renderChart and the css
+   block to return the chart to Node mode only. */
+
+/* The plan's thin-line marks: the mock's doorway and site marks; the door
+   swings and dotted trails draw with them. Never a house icon - stories
+   include space stations, caves and fantasy sites. */
+const LOT_GLYPHS = `<symbol id="mz-lotdoor" viewBox="-1.35 -1.2 2.7 2.4"><path d="M-.8 1V-.15A.8 .8 0 0 1 .8 -.15V1M-1.25 1H1.25"/></symbol>
+<symbol id="mz-lotsite" viewBox="-1.15 -1.15 2.3 2.3"><circle r=".72"/><circle r=".14"/><path d="M0 -1.05V-.8M0 .8V1.05M-1.05 0H-.8M.8 0H1.05"/></symbol>`;
+
+/* The lot ground's tiles (7.2): vector Voronoi stones - crisp at every zoom
+   (the bitmap tiles stair-stepped into big square pixels once the world
+   scaled up) and cheap (a few hundred path segments, not 60M hypot calls).
+   Pure: same inputs, same tile. */
+const tileRnd = (...key) => hashFold(key.map(String).join('|')) / 4294967296;
+
+/* keep the points with p.n <= c: clip a polygon against one half-plane */
+function clipHalf(poly, nx, ny, c) {
+    const out = [];
+    for (let i = 0; i < poly.length; i += 1) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const da = a[0] * nx + a[1] * ny - c;
+        const db = b[0] * nx + b[1] * ny - c;
+        if (da <= 0) out.push(a);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            const t = da / (da - db);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+    return out;
+}
+
+/**
+ * A tileable vector Voronoi pattern: a jittered grid whose stones are the
+ * exact Voronoi cells of their seeds (a square clipped by the neighbours'
+ * bisector half-planes), pulled in by half the mortar so the gap is the
+ * mortar and a round-joined stroke of the stone's own colour rounds the
+ * corners. The seeds AND the tones hash the WRAPPED indices and the loop
+ * runs -1..n - skip either and the tile has seams or does not repeat.
+ *
+ * @param {string} id pattern id; the class is `vp-${id}`
+ * @param {{ size: number, cell: number, seed: string, mortar: number, round: number, tones?: number }} spec
+ */
+function voronoiPattern(id, { size, cell, seed, mortar, round, tones = 5 }) {
+    const n = Math.max(2, Math.round(size / cell));
+    const c = size / n;
+    const wrap = k => ((k % n) + n) % n;
+    const seedAt = (i, j) => [
+        (i + 0.15 + tileRnd(seed, 'x', wrap(i), wrap(j)) * 0.7) * c,
+        (j + 0.15 + tileRnd(seed, 'y', wrap(i), wrap(j)) * 0.7) * c,
+    ];
+    let paths = '';
+    // i, j run from -1 to n: the stones that stick over the tile's edge are
+    // drawn too, or the tile has a mortar band along every seam
+    for (let i = -1; i <= n; i += 1) {
+        for (let j = -1; j <= n; j += 1) {
+            const s = seedAt(i, j);
+            let poly = [[-2 * c, -2 * c], [2 * c, -2 * c], [2 * c, 2 * c], [-2 * c, 2 * c]];   // seed-relative
+            for (let di = -2; di <= 2 && poly.length; di += 1) {
+                for (let dj = -2; dj <= 2; dj += 1) {
+                    if (!di && !dj) continue;
+                    const o = seedAt(i + di, j + dj);
+                    const dx = o[0] - s[0];
+                    const dy = o[1] - s[1];
+                    const d = Math.hypot(dx, dy);
+                    poly = clipHalf(poly, dx / d, dy / d, d / 2 - (mortar + round) / 2);
+                }
+            }
+            if (poly.length < 3) continue;
+            const k = Math.floor(tileRnd(seed, 't', wrap(i), wrap(j)) * tones);
+            paths += `<path class="t${k}" stroke-width="${round}" stroke-linejoin="round" d="M${poly.map(p => `${f1(p[0] + s[0])} ${f1(p[1] + s[1])}`).join('L')}Z"/>`;
+        }
+    }
+    return `<pattern id="${id}" class="vp-${id}" width="${size}" height="${size}" patternUnits="userSpaceOnUse"><rect class="m" width="${size}" height="${size}"/>${paths}</pattern>`;
+}
+
+/** The open ground's dirt: a base speckled with two tones of grit. */
+function dirtPattern() {
+    const S = 160;
+    let dots = '';
+    for (let i = 0; i < 120; i += 1) {
+        const r = 0.6 + tileRnd('dr', i) * 1.2;
+        dots += `<circle class="s${tileRnd('dt', i) < 0.5 ? 0 : 1}" cx="${f1(tileRnd('dx', i) * S)}" cy="${f1(tileRnd('dy', i) * S)}" r="${f1(r)}"/>`;
+    }
+    return `<pattern id="mz-dirt" class="vp-mz-dirt" width="${S}" height="${S}" patternUnits="userSpaceOnUse"><rect class="m" width="${S}" height="${S}"/>${dots}</pattern>`;
+}
+
+let lotTilesCache = '';
+const LOT_TILES = () => {
+    if (!lotTilesCache) {
+        lotTilesCache = voronoiPattern('mz-g-site', { size: 200, cell: 20, seed: 'site', mortar: 1.6, round: 2.4 })
+            + voronoiPattern('mz-g-bld', { size: 160, cell: 24, seed: 'bld', mortar: 1.4, round: 2.2 })
+            + voronoiPattern('mz-f-warm', { size: 96, cell: 12, seed: 'fwarm', mortar: 0.9, round: 1.4 })
+            + voronoiPattern('mz-f-cool', { size: 96, cell: 12, seed: 'fcool', mortar: 0.9, round: 1.4 })
+            + voronoiPattern('mz-f-stone', { size: 96, cell: 16, seed: 'fstone', mortar: 1, round: 1.6 })
+            + dirtPattern()
+            + `<filter id="mz-lotmask" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter><filter id="mz-lotglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>`;
+    }
+    return lotTilesCache;
+};
+
+/**
+ * Every lot (and wing) on the chart: ONE group per lot - its plate, the
+ * plan's mid/near layers (drawn whole on every surface, the node map's
+ * way) and its name.
+ */
+function lotGroupsSvg(lay, ctx) {
+    const { mini, sel, nowItem, flagged, clipR } = ctx;
+
+    /* one plan's furniture, in the owning item's own frame */
+    const planParts = item => {
+        const { rooms, doors, trails } = item.plan;
+        const unit = rooms.length ? rooms[0].w / rooms[0].gw : 1;
+        const offX = rooms.length ? rooms[0].x - rooms[0].gx * unit : 0;
+        const offY = rooms.length ? rooms[0].y - rooms[0].gy * unit : 0;
+
+        const floors = [];
+        const fills = [];
+        for (const room of rooms) {
+            // a translucent dark floor under the finished one: the picture,
+            // or the code-drawn stone (the same language a passed-through
+            // room speaks until a response stops there)
+            floors.push(`<rect class="mzc-roomfloor" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
+            const roomItem = lay.items[room.id] || null;
+            const node = roomItem ? roomItem.n : null;
+            const img = node && node.stops > 0 ? thumbOf(node) : '';
+            const tone = `tone-${room.tone || 'warm'}`;
+            if (img) {
+                // the picture fills the room's floor edge to edge - the ONE
+                // picture path per room (the later diorama wraps the same
+                // thumbnail onto the room's walls). Muted at rest, full
+                // colour for the story's room and the selected room (the
+                // exact tests the room's pin uses - they can never disagree)
+                const id = `mz-r${room.id}`;
+                const live = nowItem === roomItem || sel === node.id;
+                fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image class="mzc-roomimg${live ? ' is-full' : ''}" data-room="${esc(node.key)}" href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
+            } else {
+                // a room with no picture (or only passed through) draws the
+                // code-drawn floor in the room's own tone
+                fills.push(`<rect class="mzc-roomfloor is-plain ${tone}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
+            }
+        }
+
+        /* one wall path over all perimeters - shared walls once - with the
+           door gaps cut out (7.5: hairlines at one weight) */
+        const segs = new Map();
+        for (const room of rooms) {
+            for (let i = 0; i < room.gw; i += 1) {
+                segs.set(`h,${room.gx + i},${room.gy}`, 1);
+                segs.set(`h,${room.gx + i},${room.gy + room.gh}`, 1);
+            }
+            for (let j = 0; j < room.gh; j += 1) {
+                segs.set(`v,${room.gx},${room.gy + j}`, 1);
+                segs.set(`v,${room.gx + room.gw},${room.gy + j}`, 1);
+            }
+        }
+        for (const door of doors) {
+            for (let i = 0; i < door.g.width; i += 1) {
+                segs.delete(door.vertical ? `v,${door.g.at},${door.g.start + i}` : `h,${door.g.start + i},${door.g.at}`);
+            }
+        }
+        let wallD = '';
+        segs.forEach((_, key) => {
+            const [kind, x, y] = key.split(',');
+            const gx = Number(x) * unit + offX;
+            const gy = Number(y) * unit + offY;
+            wallD += kind === 'h'
+                ? `M${f1(gx)} ${f1(gy)}L${f1(gx + unit)} ${f1(gy)}`
+                : `M${f1(gx)} ${f1(gy)}L${f1(gx)} ${f1(gy + unit)}`;
+        });
+
+        /* doors (lod 2): a quarter-arc swing into the smaller room, a dark
+           under-stroke and a light stroke so they read on photos AND floors */
+        const swings = [];
+        for (const door of doors) {
+            const into = rooms.find(room => room.id === door.into) || rooms[0];
+            const hx = door.vertical ? door.at : door.start;
+            const hy = door.vertical ? door.start : door.at;
+            const t = door.vertical ? [0, 1] : [1, 0];
+            const n = door.vertical
+                ? [into.x + into.w / 2 > door.at ? 1 : -1, 0]
+                : [0, into.y + into.h / 2 > door.at ? 1 : -1];
+            const len = door.width;
+            const ex = hx + t[0] * len;
+            const ey = hy + t[1] * len;
+            const tx = hx + n[0] * len;
+            const ty = hy + n[1] * len;
+            const cross = n[0] * t[1] - n[1] * t[0];
+            const d = `M${f1(hx)} ${f1(hy)}L${f1(tx)} ${f1(ty)}M${f1(tx)} ${f1(ty)}A${f1(len)} ${f1(len)} 0 0 ${cross > 0 ? 1 : 0} ${f1(ex)} ${f1(ey)}`;
+            swings.push(`<path class="mzc-door-under" d="${d}"/><path class="mzc-door-over" d="${d}"/>`);
+        }
+
+        const trailSvg = trails.map(([a, b]) => {
+            const ax = a.x + a.w / 2;
+            const ay = a.y + a.h / 2;
+            const bx = b.x + b.w / 2;
+            const by = b.y + b.h / 2;
+            return `<path class="mzc-plantrail" d="M${f1(ax)} ${f1(ay)}Q${f1((ax + bx) / 2 + 14)} ${f1((ay + by) / 2 - 14)} ${f1(bx)} ${f1(by)}"/>`;
+        });
+
+        return {
+            floors: `<g class="mzc-planfloors" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${floors.join('')}</g>`,
+            fills: `<g class="mzc-planfills" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${fills.join('')}</g>`,
+            walls: `<g class="mzc-planwalls" transform="translate(${f1(item.ax)} ${f1(item.ay)})"><path class="mzc-wall" d="${wallD}"/></g>`,
+            doors: `<g class="mzc-plandoors" transform="translate(${f1(item.ax)} ${f1(item.ay)})">${swings.join('')}${trailSvg.join('')}</g>`,
+        };
+    };
+
+    /* the room's label (4.2): a FITTED halo text on the picture or the
+       floor - no pill, no spotlight: the current room reads like every
+       other room in text, and its picture's full colour marks it. One line
+       at 8px, else smaller, else two lines, else an ellipsis (the full name
+       lives in the room's title and detail card). */
+    const roomLabel = (room, node, picture) => {
+        if (!node) return '';
+        const hy = room.h / 2;
+        const fit = fitLabel(node.name, room.w, room.h);
+        const size = fit.size;
+        const cls = picture ? ' is-pic' : '';
+        // a picture room puts the label at the bottom edge, growing upward
+        // for two lines; a bare floor centres it
+        const dy = size * 1.15;
+        const first = picture
+            ? hy - 3 - (fit.lines.length - 1) * dy
+            : -(fit.lines.length - 1) * dy / 2 + size * 0.35;
+        return `<text class="mzc-roomlabel${cls}" y="${f1(first)}" text-anchor="middle" font-size="${f1(size)}" stroke-width="${f1(size * 0.34)}">${fit.lines.map((line, i) => `<tspan x="0"${i ? ` dy="${f1(dy)}"` : ''}>${esc(line)}</tspan>`).join('')}</text>`;
+    };
+
+    /* the room's live furniture (7.5): hit area, now-ring, badges, and the
+       small flat dot a passed-through place keeps */
+    const roomMark = item => {
+        const node = item.n;
+        const room = item.room;
+        const isNow = nowItem === item;
+        const isSel = sel === node.id;
+        const stopped = node.stops > 0;
+        const img = stopped ? thumbOf(node) : '';
+        const flag = flagged.has(node.id);
+        const age = atlas.observations.length ? (atlas.observations.length - 1 - node.lastSeen) / atlas.observations.length : 0;
+        const half = { x: room.w / 2, y: room.h / 2 };
+        return `<g class="mzc-pin is-room lv${Math.min(node.level ?? 3, 3)}${!stopped ? ' is-passed' : ''}${isNow ? ' is-now' : ''}${isSel ? ' is-sel' : ''}${flag ? ' is-flag' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(item.ax)} ${f1(item.ay)})" style="--age:${f1(Math.max(0, Math.min(1, age)))}" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
+        <rect class="mzc-roomhit" x="${f1(-half.x)}" y="${f1(-half.y)}" width="${f1(room.w)}" height="${f1(room.h)}" fill="transparent"/>
+        ${isNow ? `<rect class="mzc-roomnow" x="${f1(-half.x + 2)}" y="${f1(-half.y + 2)}" width="${f1(room.w - 4)}" height="${f1(room.h - 4)}"/>` : ''}
+        ${isNow && !img ? `<circle class="mzc-ping" r="14"/><circle class="mzc-ping p2" r="14"/>` : ''}
+        ${!stopped ? `<circle class="mzc-roomdot" r="10"/>` : ''}
+        ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
+        ${!mini || isNow ? roomLabel(room, node, !!img) : ''}
+        <title>${esc(node.name)}</title></g>`;
+    };
+
+    /* one plate's wrap: the cobble ground feathered at its own outline, a
+       warm glow behind, the fine dotted edge on the same path (7.2). Self-
+       positioned in world coordinates - every piece of a lot's group is.
+       An inner plate gets a light wash and a firmer edge so buildings read
+       on the grounds. */
+    const plateWrapSvg = (plate, isInner) => {
+        const outline = plate.outline;
+        const box = outline.box;
+        const maskId = `mz-lotmask-${plate.n.id}`;
+        return `<g transform="translate(${f1(plate.ax)} ${f1(plate.ay)})"><defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="${f1(box.x - 40)}" y="${f1(box.y - 40)}" width="${f1(box.w + 80)}" height="${f1(box.h + 80)}"><path d="${outline.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs>
+        <g class="mzc-lot-platewrap${isInner ? ' is-inner' : ''}"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#${isInner ? 'mz-g-bld' : 'mz-g-site'})" mask="url(#${maskId})"/><path class="mzc-lot-edge" d="${outline.d}"/></g></g>`;
+    };
+
+    /* the lot-name placer (4.3): one small deterministic pass over the
+       world's obstacles - every room, every pin and its label - and the
+       names already placed (site first, then inner), so no lot name ever
+       lands on a room, a pin or another name. */
+    const nameObstacles = [];
+    for (const item of lay.order) {
+        if (item.lot || item.wing) continue;
+        if (item.room) {
+            nameObstacles.push({ x: item.ax - item.room.w / 2, y: item.ay - item.room.h / 2, w: item.room.w, h: item.room.h });
+        } else {
+            const r = Math.max(item.r || 0, PIN_R);
+            nameObstacles.push({ x: item.ax - r, y: item.ay - r, w: 2 * r, h: 2 * r });
+            nameObstacles.push({ x: item.ax - 32, y: item.ay + r + 1, w: 64, h: 13 });
+        }
+    }
+    const nameSpots = new Map();
+    const namePlates = [];
+    const collectNamePlates = (plate, isInner) => {
+        namePlates.push({ plate, isInner });
+        for (const kid of plate.kids || []) if (kid.wing) collectNamePlates(kid, true);
+    };
+    for (const item of lay.order) if (item.lot) collectNamePlates(item, false);
+    for (const wantInner of [false, true]) {
+        for (const { plate, isInner } of namePlates) {
+            if (isInner !== wantInner) continue;
+            const block = plate.block;
+            const size = isInner ? 8.2 : 12.5;
+            const spot = placeLotName({
+                name: isInner ? plate.n.name.toUpperCase() : plate.n.name,
+                size,
+                ls: size * (isInner ? 0.16 : 0.05),
+                cx: plate.ax + block.x0 + (block.x1 - block.x0) / 2,
+                block: { x0: plate.ax + block.x0, y0: plate.ay + block.y0, x1: plate.ax + block.x1, y1: plate.ay + block.y1 },
+                inner: isInner,
+            }, nameObstacles);
+            nameObstacles.push(spot);
+            nameSpots.set(plate.n.id, { ...spot, isInner, name: plate.n.name });
+        }
+    }
+
+    /* a plate's name (4.1): the site as the chain writes it, the inner plate
+       small-caps in the accent - world-scaled, placed by the placer above */
+    const plateNameSvg = plate => {
+        const spot = nameSpots.get(plate.n.id);
+        if (!spot) return '';
+        return `<text class="mzc-lot-name ${spot.isInner ? 'is-inner' : 'is-site'}" x="${f1(spot.x + spot.w / 2)}" y="${f1(spot.baseline)}" text-anchor="middle">${esc(spot.isInner ? spot.name.toUpperCase() : spot.name)}</text>`;
+    };
+
+    const groups = [];
+    for (const item of lay.order) {
+        if (!item.lot) continue;
+
+        // the plate and its fine dotted outline: shared by every level -
+        // the content-hugging abstract shape (7.2), cobble ground feathered
+        // at the edge, a warm glow behind
+        const plateSvg = plateWrapSvg(item, false);
+
+        const mid = [];
+        const near = [];
+        const names = [];
+
+        // every plate of the lot - itself and its inner plates, recursively
+        // (a palace's wings, a house's rooms-within-rooms, a galaxy's systems)
+        const collectPlates = (plate, isTop) => {
+            const planItems = [];
+            const roomItems = [];
+            const attachItems = [];
+            let hubItem = null;
+            (plate.kids || []).forEach(kid => {
+                if (kid.wing) {
+                    collectPlates(kid, false);
+                    return;
+                }
+                if (kid.room) roomItems.push(kid);
+                else if (kid.attach) attachItems.push(kid);
+                else if (kid.hub) hubItem = kid;
+            });
+            if (plate.plan) planItems.push(plate);
+            // an inner plate carries its own shape and name (the top lot's
+            // wrap rides every lod, and its name has the far copy)
+            if (!isTop && plate.outline) {
+                mid.push(plateWrapSvg(plate, true));
+                names.push(plateNameSvg(plate));
+            }
+
+            planItems.forEach(planItem => {
+                const parts = planParts(planItem);
+                mid.push(parts.floors, parts.walls);
+                near.push(parts.fills, parts.doors);
+            });
+            for (const sub of attachItems) {
+                // the sub-lot: a dotted shape hugging its own node and its
+                // children's nodes - both draw, every story place shows -
+                // and every node keeps today's pin logic
+                const hug = sub.hug || { x: 0, y: 0, r: sub.drawR || Math.max(sub.r + 10, 22) };
+                mid.push(`<path class="mzc-attach" d="${blob(sub.ax + hug.x, sub.ay + hug.y, hug.r, hashFold(`${plate.n.id}${sub.n.name}`), 0.1)}"/>`);
+                const node = sub.n;
+                const stopped = node.stops > 0;
+                const img = stopped ? thumbOf(node) : '';
+                const pr = stopped ? PIN_R : 10;
+                const clip = `mzc-c${pr}`;
+                if (img) clipR.add(pr);
+                const kids = (sub.kids || []).length;
+                const isNow = nowItem === sub || !!(nowItem && nowItem.hub && nowItem.n.id === node.id);
+                mid.push(`<g class="mzc-pin is-attach lv${Math.min(node.level ?? 3, 3)}${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
+                    ${isNow ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
+                    <circle class="mzc-pin-disc" r="${f1(pr)}"/>
+                    ${stopped ? icon('map', 0, 0, pr * 0.9) : ''}
+                    ${img ? `<image href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                    <circle class="mzc-pin-ring" r="${f1(pr)}"/>
+                    ${!mini || isNow ? labelSvg(node.name, kids ? -(pr + 10) : pr + 14, 15) : ''}
+                    <title>${esc(node.name)}</title></g>`);
+            }
+            // walks between separate structures stay honest dotted links
+            for (const [a, b] of plate.links || []) {
+                if (!a || !b) continue;
+                near.push(`<path class="mzc-plantrail" d="M${f1(a.ax)} ${f1(a.ay)}Q${f1((a.ax + b.ax) / 2 + 14)} ${f1((a.ay + b.ay) / 2 - 14)} ${f1(b.ax)} ${f1(b.ay)}"/>`);
+            }
+            roomItems.forEach(room => near.push(roomMark(room)));
+            if (hubItem) {
+                const node = hubItem.n;
+                const img = thumbOf(node);
+                const clip = `mzc-c${hubItem.r}`;
+                if (img) clipR.add(hubItem.r);
+                near.push(`<g class="mzc-pin is-hubpin" data-node="${esc(node.key)}" transform="translate(${f1(hubItem.ax)} ${f1(hubItem.ay)})" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
+                    <circle class="mzc-pin-disc" r="${f1(hubItem.r)}"/>
+                    ${icon('map', 0, 0, hubItem.r * 0.9)}
+                    ${img ? `<image href="${esc(img)}" x="${f1(-hubItem.r)}" y="${f1(-hubItem.r)}" width="${f1(hubItem.r * 2)}" height="${f1(hubItem.r * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
+                    <circle class="mzc-pin-ring" r="${f1(hubItem.r)}"/>
+                    <title>${esc(node.name)}</title></g>`);
+            }
+        };
+        collectPlates(item, true);
+
+        // every piece above self-positions in world coordinates - the group
+        // carries no translate of its own (one frame, no doubling). The plan
+        // draws whole at every zoom and on every surface: it just gets
+        // smaller, like a node map's pins.
+        groups.push(`<g class="mzc-lot${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}">${plateSvg}<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>${names.join('')}${plateNameSvg(item)}</g>`);
+    }
+    return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
+}
+/* LAB-FLOORPLAN: end lab seam */
 
 /* ---------- the chart renderer (SVG string, no DOM) ---------- */
 
@@ -806,6 +1248,12 @@ function renderChart(mode) {
         return node ? node.fold : '';
     };
     const containers = lay.order.filter(item => !item.pin);
+    // LAB-FLOORPLAN: an open outdoor container (no indoor place below) keeps
+    // its blob on dirt, never town ground
+    const hasIndoorBelow = node => !!lotClasses && (node.children || []).some(id => {
+        const kid = nodes[id];
+        return kid && (lotClasses.get(id) === 'indoor' || hasIndoorBelow(kid));
+    });
     const rings = [];
     containers.filter(item => item.n.level === 0).forEach(item => {
         for (let k = 3; k >= 1; k -= 1) {
@@ -822,7 +1270,13 @@ function renderChart(mode) {
         const cls = item.n.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
         const amp = level === 0 ? 0.12 : level === 1 ? 0.09 : 0.07;
         const d = blob(item.ax, item.ay, item.r, hashFold(item.n.fold), amp);
-        terr.push(`<path class="mzc-terr mzc-${cls}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
+        // LAB-FLOORPLAN: a lot's plate IS its territory (and an inner
+        // plate's or a sub-lot's shape is its own) - the old blob is not
+        // drawn for any of them - and an open outdoor container keeps its
+        // blob on dirt instead of town ground.
+        if (item.lot || item.wing || item.attach) return;
+        const dirt = lotInfo && (Number.isFinite(item.n.level) ? item.n.level : 3) >= 2 && !hasIndoorBelow(item.n);
+        terr.push(`<path class="mzc-terr mzc-${cls}${dirt ? ' is-dirt' : ''}${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}" style="--mzc-tint:${inkTint(rec, rootFoldOf(item.n.id))}" d="${d}"/>`);
         if (ALIGN_DEBUG) align.push(`<path d="${d}"/>`);
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
@@ -830,6 +1284,9 @@ function renderChart(mode) {
     /* territory names: regions along an arc, like an atlas plate */
     const names = [];
     containers.forEach(item => {
+        // LAB-FLOORPLAN: a lot or an inner plate names itself above its
+        // block, and an attachment names itself on its pin (the lab seam)
+        if (item.lot || item.wing || item.attach) return;
         const level = item.n.level;
         if (level === 0) {
             const ra = item.r * 0.74;
@@ -842,6 +1299,12 @@ function renderChart(mode) {
         }
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
+
+    // LAB-FLOORPLAN: the lots - plates, glyph marks and plans, over the
+    // territory and under the journeys (7.1-7.5). The minimap draws the
+    // far layer only (a plan is not readable at that size).
+    const lotsSvg = lotGroupsSvg(lay, { mini, sel, nowItem, flagged, clipR });
+    if (lotsSvg) parts.push(lotsSvg);
 
     /* journeys: dotted legs, thicker the more travelled, the latest flowing.
        The walks are shared with the terrain's roads and fog corridors - one
@@ -883,6 +1346,12 @@ function renderChart(mode) {
     });
 
     landItems.forEach(item => {
+        // LAB-FLOORPLAN: rooms and hubs draw inside their lot's layers, and
+        // a sub-lot draws its own node on its shape - their children draw
+        // as ordinary pins (every story place shows).
+        if (item.room || item.attach
+            || (item.hub && lay.items[item.n.id]
+                && (lay.items[item.n.id].lot || lay.items[item.n.id].wing || lay.items[item.n.id].attach))) return;
         const node = item.n;
         const isNow = nowItem === item;
         const isSel = sel === node.id;
@@ -899,7 +1368,6 @@ function renderChart(mode) {
         if (img) clipR.add(r);
 
         const flag = flagged.has(node.id) || (node.children.length && descend(node).some(child => flagged.has(child.id)));
-        const people = isNow && derived.nowId ? Object.keys(derived.present[derived.nowId] || {}).slice(0, 3) : [];
         const parked = Object.values(nodes).find(vehicle => vehicle.kind === 'mobile'
             && !shipDrawn.has(vehicle.id)
             && vehicle.trajectory.length
@@ -917,7 +1385,6 @@ function renderChart(mode) {
         ${hiddenKids && !mini ? `<g class="mzc-count" transform="translate(${f1(r * 0.78)} ${f1(r * 0.78)})"><circle r="7.5"/><text y="3" text-anchor="middle">${hiddenKids}</text></g>` : ''}
         ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-r * 0.78)} ${f1(-r * 0.78)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
         ${parked && !mini ? `<g class="mzc-parked" transform="translate(${f1(r * 0.8)} ${f1(-r * 0.8)})"><circle r="8"/>${icon(`m-${travelMode(parked.name).glyph}`, 0, 0, 10)}</g>` : ''}
-        ${people.length ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-(people.length - 1) * 7 + k * 14)} ${-r - 11})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
         ${label && !item.hub ? labelSvg(node.name, r + 14, mini ? 16 : 18) : ''}
         <title>${esc(node.name)}</title></g>`);
     });
@@ -943,13 +1410,33 @@ function renderChart(mode) {
         }
     }
 
-    const defs = `<defs>${[...clipR].map(r => `<clipPath id="mzc-c${r}"><circle r="${r}"/></clipPath>`).join('')}</defs>`;
+    const defs = `<defs>${[...clipR].map(r => `<clipPath id="mzc-c${r}"><circle r="${r}"/></clipPath>`).join('')}${lotInfo ? LOT_TILES() : ''}</defs>`;
     /* the alignment guard (?mzmapdebug=1): the territories again, in red,
        riding over the land - if a red outline ever leaves its coast at any
        zoom, the chart and the terrain disagree about where things are -
        and a red ring wherever a trail ends on nothing drawn */
     if (ALIGN_DEBUG) {
         parts.push(`<g class="mzc-align">${align.join('')}</g>`);
+        // LAB-FLOORPLAN: the lot inspector - every resolved lot in red with
+        // its id and why; the junk counts go to the console.
+        if (lotInfo && !deck) {
+            const outlines = [];
+            for (const id of lotInfo.ids) {
+                const item = lay.items[id];
+                if (!item) continue;
+                const why = lotInfo.why.get(id) || '';
+                const shape = item.outline
+                    ? `<rect x="${f1(item.ax + item.outline.box.x)}" y="${f1(item.ay + item.outline.box.y)}" width="${f1(item.outline.box.w)}" height="${f1(item.outline.box.h)}" rx="26"/>`
+                    : `<circle cx="${f1(item.ax)}" cy="${f1(item.ay)}" r="${f1(item.r)}"/>`;
+                outlines.push(`${shape}<text x="${f1(item.ax)}" y="${f1(item.ay)}" text-anchor="middle">${esc(id)} \u00b7 ${why}</text>`);
+            }
+            if (outlines.length) parts.push(`<g class="mzc-alignlots">${outlines.join('')}</g>`);
+            console.debug(`${LOG} lots`, {
+                resolved: lotInfo.ids.size,
+                unmatched: atlas.flags.lotUnmatched || 0,
+                rejected: lotInfo.rejected,
+            });
+        }
         if (!deck) {
             const orphan = [];
             for (const { from, to } of walks) {
@@ -1103,6 +1590,19 @@ function syncLookChips() {
         button.disabled = flat;
         button.setAttribute('aria-disabled', String(flat));
     });
+    // LAB-FLOORPLAN: the lab's A/B chips
+    const planOn = !!settings().mapPlan;
+    win.querySelectorAll('[data-mz-map-plan]').forEach(button => {
+        button.setAttribute('aria-pressed', String((button.dataset.mzMapPlan === '1') === planOn));
+    });
+}
+
+/* The legend: a fold that opens on its little head. It takes too much
+   space standing open, so it is closed until asked for. */
+function renderKey(hasFlags = false) {
+    if (!els.key) return;
+    const rows = `<div><i class="k-now"></i>Where the story is</div><div><i class="k-pin"></i>Stopped here, as last drawn</div><div><i class="k-pass"></i>Passed through</div><div><i class="k-ride"></i>The vehicle, where a scene was narrated</div><div><i class="k-road"></i>Passed through on the road</div><div><i></i>A journey, with how it went</div>${flagsShown && hasFlags ? '<div><i class="k-flag"></i>Needs a look</div>' : ''}`;
+    els.key.innerHTML = `<button type="button" class="mz-map-keyhead" data-mz-map-keytoggle aria-expanded="${keyOpen}">Legend<span class="k-caret" aria-hidden="true"></span></button>${keyOpen ? rows : ''}`;
 }
 
 function renderWin() {
@@ -1130,7 +1630,7 @@ function renderWin() {
     els.cartSub.textContent = `${places} places \u00b7 ${atlas.observations.length} scenes`;
 
     const hasFlags = atlas.flags.same.length || atlas.flags.ambiguous.length || atlas.flags.mobilePending.length;
-    els.key.innerHTML = `<div><i class="k-now"></i>Where the story is</div><div><i class="k-pin"></i>Stopped here, as last drawn</div><div><i class="k-pass"></i>Passed through</div><div><i class="k-ride"></i>The vehicle, where a scene was narrated</div><div><i class="k-road"></i>Passed through on the road</div><div><i></i>A journey, with how it went</div>${flagsShown && hasFlags ? '<div><i class="k-flag"></i>Needs a look</div>' : ''}`;
+    renderKey(hasFlags);
 
     renderIndex();
     renderDetail();
@@ -1221,7 +1721,7 @@ function seenHtml(node) {
         const obs = atlas.observations[index];
         const when = [obs.date, obs.time].filter(Boolean).join(' \u00b7 ') || 'undated';
         const who = obs.present?.length ? `<span class="who">${esc(obs.present.join(', '))}</span>` : '';
-        return `<li><span class="lines"><span class="when">${esc(when)}</span>${who}</span><button class="mz-btn-ghost mz-map-goto" type="button" data-mz-map-goto="${obs.at?.msgIndex ?? ''}">Turn ${(obs.at?.msgIndex ?? -1) + 1}</button></li>`;
+        return `<li><span class="lines"><span class="when">${esc(when)}</span>${who}</span><button class="mz-btn-ghost mz-map-edit" type="button" title="Edit this scene" aria-label="Edit this scene" data-mz-map-edit="${obs.at?.msgIndex ?? ''}">${faHtml('fa-solid fa-pencil')}</button><button class="mz-btn-ghost mz-map-goto" type="button" data-mz-map-goto="${obs.at?.msgIndex ?? ''}">Turn ${(obs.at?.msgIndex ?? -1) + 1}</button></li>`;
     }).join('');
 
     const more = node.visits.length > 3
@@ -1274,7 +1774,13 @@ function renderDetail() {
     const stoppedHere = node.stops > 0;
     const chips = [`<span class="mz-map-chip${mobile ? ' is-accent' : ''}">${mobile ? svg(`m-${travelMode(node.name).glyph}`) : ''}${mobile ? 'moves' : node.kind}</span>`];
     if (!mobile && !stoppedHere) chips.push('<span class="mz-map-chip">Passed through</span>');
-    if (!mobile) chips.push(`<span class="mz-map-chip">${isOutdoor(node) ? 'Outdoor' : 'Indoor'}</span>`);
+    if (!mobile) {
+        // the map's own indoor/outdoor verdicts (the classifier's majority),
+        // never the first tagged scene - the rail and the layout agree
+        const verdict = (lotClasses || classifyPlaces(atlas)).get(node.id) || '';
+        const outdoor = verdict ? verdict === 'outdoor' : isOutdoor(node);
+        chips.push(`<span class="mz-map-chip">${outdoor ? 'Outdoor' : 'Indoor'}</span>`);
+    }
     if (derived.nowId === node.id) chips.push('<span class="mz-map-chip is-accent">Now</span>');
 
     const flags = flagsShown ? flagsFor(node) : [];
@@ -1283,12 +1789,28 @@ function renderDetail() {
         .map(id => atlas.nodes[id])
         .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient').length;
 
+    // LAB-FLOORPLAN: which site this place belongs to - VIEW ONLY (the
+    // decision is corrected in the scenes, never on the map). The innermost
+    // plate that holds the place names itself.
+    let owner = null;
+    let walk = node;
+    while (walk && !owner) {
+        const it = layout ? layout.items[walk.id] : null;
+        if (it && (it.lot || it.wing)) owner = walk;
+        walk = walk.parentId ? atlas.nodes[walk.parentId] : null;
+    }
+    const lotWhy = lotInfo && owner ? lotInfo.why.get(owner.id) : '';
+    const reason = lotWhy === 'declared' ? 'declared by the story'
+        : lotWhy === 'structural' ? 'guessed from structure'
+            : lotWhy === 'override' ? 'set by hand' : '';
+
     els.detail.innerHTML = `
         ${thumb ? `<div class="mz-map-hero"><img alt="" src="${esc(thumb)}"></div>` : ''}
         <div class="mz-map-card">
             <div><h3>${esc(node.name)}</h3><p class="mz-map-crumb">${esc(path.slice(0, -1).join(' \u203a ') || 'Top level')}</p></div>
             <div class="mz-map-chips">${chips.join('')}</div>
             ${mobile && rooms ? `<button class="mz-btn-ghost mz-map-lookinside" type="button" data-mz-map-inside="${esc(node.key)}">Look inside \u00b7 ${rooms} ${rooms === 1 ? 'room' : 'rooms'}</button>` : ''}
+            ${owner ? `<div class="mz-map-lotrow"><span class="mz-map-lotlabel">${owner.id === node.id ? `Site${reason ? ` <i>${esc(reason)}</i>` : ''}` : `Part of: ${esc(owner.name)}`}</span></div>` : ''}
             ${flags.length ? `<ul class="mz-map-flags">${flags.map(text => `<li>${esc(text)}</li>`).join('')}</ul>` : ''}
             ${seenHtml(node)}
             ${whoHtml(node.id)}
@@ -1773,6 +2295,25 @@ function bindChart() {
         image.addEventListener('error', () => image.remove());
     });
 
+    /* LAB-FLOORPLAN: hovering a room's pin brings its picture to full
+       colour (2.3) - one delegated class toggle, no re-render. The fills
+       layer is pointer-events none, so the pin above the picture names it.
+       Touch screens have no hover: now and selected carry there. */
+    if (!matchMedia('(hover: none)').matches) {
+        let hot = null;
+        const setHot = key => {
+            if (hot === key) return;
+            if (hot) chart.querySelector(`.mzc-roomimg[data-room="${CSS.escape(hot)}"]`)?.classList.remove('is-hot');
+            hot = key;
+            if (hot) chart.querySelector(`.mzc-roomimg[data-room="${CSS.escape(hot)}"]`)?.classList.add('is-hot');
+        };
+        chart.addEventListener('pointerover', event => {
+            const pin = event.target.closest ? event.target.closest('.mzc-pin.is-room') : null;
+            setHot(pin ? pin.dataset.node : null);
+        });
+        chart.addEventListener('pointerleave', () => setHot(null));
+    }
+
     chart.addEventListener('pointerdown', event => {
         if (event.button > 0) return;
         glideCancel();
@@ -2200,6 +2741,13 @@ function wireWin() {
             ensure();
             view.placed = false;
             renderWin();
+        } else if (button.dataset.mzMapPlan !== undefined) {
+            // LAB-FLOORPLAN: the lab's A/B toggle - the layout cache key
+            // reads the flag, so ensure() re-lays the chart either way.
+            settings().mapPlan = button.dataset.mzMapPlan === '1';
+            saveSettings();
+            ensure();
+            renderWin();
         } else if (button.dataset.mzMapLook) {
             settings().mapTerrain = button.dataset.mzMapLook;
             saveSettings();
@@ -2228,6 +2776,24 @@ function wireWin() {
     });
 
     win.addEventListener('click', event => {
+        const keyToggle = event.target.closest('[data-mz-map-keytoggle]');
+        if (keyToggle) {
+            keyOpen = !keyOpen;
+            renderKey();
+            return;
+        }
+        const edit = event.target.closest('[data-mz-map-edit]');
+        if (edit) {
+            // the pencil: the narration pane's own scene editor - jump to
+            // the turn, then press its pencil (the scene is corrected there)
+            const index = Number(edit.dataset.mzMapEdit);
+            if (Number.isInteger(index) && index >= 0) {
+                closeMapWin();
+                gotoTurn?.(index);
+                document.querySelector(`[data-mz-action="scene-edit"][data-mz-scene-at="${index}"]`)?.click();
+            }
+            return;
+        }
         const goto = event.target.closest('[data-mz-map-goto]');
         if (!goto) return;
         const index = Number(goto.dataset.mzMapGoto);

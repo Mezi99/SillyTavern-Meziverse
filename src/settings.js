@@ -163,6 +163,10 @@ const DEFAULTS = {
     // dawn light, night tint, rain or dust on the hills. The Ink land only;
     // the flat chart stays itself.
     mapTerrainSky: true,
+    // LAB-FLOORPLAN (APPROVED v2.17.5 - the map's Floorplan mode): indoor
+    // places draw as floor plans instead of pins in a blob. The mode toggle
+    // (Node / Floorplan); off draws the classic node map byte for byte.
+    mapPlan: false,
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,
@@ -257,6 +261,11 @@ export function settings() {
     if (store.meziverse.portraitSize === '896x1152') {
         store.meziverse.portraitSize = '768x1280';
     }
+
+    // The lab's room-style keys are gone (one look now: the picture fills
+    // the room) - stale stored values go with them.
+    delete store.meziverse.mapPlanStyle;
+    delete store.meziverse.mapPlanLook;
 
     return store.meziverse;
 }

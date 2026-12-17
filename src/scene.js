@@ -796,7 +796,7 @@ function pickAttr(attrs, ...names) {
  *
  * @param {object} tag
  * @param {{persona?: string}} [options]
- * @returns {{date:string, time:string, timeRaw:string, hour:number|null, place:string, placeFull:string, levels:string[], weather:string, weatherTag:string, locationTag:string, present:string[], dateRaw:string}}
+ * @returns {{date:string, time:string, timeRaw:string, hour:number|null, place:string, placeFull:string, levels:string[], weather:string, weatherTag:string, locationTag:string, lot:string, present:string[], dateRaw:string}}
  */
 export function describeScene(tag, { persona = '' } = {}) {
     const attrs = tag?.attrs || {};
@@ -832,6 +832,9 @@ export function describeScene(tag, { persona = '' } = {}) {
         weather: text(attrs.weather).trim(),
         weatherTag: weatherTagValue(pickAttr(attrs, 'weatherTag', 'weather_tag', 'weather-tag')),
         locationTag: locationTagValue(pickAttr(attrs, 'locationTag', 'location_tag', 'location-tag')),
+        // LAB-FLOORPLAN: the LLM names the lot (the whole site) for indoor
+        // scenes - absent for outdoor scenes and old chats.
+        lot: text(pickAttr(attrs, 'lot', 'site')).trim(),
         present: splitPresent(attrs.present, persona),
     };
 }

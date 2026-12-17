@@ -17,6 +17,44 @@
     --mzc-halo: var(--mz-surface-solid);
     --mzc-trail: var(--mz-accent);
     --mzc-flag: var(--mz-flag);
+    /* LAB-FLOORPLAN: the ground and floor families (3.1). The mix puts the
+       dark skin at the designer's judged hexes; every other skin follows
+       from its own surface. The lightness ordering is the rule: site ground
+       quietest and cool, the building's ground darker and warm, the bare
+       floors lighter than both but muted. */
+    --mzc-g-site-m: color-mix(in srgb, var(--mz-surface-solid) 92%, #6d8088);
+    --mzc-g-site-0: color-mix(in srgb, var(--mz-surface-solid) 73%, #6d8088);
+    --mzc-g-site-1: color-mix(in srgb, var(--mz-surface-solid) 68%, #6d8088);
+    --mzc-g-site-2: color-mix(in srgb, var(--mz-surface-solid) 76%, #6d8088);
+    --mzc-g-site-3: color-mix(in srgb, var(--mz-surface-solid) 64%, #6d8088);
+    --mzc-g-site-4: color-mix(in srgb, var(--mz-surface-solid) 71%, #6d8088);
+    --mzc-g-bld-m: color-mix(in srgb, var(--mz-surface-solid) 99%, #7a6552);
+    --mzc-g-bld-0: color-mix(in srgb, var(--mz-surface-solid) 73%, #7a6552);
+    --mzc-g-bld-1: color-mix(in srgb, var(--mz-surface-solid) 67%, #7a6552);
+    --mzc-g-bld-2: color-mix(in srgb, var(--mz-surface-solid) 79%, #7a6552);
+    --mzc-g-bld-3: color-mix(in srgb, var(--mz-surface-solid) 62%, #7a6552);
+    --mzc-g-bld-4: color-mix(in srgb, var(--mz-surface-solid) 71%, #7a6552);
+    --mzc-g-dirt-m: color-mix(in srgb, var(--mz-surface-solid) 47%, #7a6552);
+    --mzc-g-dirt-0: color-mix(in srgb, var(--mz-surface-solid) 62%, #7a6552);
+    --mzc-g-dirt-1: color-mix(in srgb, var(--mz-surface-solid) 30%, #7a6552);
+    --mzc-f-warm-m: color-mix(in srgb, var(--mz-surface-solid) 74%, #9a7a55);
+    --mzc-f-warm-0: color-mix(in srgb, var(--mz-surface-solid) 38%, #9a7a55);
+    --mzc-f-warm-1: color-mix(in srgb, var(--mz-surface-solid) 33%, #9a7a55);
+    --mzc-f-warm-2: color-mix(in srgb, var(--mz-surface-solid) 43%, #9a7a55);
+    --mzc-f-warm-3: color-mix(in srgb, var(--mz-surface-solid) 27%, #9a7a55);
+    --mzc-f-warm-4: color-mix(in srgb, var(--mz-surface-solid) 39%, #9a7a55);
+    --mzc-f-cool-m: color-mix(in srgb, var(--mz-surface-solid) 71%, #7f959b);
+    --mzc-f-cool-0: color-mix(in srgb, var(--mz-surface-solid) 29%, #7f959b);
+    --mzc-f-cool-1: color-mix(in srgb, var(--mz-surface-solid) 23%, #7f959b);
+    --mzc-f-cool-2: color-mix(in srgb, var(--mz-surface-solid) 34%, #7f959b);
+    --mzc-f-cool-3: color-mix(in srgb, var(--mz-surface-solid) 19%, #7f959b);
+    --mzc-f-cool-4: color-mix(in srgb, var(--mz-surface-solid) 30%, #7f959b);
+    --mzc-f-stone-m: color-mix(in srgb, var(--mz-surface-solid) 77%, #85817a);
+    --mzc-f-stone-0: color-mix(in srgb, var(--mz-surface-solid) 36%, #85817a);
+    --mzc-f-stone-1: color-mix(in srgb, var(--mz-surface-solid) 31%, #85817a);
+    --mzc-f-stone-2: color-mix(in srgb, var(--mz-surface-solid) 42%, #85817a);
+    --mzc-f-stone-3: color-mix(in srgb, var(--mz-surface-solid) 26%, #85817a);
+    --mzc-f-stone-4: color-mix(in srgb, var(--mz-surface-solid) 35%, #85817a);
 }
 
 
@@ -147,23 +185,25 @@
    a flat small dot, promoted to a picture pin when a response does stop */
 .mzc-pin.is-passed .mzc-pin-disc { fill: var(--mzc-land-2); }
 .mzc-pin.is-passed .mzc-pin-ring { stroke-width: 1px; stroke-opacity: .55; }
-.mzc-pin.is-passed .mzc-pin-label { font-size: 9.5px; }
-.mzc-pin-label { fill: var(--mz-text); font-size: 10.5px; font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.4px; stroke-linejoin: round; stroke-opacity: .85; }
-.mzc-pin.lv3 .mzc-pin-label, .mzc-pin.lv2 .mzc-pin-label { opacity: 0; transition: opacity var(--mz-dur) var(--mz-ease); }
-.mzc[data-zoom="2"] .mzc-pin.lv3 .mzc-pin-label, .mzc[data-zoom="2"] .mzc-pin.lv2 .mzc-pin-label,
-.mzc-pin:hover .mzc-pin-label, .mzc-pin.is-sel .mzc-pin-label, .mzc-pin.is-now .mzc-pin-label,
-.mzc[data-zoom="1"] .mzc-pin.lv2 .mzc-pin-label, .mzc[data-zoom="1"] .mzc-pin.lv1 .mzc-pin-label { opacity: 1; }
+.mzc-pin.is-passed .mzc-pin-label { font-size: 8px; }
+.mzc-pin-label { fill: var(--mz-text); font-size: 9px; font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.2px; stroke-linejoin: round; stroke-opacity: .85; }
+/* LAB-FLOORPLAN: a room's label and chip gate on the zoom like a pin's -
+   one type system, indoor and outdoor alike */
+.mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel) { opacity: 0; transition: opacity var(--mz-dur) var(--mz-ease); }
+.mzc[data-zoom="2"] .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc[data-zoom="2"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel),
+.mzc-pin:hover :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.is-sel :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.is-now :is(.mzc-pin-label, .mzc-roomlabel),
+.mzc[data-zoom="1"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel), .mzc[data-zoom="1"] .mzc-pin.lv1 :is(.mzc-pin-label, .mzc-roomlabel) { opacity: 1; }
 .mzc[data-zoom="0"] .mzc-name-plot { opacity: 0; }
+.mzc-pin:hover .mzc-name-plot, .mzc-pin.is-sel .mzc-name-plot, .mzc-pin.is-now .mzc-name-plot { opacity: 1; }
 
 .mzc-ping { fill: none; stroke: var(--mz-accent); stroke-width: 2px; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; animation: mzc-ping 2.6s ease-out infinite; }
 .mzc-ping.p2 { animation-delay: 1.3s; }
 @keyframes mzc-ping { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(1.9); } }
 
-.mzc-count circle, .mzc-parked circle, .mzc-people circle { fill: var(--mz-surface-solid); stroke: color-mix(in srgb, var(--mz-text) 36%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.mzc-count text, .mzc-people text { fill: var(--mz-text); font-size: 8.5px; font-weight: 600; }
+.mzc-count circle, .mzc-parked circle { fill: var(--mz-surface-solid); stroke: color-mix(in srgb, var(--mz-text) 36%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mzc-count text { fill: var(--mz-text); font-size: 8.5px; font-weight: 600; }
 .mzc-parked { color: var(--mz-accent); }
-.mzc-people circle { fill: var(--mz-accent); stroke: var(--mz-surface-solid); stroke-width: 1.5px; }
-.mzc-people text { fill: var(--mz-accent-ink); }
+
 .mzc-flagdot circle { fill: var(--mzc-flag); stroke: var(--mz-surface-solid); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .mzc-flagdot text { fill: var(--mz-accent-ink); font-size: 9px; font-weight: 700; }
 .mzc-pin.is-quiet .mzc-count, .mzc-pin.is-quiet .mzc-flagdot { display: none; }
@@ -298,6 +338,9 @@
 .mz-map-seg.is-round button { width: 28px; padding: 0; justify-content: center; }
 
 .mz-map-key { position: absolute; z-index: 3; left: 22px; bottom: 22px; display: grid; gap: 5px; padding: 9px 12px; border: 1px solid var(--mz-line); border-radius: var(--mz-r); background: color-mix(in srgb, var(--mz-surface-solid) 84%, transparent); backdrop-filter: blur(6px); font-size: var(--mz-text-2xs); color: var(--mz-text-muted); pointer-events: none; }
+.mz-map-keyhead { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; pointer-events: auto; }
+.mz-map-keyhead .k-caret { width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 4px solid currentColor; transition: transform var(--mz-dur) var(--mz-ease); }
+.mz-map-keyhead[aria-expanded="true"] .k-caret { transform: rotate(180deg); }
 .mz-map-key div { display: flex; align-items: center; gap: 8px; }
 .mz-map-key i { display: inline-block; flex: none; width: 18px; height: 0; border-top: 2px dotted var(--mz-accent); }
 .mz-map-key i.k-now { width: 11px; height: 11px; border: 2px solid var(--mz-accent); border-radius: 50%; margin: 0 3px; }
@@ -348,6 +391,7 @@
 .mz-map-visits .when, .mz-map-visits .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mz-map-visits .who { color: var(--mz-text-dim); }
 .mz-map-goto { flex: none; font-size: var(--mz-text-2xs); }
+.mz-map-edit { flex: none; padding: 2px 6px; font-size: var(--mz-text-2xs); }
 .mz-map-more { justify-self: start; font-size: var(--mz-text-2xs); color: var(--mz-text-dim); }
 .mz-map-empty { padding: 28px 22px; font-size: var(--mz-text-sm); line-height: 1.6; color: var(--mz-text-dim); }
 
@@ -363,4 +407,102 @@
 
 #mz-root[data-mz-motion="reduced"] .mzc-ping, #mz-root[data-mz-motion="reduced"] .mzc-leg.is-last { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mzc-ping, .mzc-leg.is-last { animation: none; } .mzc-world { transition: none; } }
+
+/* ---------- LAB-FLOORPLAN: lots and floor plans (APPROVED v2.17.5 - the map's
+   Floorplan mode; these rules live only in that mode) ----------
+   The plate and its fine dotted outline, hairline walls, picture-filled
+   rooms, door swings and dotted trails. Theme tokens only; the mock's
+   parchment values guide the alphas. The plan draws whole at every zoom,
+   like a node map's pins - it just gets smaller. */
+.mzc-lot-glow { fill: color-mix(in srgb, var(--mz-accent) 14%, transparent); pointer-events: none; }
+.mzc-lot-plate { pointer-events: none; }
+.mzc-lot-edge { fill: none; stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .5; stroke-width: 1.1px; stroke-dasharray: 1 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mzc-lot.is-sel .mzc-lot-edge, .mzc-lot:hover .mzc-lot-edge { stroke: var(--mz-accent); stroke-opacity: .95; stroke-width: 1.7px; }
+.mzc-lot-platewrap.is-inner .mzc-lot-edge { stroke-opacity: .8; stroke-width: 1.3px; }
+.mzc-terr.is-dirt { fill: url(#mz-dirt); stroke: color-mix(in srgb, var(--mz-text) 32%, transparent); }
+#mz-lotdoor :is(path, circle), #mz-lotsite :is(path, circle) { fill: none; stroke: color-mix(in srgb, var(--mz-text) 78%, transparent); stroke-width: 1.15px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+/* the vector ground patterns (2.4): the pattern classes only name roles,
+   the values are tokens - skins recolour the stones */
+.vp-mz-g-site .m { fill: var(--mzc-g-site-m); }
+.vp-mz-g-site .t0 { fill: var(--mzc-g-site-0); stroke: var(--mzc-g-site-0); }
+.vp-mz-g-site .t1 { fill: var(--mzc-g-site-1); stroke: var(--mzc-g-site-1); }
+.vp-mz-g-site .t2 { fill: var(--mzc-g-site-2); stroke: var(--mzc-g-site-2); }
+.vp-mz-g-site .t3 { fill: var(--mzc-g-site-3); stroke: var(--mzc-g-site-3); }
+.vp-mz-g-site .t4 { fill: var(--mzc-g-site-4); stroke: var(--mzc-g-site-4); }
+.vp-mz-g-bld .m { fill: var(--mzc-g-bld-m); }
+.vp-mz-g-bld .t0 { fill: var(--mzc-g-bld-0); stroke: var(--mzc-g-bld-0); }
+.vp-mz-g-bld .t1 { fill: var(--mzc-g-bld-1); stroke: var(--mzc-g-bld-1); }
+.vp-mz-g-bld .t2 { fill: var(--mzc-g-bld-2); stroke: var(--mzc-g-bld-2); }
+.vp-mz-g-bld .t3 { fill: var(--mzc-g-bld-3); stroke: var(--mzc-g-bld-3); }
+.vp-mz-g-bld .t4 { fill: var(--mzc-g-bld-4); stroke: var(--mzc-g-bld-4); }
+.vp-mz-dirt .m { fill: var(--mzc-g-dirt-m); }
+.vp-mz-dirt .s0 { fill: var(--mzc-g-dirt-0); }
+.vp-mz-dirt .s1 { fill: var(--mzc-g-dirt-1); }
+.vp-mz-f-warm .m { fill: var(--mzc-f-warm-m); }
+.vp-mz-f-warm .t0 { fill: var(--mzc-f-warm-0); stroke: var(--mzc-f-warm-0); }
+.vp-mz-f-warm .t1 { fill: var(--mzc-f-warm-1); stroke: var(--mzc-f-warm-1); }
+.vp-mz-f-warm .t2 { fill: var(--mzc-f-warm-2); stroke: var(--mzc-f-warm-2); }
+.vp-mz-f-warm .t3 { fill: var(--mzc-f-warm-3); stroke: var(--mzc-f-warm-3); }
+.vp-mz-f-warm .t4 { fill: var(--mzc-f-warm-4); stroke: var(--mzc-f-warm-4); }
+.vp-mz-f-cool .m { fill: var(--mzc-f-cool-m); }
+.vp-mz-f-cool .t0 { fill: var(--mzc-f-cool-0); stroke: var(--mzc-f-cool-0); }
+.vp-mz-f-cool .t1 { fill: var(--mzc-f-cool-1); stroke: var(--mzc-f-cool-1); }
+.vp-mz-f-cool .t2 { fill: var(--mzc-f-cool-2); stroke: var(--mzc-f-cool-2); }
+.vp-mz-f-cool .t3 { fill: var(--mzc-f-cool-3); stroke: var(--mzc-f-cool-3); }
+.vp-mz-f-cool .t4 { fill: var(--mzc-f-cool-4); stroke: var(--mzc-f-cool-4); }
+.vp-mz-f-stone .m { fill: var(--mzc-f-stone-m); }
+.vp-mz-f-stone .t0 { fill: var(--mzc-f-stone-0); stroke: var(--mzc-f-stone-0); }
+.vp-mz-f-stone .t1 { fill: var(--mzc-f-stone-1); stroke: var(--mzc-f-stone-1); }
+.vp-mz-f-stone .t2 { fill: var(--mzc-f-stone-2); stroke: var(--mzc-f-stone-2); }
+.vp-mz-f-stone .t3 { fill: var(--mzc-f-stone-3); stroke: var(--mzc-f-stone-3); }
+.vp-mz-f-stone .t4 { fill: var(--mzc-f-stone-4); stroke: var(--mzc-f-stone-4); }
+
+/* the lot names (4.1): the site as the chain writes it - the biggest thing
+   on the plate - and the inner lot small-caps in the accent, small enough
+   to never compete with a room */
+.mzc-lot-name { font-family: var(--mz-font-ui); pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-linejoin: round; stroke-opacity: .7; }
+.mzc-lot-name.is-site { font-size: 12.5px; font-weight: 650; letter-spacing: .05em; fill: color-mix(in srgb, var(--mz-text) 94%, transparent); stroke-width: 4px; }
+.mzc-lot-name.is-inner { font-size: 8.2px; font-weight: 650; letter-spacing: .16em; fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); stroke-width: 3px; }
+.mzc[data-zoom="0"] .mzc-lot-name { opacity: 0; }
+
+.mzc-attach { fill: rgba(70, 86, 58, .28); stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .55; stroke-width: 1px; stroke-dasharray: 1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+
+.mzc-roomfloor { fill: rgba(40, 36, 28, .55); stroke: none; pointer-events: none; }
+.mzc-roomfloor.is-plain.tone-warm { fill: url(#mz-f-warm); }
+.mzc-roomfloor.is-plain.tone-cool { fill: url(#mz-f-cool); }
+.mzc-roomfloor.is-plain.tone-stone { fill: url(#mz-f-stone); }
+.mzc-roomfloor.is-plain { fill: url(#mz-f-warm); }
+.mzc-wall { fill: none; stroke: color-mix(in srgb, var(--mz-text) 82%, transparent); stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mzc-door-under { fill: none; stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-width: 2.6px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mzc-door-over { fill: none; stroke: color-mix(in srgb, var(--mz-surface-solid) 92%, transparent); stroke-width: 1px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mzc-plantrail { fill: none; stroke: var(--mzc-trail); stroke-opacity: .55; stroke-width: 1.6px; stroke-dasharray: 2 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+
+/* the room's fitted label (4.2): halo text on the picture or the floor -
+   no pill, no spotlight: the current room reads like every other room in
+   text, and its picture's full colour marks it. Size rides inline (the
+   fit). */
+.mzc-roomlabel { fill: #f1ebdd; font-weight: 600; letter-spacing: .2px; paint-order: stroke; stroke: #0c0a08; stroke-opacity: .88; stroke-linejoin: round; pointer-events: none; }
+.mzc-roomlabel.is-pic { fill: #fff; }
+
+/* LAB-FLOORPLAN: a room's picture rests muted; the story's room, the
+   selected room and a hovered room show it as it is. Saturation only -
+   never dimmed, never tinted. Outdoor pins stay full colour. Full colour
+   is saturate(1), never filter:none - one rendering path keeps the label
+   text from re-rasterizing (and shifting) when the value changes. */
+.mz-map, .mz-mapwin { --mzc-room-sat: .3; }
+.mzc-roomimg { filter: saturate(var(--mzc-room-sat)); transition: filter var(--mz-dur) var(--mz-ease); }
+.mzc-roomimg.is-full, .mzc-roomimg.is-hot { filter: saturate(1); }
+#mz-root[data-mz-motion="reduced"] .mzc-roomimg { transition: none; }
+@media (prefers-reduced-motion: reduce) { .mzc-roomimg { transition: none; } }
+.mzc-roomdot { fill: var(--mzc-land-2); stroke: color-mix(in srgb, var(--mz-text) 38%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.mzc-roomhit { cursor: pointer; }
+.mzc-roomhit:hover { stroke: var(--mz-accent); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.mzc-pin.is-room.is-sel .mzc-roomhit { stroke: var(--mz-text); stroke-width: 2.6px; }
+.mzc-roomnow { fill: none; stroke: var(--mz-accent); stroke-width: 3px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.mz-map-lotrow { display: flex; align-items: center; gap: 8px; }
+.mz-map-lotlabel { font-size: 11px; color: var(--mzc-name); white-space: nowrap; }
+.mz-map-lotlabel i { font-style: normal; opacity: .72; }
+.mz-map-lotlabel i::before { content: "\00b7 "; }
+.mzc-alignlots rect, .mzc-alignlots circle { fill: none; stroke: #e33; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.mzc-alignlots text { fill: #e33; font-size: 10px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; }
 
