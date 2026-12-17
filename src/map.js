@@ -30,6 +30,7 @@ import { recordSrc } from './backgrounds.js';
 import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
 import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
 import { faHtml } from './icons.js';
+import { locationTagValue } from './scene.js';
 import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
 import { mapMiniOn, mapOn, saveSettings, settings } from './settings.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord, weatherFx } from './terrain.js';
@@ -583,7 +584,7 @@ function isOutdoor(node) {
         const found = atlas.nodes[obs.nodeId];
         return found && found.parentId === node.id && obs.locationTag;
     });
-    return !!kinded && kinded.locationTag === 'Outdoor';
+    return !!kinded && locationTagValue(kinded.locationTag) === 'outdoor';
 }
 
 /* LAB-FLOORPLAN: begin lab seam - lots on the chart (see the matching seams
