@@ -1381,16 +1381,16 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
         const inner = subs.filter(s => !s.pin && classOf(s.n.id) === 'indoor' && s.kids.length > 0);
         const outside = subs.filter(s => !s.hub && !rooms.includes(s) && !inner.includes(s));
 
-        // A building with one indoor place and no ground of its own stays an
-        // ordinary node; an inner plate always plates.
-        if (isLot && !outside.length && !inner.length && indoorCount(node) < 2) return null;
+        // A lot with at least one indoor place plates and plans - ONE room is
+        // enough (a lone bedroom is a room, never a node); only a lot with
+        // nothing to draw stays ordinary.
+        if (isLot && !outside.length && !inner.length && indoorCount(node) < 1) return null;
 
         const seed = hashFold(node.fold);
-        const lonePin = isLot && rooms.length === 1 && !inner.length;
 
         // The self-room: a scene that ended at the plate itself draws the
         // plate as a room inside its own plate.
-        const selfRoom = !isLot && !lonePin && ownOf.includes(node.id)
+        const selfRoom = !isLot && ownOf.includes(node.id)
             ? { n: node, r: PIN_R, pin: true, hub: true, selfRoom: true, kids: [] }
             : null;
         if (selfRoom) subs.push(selfRoom);   // a kid like any other (keyed hub:<id>)
@@ -1400,7 +1400,7 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
         let built = null;
         let links = [];
         const planSubs = selfRoom ? [...rooms, selfRoom] : rooms;
-        if (planSubs.length && !lonePin) {
+        if (planSubs.length) {
             const roomIds = new Set(planSubs.map(s => s.n.id));
             const childIds = new Set(subs.map(s => s.n.id));
             childIds.add(node.id);
@@ -1418,9 +1418,6 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
                 sub.y = room.y + room.h / 2;
                 sub.room = room;
             });
-        } else if (lonePin) {
-            rooms[0].x = 0;
-            rooms[0].y = 0;
         }
         const block = built ? built.box : { x0: -1, y0: -1, x1: 1, y1: 1 };
 
@@ -1473,8 +1470,6 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
         const rects = [];
         if (built) {
             for (const room of built.rooms) rects.push({ x: room.x, y: room.y, w: room.w, h: room.h });
-        } else if (lonePin) {
-            rects.push({ x: -PIN_R, y: -PIN_R, w: 2 * PIN_R, h: 2 * PIN_R });
         }
         for (const sub of inner) {
             if (sub.outline) rects.push({ x: sub.x + sub.outline.box.x, y: sub.y + sub.outline.box.y, w: sub.outline.box.w, h: sub.outline.box.h });

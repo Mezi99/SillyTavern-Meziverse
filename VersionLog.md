@@ -1,5 +1,13 @@
 # Meziverse — version log
 
+## 2.17.5 - 2026-12-17
+
+**One room is enough** - the author's third polish batch:
+
+- **A lone bedroom is a room, never a node.** The "two rooms" wall is gone: a resolved lot with ONE indoor place plates and plans it (passed-through rooms keep their small dot, as the rooms rules always said). Only a lot with nothing to draw stays ordinary. Eli's Bedroom draws on Eli's Apartment's plate now.
+- **The initials badges are gone** from the map (who is present in the current scene) - "where was last seen" comes later uncluttered. The rail's "Who has been here" stays.
+- **The hover ring is non-scaling** (`vector-effect` on the yellow outline - it drew in world units and fattened with the zoom).
+
 ## 2.17.4 - 2026-12-17
 
 **The lab graduates to a map mode** - the author's verdict after the test batches. Seven polish fixes before inclusion:

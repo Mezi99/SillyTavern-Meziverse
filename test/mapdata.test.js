@@ -1186,16 +1186,18 @@ test('lots: every plate hugs its own rooms - and nothing else', () => {
     }
 });
 
-test('lots: one room with no ground stays ordinary; ground earns a plate', () => {
+test('lots: one room is enough - a lone bedroom plates and plans', () => {
     const cabin = buildAtlas(lotObs(
         { chain: ['Land', 'Town', 'Cabin', 'Room'], tag: 'Indoor', lot: 'Cabin' },
     ));
     const cabinOut = layLots(cabin).out;
     const cabinItem = cabinOut.items[Object.values(cabin.nodes).find(n => n.name === 'Cabin').id];
-    assert.equal(cabinItem.lot, undefined, 'a one-room cabin stays an ordinary node');
-    assert.equal(cabinItem.plan, undefined);
+    assert.ok(cabinItem.lot && cabinItem.outline, 'the one-room cabin plates');
+    assert.ok(cabinItem.plan && cabinItem.plan.rooms.length === 1, 'and plans its one room');
+    const cabinRoom = cabinItem.kids.find(k => k.n.name === 'Room');
+    assert.ok(cabinRoom.room, 'the bedroom is a room, never a node');
 
-    // one room plus ground: a plate, no plan, the room keeps its pin
+    // one room plus ground: a plate AND a plan
     const shed = buildAtlas(lotObs(
         { chain: ['Land', 'Town', 'Shed', 'Room'], tag: 'Indoor', lot: 'Shed' },
         { chain: ['Land', 'Town', 'Shed', 'Yard'], tag: 'Outdoor', lot: 'Shed' },
@@ -1203,9 +1205,9 @@ test('lots: one room with no ground stays ordinary; ground earns a plate', () =>
     const shedOut = layLots(shed).out;
     const shedItem = shedOut.items[Object.values(shed.nodes).find(n => n.name === 'Shed').id];
     assert.ok(shedItem.lot && shedItem.outline, 'ground earns the shed a plate');
-    assert.equal(shedItem.plan, null, 'fewer than two rooms: no plan');
+    assert.ok(shedItem.plan && shedItem.plan.rooms.length === 1, 'one room still plans');
     const roomSub = shedItem.kids.find(k => k.n.name === 'Room');
-    assert.ok(roomSub.pin && !roomSub.room, 'the single room is its pin');
+    assert.ok(roomSub.room, 'the single room is a room');
 });
 
 test('lots: an outdoor container is the lot\u2019s ground, never a wing', () => {

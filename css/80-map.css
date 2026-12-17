@@ -200,11 +200,10 @@
 .mzc-ping.p2 { animation-delay: 1.3s; }
 @keyframes mzc-ping { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(1.9); } }
 
-.mzc-count circle, .mzc-parked circle, .mzc-people circle { fill: var(--mz-surface-solid); stroke: color-mix(in srgb, var(--mz-text) 36%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.mzc-count text, .mzc-people text { fill: var(--mz-text); font-size: 8.5px; font-weight: 600; }
+.mzc-count circle, .mzc-parked circle { fill: var(--mz-surface-solid); stroke: color-mix(in srgb, var(--mz-text) 36%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mzc-count text { fill: var(--mz-text); font-size: 8.5px; font-weight: 600; }
 .mzc-parked { color: var(--mz-accent); }
-.mzc-people circle { fill: var(--mz-accent); stroke: var(--mz-surface-solid); stroke-width: 1.5px; }
-.mzc-people text { fill: var(--mz-accent-ink); }
+
 .mzc-flagdot circle { fill: var(--mzc-flag); stroke: var(--mz-surface-solid); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .mzc-flagdot text { fill: var(--mz-accent-ink); font-size: 9px; font-weight: 700; }
 .mzc-pin.is-quiet .mzc-count, .mzc-pin.is-quiet .mzc-flagdot { display: none; }
@@ -496,7 +495,7 @@
 @media (prefers-reduced-motion: reduce) { .mzc-roomimg { transition: none; } }
 .mzc-roomdot { fill: var(--mzc-land-2); stroke: color-mix(in srgb, var(--mz-text) 38%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .mzc-roomhit { cursor: pointer; }
-.mzc-roomhit:hover { stroke: var(--mz-accent); stroke-width: 2px; }
+.mzc-roomhit:hover { stroke: var(--mz-accent); stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .mzc-pin.is-room.is-sel .mzc-roomhit { stroke: var(--mz-text); stroke-width: 2.6px; }
 .mzc-roomnow { fill: none; stroke: var(--mz-accent); stroke-width: 3px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mz-map-lotrow { display: flex; align-items: center; gap: 8px; }
