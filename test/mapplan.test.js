@@ -212,6 +212,10 @@ test('room tone comes from the name - cool service, stone passages, warm living 
     assert.equal(roomSize('Living Room', 'm').tone, 'warm');
     assert.equal(roomSize("Jin's Bedroom", 'm').tone, 'warm');
     assert.equal(roomSize('Private Study', 'm').tone, 'warm');
+    const built = planLayout([{ id: 'k', name: 'Kitchen' }, { id: 'h', name: 'Main hallway' }, { id: 'l', name: 'Living Room' }], [['k', 'h'], ['h', 'l']], 'm');
+    assert.deepEqual(Object.fromEntries(built.rooms.map(r => [r.name, r.tone])),
+        { Kitchen: 'cool', 'Main hallway': 'stone', 'Living Room': 'warm' },
+        'the layout carries the tone through to the render');
 });
 
 test('fitLabel: every name fits its room - two lines at most, or an ellipsis (4.2)', () => {

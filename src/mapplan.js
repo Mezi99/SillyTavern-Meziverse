@@ -339,6 +339,7 @@ export function planLayout(roomsInFirstSeenOrder, walkedPairs, seed) {
             name: room.name,
             cls: room.cls,
             open: room.open,
+            tone: room.tone,
             gx: room.x,
             gy: room.y,
             gw: room.w,
