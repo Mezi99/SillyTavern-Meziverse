@@ -227,12 +227,6 @@ const WIN_HTML = `
                 <button type="button" aria-pressed="false" data-mz-map-plan="0">Plan: Off</button>
                 <button type="button" aria-pressed="false" data-mz-map-plan="1">Plan: On</button>
             </div>
-            <!-- LAB-FLOORPLAN: how a room's picture sits on its floor -->
-            <div class="mz-map-seg" role="group" aria-label="Room pictures">
-                <button type="button" aria-pressed="false" data-mz-map-plan-style="fill">Rooms: Fill</button>
-                <button type="button" aria-pressed="false" data-mz-map-plan-style="window">Rooms: Window</button>
-                <button type="button" aria-pressed="false" data-mz-map-plan-style="palette">Rooms: Palette</button>
-            </div>
             <div class="mz-map-seg">
                 <button type="button" aria-pressed="true" data-mz-map-layer="trails">${svg('m-route')}Journeys</button>
                 <button type="button" aria-pressed="true" data-mz-map-layer="flags">Flags</button>
@@ -601,30 +595,6 @@ function isOutdoor(node) {
 const LOT_GLYPHS = `<symbol id="mz-lotdoor" viewBox="-1.35 -1.2 2.7 2.4"><path d="M-.8 1V-.15A.8 .8 0 0 1 .8 -.15V1M-1.25 1H1.25"/></symbol>
 <symbol id="mz-lotsite" viewBox="-1.15 -1.15 2.3 2.3"><circle r=".72"/><circle r=".14"/><path d="M0 -1.05V-.8M0 .8V1.05M-1.05 0H-.8M.8 0H1.05"/></symbol>`;
 
-/* Palette colours per picture (the fill style without a photo in the room):
-   the picture's overall average for the top band, its lower 28% for the
-   floor - sampled once, cached forever, redrawn when the first sample
-   lands. */
-const planPalettes = new Map();
-let paletteTimer = 0;
-function paletteOf(src) {
-    if (!src) return null;
-    if (planPalettes.has(src)) return planPalettes.get(src);
-    planPalettes.set(src, null);
-    samplePicture(src).then(pixels => {
-        if (!pixels.length) return;
-        const low = pixels.slice(Math.floor(pixels.length * 0.72));
-        const mean = list => {
-            const sum = list.reduce((acc, [r, g, b]) => [acc[0] + r, acc[1] + g, acc[2] + b], [0, 0, 0]);
-            return sum.map(v => Math.round(v / Math.max(1, list.length)));
-        };
-        planPalettes.set(src, { band: mean(pixels), floor: mean(low.length ? low : pixels) });
-        clearTimeout(paletteTimer);
-        paletteTimer = setTimeout(() => renderWin(), 250);
-    });
-    return null;
-}
-
 /* The lot ground's tiles (7.2): vector Voronoi stones - crisp at every zoom
    (the bitmap tiles stair-stepped into big square pixels once the world
    scaled up) and cheap (a few hundred path segments, not 60M hypot calls).
@@ -724,7 +694,6 @@ const LOT_TILES = () => {
  */
 function lotGroupsSvg(lay, ctx) {
     const { mini, sel, nowItem, flagged, clipR } = ctx;
-    const style = settings().mapPlanLook === 'window' ? 'window' : settings().mapPlanLook === 'palette' ? 'palette' : 'fill';
 
     /* one plan's furniture, in the owning item's own frame */
     const planParts = item => {
@@ -740,25 +709,19 @@ function lotGroupsSvg(lay, ctx) {
             // or the code-drawn stone (the same language a passed-through
             // room speaks until a response stops there)
             floors.push(`<rect class="mzc-roomfloor" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
-            const node = lay.items[room.id] ? lay.items[room.id].n : null;
+            const roomItem = lay.items[room.id] || null;
+            const node = roomItem ? roomItem.n : null;
             const img = node && node.stops > 0 ? thumbOf(node) : '';
             const tone = `tone-${room.tone || 'warm'}`;
-            if (img && style === 'fill') {
+            if (img) {
+                // the picture fills the room's floor edge to edge - the ONE
+                // picture path per room (the later diorama wraps the same
+                // thumbnail onto the room's walls). Muted at rest, full
+                // colour for the story's room and the selected room (the
+                // exact tests the room's pin uses - they can never disagree)
                 const id = `mz-r${room.id}`;
-                fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
-            } else if (img && style === 'window') {
-                // the code-drawn floor (the room's tone) with the picture
-                // inset as a framed window
-                const id = `mz-r${room.id}`;
-                const m = Math.min(room.w, room.h) * 0.14;
-                fills.push(`<rect class="mzc-roomfloor is-plain ${tone}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
-            } else if (img && style === 'palette') {
-                const pal = paletteOf(img);
-                if (pal) {
-                    fills.push(`<rect class="mzc-roomfloor is-palette" style="--mzc-pic:rgb(${pal.floor.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><rect class="mzc-roomband" style="--mzc-band:rgb(${pal.band.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h * 0.08)}"/>`);
-                } else {
-                    fills.push(`<rect class="mzc-roomfloor is-plain ${tone}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
-                }
+                const live = nowItem === roomItem || sel === node.id;
+                fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image class="mzc-roomimg${live ? ' is-full' : ''}" data-room="${esc(node.key)}" href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
             } else {
                 // a room with no picture (or only passed through) draws the
                 // code-drawn floor in the room's own tone
@@ -832,36 +795,23 @@ function lotGroupsSvg(lay, ctx) {
     };
 
     /* the room's label (4.2): a FITTED halo text on the picture or the
-       floor - the dark pill is gone, it was the main thing hiding the
-       pictures. One line at 8px, else smaller, else two lines, else an
-       ellipsis (the full name lives in the room's title and detail card).
-       The one chip that survives is the selected/now room's: an accent pill
-       with the full name. Coordinates are the room's centred frame. */
-    const roomLabel = (room, node, picture, hot, light) => {
+       floor - no pill, no spotlight: the current room reads like every
+       other room in text, and its picture's full colour marks it. One line
+       at 8px, else smaller, else two lines, else an ellipsis (the full name
+       lives in the room's title and detail card). */
+    const roomLabel = (room, node, picture) => {
         if (!node) return '';
         const hy = room.h / 2;
-        if (hot) {
-            const name = node.name;
-            const cw = name.length * 5.2 + 12;
-            return `<g transform="translate(0 ${f1(hy - 12)})"><g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="-8.5" width="${f1(cw)}" height="17" rx="8.5"/><text y="3.2" text-anchor="middle">${esc(name)}</text></g></g>`;
-        }
         const fit = fitLabel(node.name, room.w, room.h);
         const size = fit.size;
-        const cls = style === 'palette' ? (light ? ' is-light' : '') : (picture ? ' is-pic' : '');
-        // a picture room puts the label at the bottom edge (m + 3 up in the
-        // window style, the picture inset by m), growing upward for two
-        // lines; a bare floor centres it
+        const cls = picture ? ' is-pic' : '';
+        // a picture room puts the label at the bottom edge, growing upward
+        // for two lines; a bare floor centres it
         const dy = size * 1.15;
-        const inset = style === 'window' ? Math.min(room.w, room.h) * 0.14 : 0;
         const first = picture
-            ? hy - inset - 3 - (fit.lines.length - 1) * dy
+            ? hy - 3 - (fit.lines.length - 1) * dy
             : -(fit.lines.length - 1) * dy / 2 + size * 0.35;
         return `<text class="mzc-roomlabel${cls}" y="${f1(first)}" text-anchor="middle" font-size="${f1(size)}" stroke-width="${f1(size * 0.34)}">${fit.lines.map((line, i) => `<tspan x="0"${i ? ` dy="${f1(dy)}"` : ''}>${esc(line)}</tspan>`).join('')}</text>`;
-    };
-    /* a palette floor decides its own label colour */
-    const labelLight = img => {
-        const pal = style === 'palette' ? paletteOf(img) : null;
-        return !!pal && (0.2126 * pal.floor[0] + 0.7152 * pal.floor[1] + 0.0722 * pal.floor[2]) >= 140;
     };
 
     /* the room's live furniture (7.5): hit area, now-ring, badges, and the
@@ -884,7 +834,7 @@ function lotGroupsSvg(lay, ctx) {
         ${!stopped ? `<circle class="mzc-roomdot" r="10"/>` : ''}
         ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
         ${people.length && !mini ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
-        ${!mini || isNow ? roomLabel(room, node, !!img, isSel || isNow, labelLight(img)) : ''}
+        ${!mini || isNow ? roomLabel(room, node, !!img) : ''}
         <title>${esc(node.name)}</title></g>`;
     };
 
@@ -1645,10 +1595,6 @@ function syncLookChips() {
     win.querySelectorAll('[data-mz-map-plan]').forEach(button => {
         button.setAttribute('aria-pressed', String((button.dataset.mzMapPlan === '1') === planOn));
     });
-    const planStyle = settings().mapPlanLook === 'window' ? 'window' : settings().mapPlanLook === 'palette' ? 'palette' : 'fill';
-    win.querySelectorAll('[data-mz-map-plan-style]').forEach(button => {
-        button.setAttribute('aria-pressed', String(button.dataset.mzMapPlanStyle === planStyle));
-    });
 }
 
 function renderWin() {
@@ -2333,6 +2279,25 @@ function bindChart() {
         image.addEventListener('error', () => image.remove());
     });
 
+    /* LAB-FLOORPLAN: hovering a room's pin brings its picture to full
+       colour (2.3) - one delegated class toggle, no re-render. The fills
+       layer is pointer-events none, so the pin above the picture names it.
+       Touch screens have no hover: now and selected carry there. */
+    if (!matchMedia('(hover: none)').matches) {
+        let hot = null;
+        const setHot = key => {
+            if (hot === key) return;
+            if (hot) chart.querySelector(`.mzc-roomimg[data-room="${CSS.escape(hot)}"]`)?.classList.remove('is-hot');
+            hot = key;
+            if (hot) chart.querySelector(`.mzc-roomimg[data-room="${CSS.escape(hot)}"]`)?.classList.add('is-hot');
+        };
+        chart.addEventListener('pointerover', event => {
+            const pin = event.target.closest ? event.target.closest('.mzc-pin.is-room') : null;
+            setHot(pin ? pin.dataset.node : null);
+        });
+        chart.addEventListener('pointerleave', () => setHot(null));
+    }
+
     chart.addEventListener('pointerdown', event => {
         if (event.button > 0) return;
         glideCancel();
@@ -2764,12 +2729,6 @@ function wireWin() {
             // LAB-FLOORPLAN: the lab's A/B toggle - the layout cache key
             // reads the flag, so ensure() re-lays the chart either way.
             settings().mapPlan = button.dataset.mzMapPlan === '1';
-            saveSettings();
-            ensure();
-            renderWin();
-        } else if (button.dataset.mzMapPlanStyle !== undefined) {
-            // LAB-FLOORPLAN: how a room's picture sits on its floor
-            settings().mapPlanLook = button.dataset.mzMapPlanStyle;
             saveSettings();
             ensure();
             renderWin();

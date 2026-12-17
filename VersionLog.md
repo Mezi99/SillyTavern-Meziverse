@@ -1,5 +1,13 @@
 # Meziverse — version log
 
+## 2.17.3 - 2026-12-17
+
+**One room fill, muted at rest** (the designer's second note). Two small changes inside the seam:
+
+- **Fill is the only look.** Window and Palette are deleted outright - chips, setting, branches, `paletteOf`, CSS. A picture room's picture fills its floor rectangle edge to edge, the ONE picture path per room (the later isometric diorama wraps the same thumbnail onto the room's walls). Stale `mapPlanStyle`/`mapPlanLook` values are dropped from stored settings.
+- **Pictures rest muted.** A room's picture is drawn at reduced saturation only (`--mzc-room-sat`, 0.6 - never dimmed, never tinted) and returns to the unmodified original for the room the story is in, the selected room, and a hovered room (a short fade; instant under reduced motion; no hover emulation on touch - now and selected carry there). Ten full-colour photos no longer read as a collage: the walls, doors and plan carry, and the current room is the focal point. Outdoor pins stay full colour always.
+- **No pill.** The current room's label is the same fitted text as every room's - its picture's full colour marks it (the accent chip is gone).
+
 ## 2.17.2 - 2026-12-17
 
 **The polish round: labels, ground tiles, colours** - the designer's review of the floor-plan lab (FLOORPLAN_POLISH, against her reference mock). No layout, placement or lot-resolution changes; still off by default, still excisable at the `LAB-FLOORPLAN` seams.

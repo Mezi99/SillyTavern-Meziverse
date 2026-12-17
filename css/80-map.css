@@ -189,10 +189,10 @@
 .mzc-pin-label { fill: var(--mz-text); font-size: 9px; font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.2px; stroke-linejoin: round; stroke-opacity: .85; }
 /* LAB-FLOORPLAN: a room's label and chip gate on the zoom like a pin's -
    one type system, indoor and outdoor alike */
-.mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip), .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip) { opacity: 0; transition: opacity var(--mz-dur) var(--mz-ease); }
-.mzc[data-zoom="2"] .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip), .mzc[data-zoom="2"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip),
-.mzc-pin:hover :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip), .mzc-pin.is-sel :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip), .mzc-pin.is-now :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip),
-.mzc[data-zoom="1"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip), .mzc[data-zoom="1"] .mzc-pin.lv1 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip) { opacity: 1; }
+.mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel) { opacity: 0; transition: opacity var(--mz-dur) var(--mz-ease); }
+.mzc[data-zoom="2"] .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc[data-zoom="2"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel),
+.mzc-pin:hover :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.is-sel :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.is-now :is(.mzc-pin-label, .mzc-roomlabel),
+.mzc[data-zoom="1"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel), .mzc[data-zoom="1"] .mzc-pin.lv1 :is(.mzc-pin-label, .mzc-roomlabel) { opacity: 1; }
 .mzc[data-zoom="0"] .mzc-name-plot { opacity: 0; }
 .mzc-pin:hover .mzc-name-plot, .mzc-pin.is-sel .mzc-name-plot, .mzc-pin.is-now .mzc-name-plot { opacity: 1; }
 
@@ -468,23 +468,26 @@
 .mzc-roomfloor.is-plain.tone-cool { fill: url(#mz-f-cool); }
 .mzc-roomfloor.is-plain.tone-stone { fill: url(#mz-f-stone); }
 .mzc-roomfloor.is-plain { fill: url(#mz-f-warm); }
-.mzc-roomfloor.is-palette { fill: color-mix(in srgb, var(--mzc-pic, var(--mzc-land)) 78%, var(--mzc-land)); }
-.mzc-roomband { fill: var(--mzc-band, var(--mzc-land-3)); pointer-events: none; }
-.mzc-windowframe { fill: none; stroke: color-mix(in srgb, var(--mz-surface-solid) 92%, transparent); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mzc-wall { fill: none; stroke: color-mix(in srgb, var(--mz-text) 82%, transparent); stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mzc-door-under { fill: none; stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-width: 2.6px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mzc-door-over { fill: none; stroke: color-mix(in srgb, var(--mz-surface-solid) 92%, transparent); stroke-width: 1px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mzc-plantrail { fill: none; stroke: var(--mzc-trail); stroke-opacity: .55; stroke-width: 1.6px; stroke-dasharray: 2 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 
 /* the room's fitted label (4.2): halo text on the picture or the floor -
-   no pill (it was the main thing hiding the pictures). Size rides inline
-   (the fit); the one chip that survives is the selected/now room's. */
-.mzc-roomchip rect { fill: var(--mz-accent); }
-.mzc-roomchip text { fill: var(--mz-accent-ink); font-size: 9px; font-weight: 600; letter-spacing: .5px; }
-.mzc-roomchip, .mzc-roomlabel { pointer-events: none; }
-.mzc-roomlabel { fill: #f1ebdd; font-weight: 600; letter-spacing: .2px; paint-order: stroke; stroke: #0c0a08; stroke-opacity: .88; stroke-linejoin: round; }
+   no pill, no spotlight: the current room reads like every other room in
+   text, and its picture's full colour marks it. Size rides inline (the
+   fit). */
+.mzc-roomlabel { fill: #f1ebdd; font-weight: 600; letter-spacing: .2px; paint-order: stroke; stroke: #0c0a08; stroke-opacity: .88; stroke-linejoin: round; pointer-events: none; }
 .mzc-roomlabel.is-pic { fill: #fff; }
-.mzc-roomlabel.is-light { fill: color-mix(in srgb, var(--mz-surface-solid) 88%, white); stroke: var(--mz-text); stroke-opacity: .35; }
+
+/* LAB-FLOORPLAN: a room's picture rests muted; the story's room, the
+   selected room and a hovered room show it as it is. Saturation only -
+   never dimmed, never tinted. Outdoor pins stay full colour. */
+.mz-map, .mz-mapwin { --mzc-room-sat: .6; }
+.mzc-roomimg { filter: saturate(var(--mzc-room-sat)); transition: filter var(--mz-dur) var(--mz-ease); }
+.mzc-roomimg.is-full, .mzc-roomimg.is-hot { filter: none; }
+#mz-root[data-mz-motion="reduced"] .mzc-roomimg { transition: none; }
+@media (prefers-reduced-motion: reduce) { .mzc-roomimg { transition: none; } }
 .mzc-roomdot { fill: var(--mzc-land-2); stroke: color-mix(in srgb, var(--mz-text) 38%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .mzc-roomhit { cursor: pointer; }
 .mzc-roomhit:hover { stroke: var(--mz-accent); stroke-width: 2px; }

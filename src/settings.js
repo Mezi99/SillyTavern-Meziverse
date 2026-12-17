@@ -166,12 +166,6 @@ const DEFAULTS = {
     // LAB-FLOORPLAN: indoor places drawn as floor plans instead of pins in
     // a blob. The lab's toggle - off draws today's map byte for byte.
     mapPlan: false,
-    // How a plan's rooms are filled: 'window' (the code-drawn floor with
-    // the picture inset as a framed window), 'fill' (the room's picture
-    // fills the floor) or 'palette' (a floor tinted from the picture).
-    // The lab renamed this key from mapPlanStyle: a stored old default
-    // ('fill') must not shadow the window look the lab chose.
-    mapPlanLook: 'window',
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,
@@ -267,9 +261,10 @@ export function settings() {
         store.meziverse.portraitSize = '768x1280';
     }
 
-    // The lab's window default: the old key's stored 'fill' would shadow
-    // it, so the key is renamed - the stale one goes.
+    // The lab's room-style keys are gone (one look now: the picture fills
+    // the room) - stale stored values go with them.
     delete store.meziverse.mapPlanStyle;
+    delete store.meziverse.mapPlanLook;
 
     return store.meziverse;
 }
