@@ -1,5 +1,15 @@
 # Meziverse — version log
 
+## 2.17.6 - 2026-12-17
+
+**Journeys speak `transportMedium`** - the map's mode comes from the tag, never from a name:
+
+- **The `transportMedium` field is parsed** (the scene tag's new conditional field, `En Route` scenes only): `transportMediumValue()` normalises to the tag contract's twelve values and folds near-misses in code (taxi->Car, subway->Train, ferry->Ship, dragon->Plane, ...), so a sloppy LLM still lands right. An unrecognised-but-present value reads `Other`; an absent one stays absent.
+- **Name guessing is deleted** (`emira` in the car regex is gone - the example never belonged in code). `travelMode` now maps the medium to the road grammar: walk/bike/car/truck/bus/train/plane/spaceship/carriage/ship/animal/other -> glyphs and labels. No medium, no claim: the generic route glyph, including old chats.
+- **Three new glyphs**: `walk` (on foot), `bike`, `animal` (mounted).
+- **The right rail's pill speaks the medium** ("On foot", "By train") instead of "moves"; the journey rows, the trail-head disc and the parked badge read the same table.
+- Per-medium trail styles (dashed road, dotted footpath) are the next journeys step.
+
 ## 2.17.5 - 2026-12-17
 
 **THE FLOOR-PLAN LAB IS APPROVED - it ships as the map's Floorplan mode.** Four test batches against real chats settled it (v2.17.0-v2.17.5): lots draw as content-hugging plates whose picture rooms tell two houses with the same rooms apart; the names are a hierarchy again (the site as written, the inner lot small-caps in the accent, fitted room labels that never spill their room); the ground and floors are vector stone in skin-aware tones; the plan draws whole at every zoom, the node map's rules; pictures rest muted and mark the story's room in full colour; and the map is a view - the rail shows "Part of: <lot>" and corrections belong to the scenes. The **Node | Floorplan** switch is the map's mode now (a diorama joins in the next upgrade). Wrapped to `main`: `mapPlan` off still draws the classic node map byte for byte (the frozen test stays), and the `LAB-FLOORPLAN` seams are marked approved - they document the feature's boundaries now.

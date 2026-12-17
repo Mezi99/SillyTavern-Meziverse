@@ -32,6 +32,10 @@ const obs = (...chains) => chains.map((chain, i) => ({
     present: [],
 }));
 
+// one observation carrying the tag's transportMedium - the only way a
+// journey earns a mode
+const ride = (chain, transportMedium) => ({ ...obs(chain)[0], transportMedium });
+
 const foldsOf = atlas => Object.values(atlas.nodes).map(node => node.fold);
 const byFold = (atlas, fold) => Object.values(atlas.nodes).filter(node => node.fold === fold);
 
@@ -486,11 +490,11 @@ test('a passed place promotes the moment a response ends there', () => {
 });
 
 test('legs: a trip by vehicle segments through the levels it crossed', () => {
-    const atlas = buildAtlas(obs(
-        ['USA', 'New York City', 'Local Cafe'],
-        ['USA', 'New York City', 'En Route', 'Jin\u2019s Lotus Emira'],
-        ['USA', 'New York City', 'Pier 9'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['USA', 'New York City', 'Local Cafe']),
+        ride(['USA', 'New York City', 'En Route', 'Jin\u2019s Lotus Emira'], 'car'),
+        ...obs(['USA', 'New York City', 'Pier 9']),
+    ]);
     const d = deriveLegs(atlas);
 
     assert.equal(d.legs.length, 2);
@@ -498,7 +502,7 @@ test('legs: a trip by vehicle segments through the levels it crossed', () => {
     assert.deepEqual(
         [atlas.nodes[out.dir[0]].name, atlas.nodes[out.dir[1]].name],
         ['Local Cafe', 'New York City']);
-    assert.equal(out.mode.glyph, 'car', 'the car made this segment');
+    assert.equal(out.mode.glyph, 'car', 'the tagged car made this segment');
     assert.deepEqual(
         [atlas.nodes[back.dir[0]].name, atlas.nodes[back.dir[1]].name],
         ['New York City', 'Pier 9']);
@@ -508,11 +512,11 @@ test('legs: a trip by vehicle segments through the levels it crossed', () => {
 });
 
 test('legs: a flight changing country segments through the levels it crossed', () => {
-    const atlas = buildAtlas(obs(
-        ['Japan', 'Kyoto', 'Temple'],
-        ['Japan', 'En Route', 'Sky Chariot'],
-        ['USA', 'New York City', 'Hotel'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['Japan', 'Kyoto', 'Temple']),
+        ride(['Japan', 'En Route', 'Sky Chariot'], 'plane'),
+        ...obs(['USA', 'New York City', 'Hotel']),
+    ]);
     const d = deriveLegs(atlas);
 
     assert.equal(d.legs.length, 2);
@@ -535,17 +539,17 @@ test('legs: a teleport with no vehicle gives a leg with no mode', () => {
 });
 
 test('legs: a story ending in transit draws an open stub from the last place', () => {
-    const atlas = buildAtlas(obs(
-        ['Local Cafe'],
-        ['En Route', 'Night Ferry'],
-        ['En Route'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['Local Cafe']),
+        ride(['En Route', 'Night Ferry'], 'ship'),
+        ...obs(['En Route']),
+    ]);
     const d = deriveLegs(atlas);
 
     assert.equal(d.inTransit, true);
     assert.equal(d.legs.length, 0);
     assert.equal(atlas.nodes[d.fromId].name, 'Local Cafe');
-    assert.equal(d.transitMode.glyph, 'boat');
+    assert.equal(d.transitMode.glyph, 'boat', 'the tag said Ship');
 });
 
 test('legs: repeated trips raise the count, never new legs', () => {
@@ -597,12 +601,40 @@ test('legs: who was where rides the located scenes', () => {
     assert.deepEqual(d.present[docks], { Jin: 1 });
 });
 
-test('travelMode reads the vehicle, and the unknown rides the generic route', () => {
-    assert.equal(travelMode('Jin\u2019s Lotus Emira').glyph, 'car');
-    assert.equal(travelMode('Night Ferry').glyph, 'boat');
-    assert.equal(travelMode('Sky Chariot').glyph, 'plane');
-    assert.equal(travelMode('The Nightjar').glyph, 'route');
+test('travelMode speaks the tag medium only - a name is never parsed', () => {
+    assert.equal(travelMode('walk').glyph, 'walk');
+    assert.equal(travelMode('walk').label, 'on foot');
+    assert.equal(travelMode('spaceship').glyph, 'rocket');
+    assert.equal(travelMode('ship').glyph, 'boat');
+    assert.equal(travelMode('animal').label, 'mounted');
+    // the classic example is a NAME, and names are display only: no medium,
+    // no claim - the generic route glyph
+    assert.equal(travelMode('Jin\u2019s Lotus Emira').glyph, 'route');
+    assert.equal(travelMode('').glyph, 'route');
     assert.equal(travelMode('').label, 'on the way');
+});
+
+test("a journey's mode is the tag's transportMedium - the name decides nothing", () => {
+    const ride = (chain, transportMedium) => ({ ...obs(chain)[0], transportMedium });
+    const atlas = buildAtlas([
+        ride(['Garage', 'En Route', 'Starship Nightjar'], 'walk'),
+        ride(['Docks', 'En Route', 'Starship Nightjar'], 'walk'),
+    ]);
+    const leg = deriveLegs(atlas).legs.find(item => item.mode);
+    assert.ok(leg, 'the ride closes a leg');
+    assert.equal(leg.mode.glyph, 'walk', 'the tag says Walk, so it is a walk - the ship-like name never speaks');
+    const ship = Object.values(atlas.nodes).find(node => node.fold === 'starship nightjar');
+    assert.equal(ship.medium, 'walk', 'the vehicle remembers its tag medium');
+});
+
+test('an untagged ride keeps the generic route (old chats, no name guessing)', () => {
+    const atlas = buildAtlas([
+        ...obs(['Garage', 'En Route', 'The Nightjar']),
+        ...obs(['Docks', 'En Route', 'The Nightjar']),
+    ]);
+    const leg = deriveLegs(atlas).legs.find(item => item.mode);
+    assert.ok(leg, 'the ride still closes a leg');
+    assert.equal(leg.mode.glyph, 'route', 'no medium, no claim');
 });
 
 test('stoodPlaces: a land node draws for its own tags - the road never stands', () => {
@@ -783,13 +815,13 @@ test('a saved same-place verdict silences its pair for good', () => {
 });
 
 test('the trail: the journey segments through every level the ship crossed', () => {
-    const atlas = buildAtlas(obs(
-        ['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'Transit Hub', 'Landing Pad'],
-        ['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'En Route', 'CV-7742 Shuttle'],
-        ['Corporate Space', 'En Route', 'CV-7742 Shuttle', 'Cockpit'],
-        ['Corporate Space', 'Kessel Drift', 'En Route', 'CV-7742 Shuttle', 'Bunk Room'],
-        ['Corporate Space', 'Kessel Drift', 'Kessel\u2019s Rest Station', 'Docking Bay 7'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'Transit Hub', 'Landing Pad']),
+        ride(['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'En Route', 'CV-7742 Shuttle'], 'spaceship'),
+        ride(['Corporate Space', 'En Route', 'CV-7742 Shuttle', 'Cockpit'], 'spaceship'),
+        ride(['Corporate Space', 'Kessel Drift', 'En Route', 'CV-7742 Shuttle', 'Bunk Room'], 'spaceship'),
+        ...obs(['Corporate Space', 'Kessel Drift', 'Kessel\u2019s Rest Station', 'Docking Bay 7']),
+    ]);
     const d = deriveLegs(atlas);
     const name = id => atlas.nodes[id].name;
 

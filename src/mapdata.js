@@ -221,7 +221,7 @@ export function sourceOf(message) {
  *
  * @param {object[]} messages SillyTavern's chat array
  * @param {{persona?: string}} [options]
- * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, locationTag:string, lot:string, present:string[], last:boolean}>}
+ * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, locationTag:string, lot:string, transportMedium:string, present:string[], last:boolean}>}
  */
 export function extractObservations(messages, { persona = '' } = {}) {
     const list = Array.isArray(messages) ? messages : [];
@@ -243,6 +243,7 @@ export function extractObservations(messages, { persona = '' } = {}) {
                 weather: scene.weather || '',
                 locationTag: scene.locationTag || '',
                 lot: scene.lot || '',
+                transportMedium: scene.transportMedium || '',
                 present: scene.present || [],
                 last: false,
             });
@@ -293,6 +294,7 @@ export function extractStampObservations(messages, records = {}) {
             weather: '',
             locationTag: '',
             lot: '',
+            transportMedium: '',
             present: [],
             last: true,
         });
@@ -350,7 +352,7 @@ export function isTransientFold(fold) {
  * the bg watcher draws for), and each node counts `stops`, the responses
  * that ended at it - the places pictures belong to.
  *
- * @param {Array<{chain:string[], at?:object, date?:string, time?:string, hour?:number|null, weather?:string, locationTag?:string, present?:string[]}>} observations
+ * @param {Array<{chain:string[], at?:object, date?:string, time?:string, hour?:number|null, weather?:string, locationTag?:string, lot?:string, transportMedium?:string, present?:string[]}>} observations
  * @param {{equivalences?: Array<[string, string]>, verdicts?:object}} [options]
  *   `equivalences` are known-same name pairs ("NYC" = "New York City") -
  *   the bg store's alias map and the curator's merges feed this. Raw names or
@@ -498,6 +500,9 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
             if (mobileFolds.has(part.fold)) {
                 const node = getOrCreateMobile(part, entry.obsIndex);
                 touch(node, part, entry.obsIndex);
+                // The tag's transportMedium is the vehicle's mode - the
+                // newest spelling wins. Never read from the name.
+                if (entry.transportMedium) node.medium = entry.transportMedium;
                 if (!node.trajectory.some(stop => stop.obs === entry.obsIndex)) {
                     node.trajectory.push({ obs: entry.obsIndex, positionId: current ? current.id : null, moving: !!entry.moving });
                 }
@@ -661,6 +666,7 @@ function processObservation(entry) {
         weather: entry.weather || '',
         locationTag: entry.locationTag || '',
         lot: typeof entry.lot === 'string' ? entry.lot.trim() : '',
+        transportMedium: typeof entry.transportMedium === 'string' ? entry.transportMedium : '',
         present: Array.isArray(entry.present) ? entry.present : [],
         last: !!entry.last,
     };
@@ -808,30 +814,35 @@ export function stoodPlaces(atlas) {
     return out;
 }
 
-/* How a journey went: the vehicle's name says. Broad-first so a "starship"
-   never classifies as a ship; the curator may set a mode later. */
-const MODES = [
-    [/\b(starship|spaceship|space\s?ship|shuttle|rocket|pod|orbiter|freighter|lander|hovercar|speeder)\b/i, 'rocket', 'by ship'],
-    [/\b(plane|jet|flight|aircraft|helicopter|airship|sky|dirigible|balloon|glider|wyvern|dragon|griffin|hawk)\b/i, 'plane', 'by air'],
-    [/\b(boat|ferry|yacht|vessel|skiff|canoe|barge|galleon|raft|submarine|ship)\b/i, 'boat', 'by water'],
-    [/\b(train|subway|tram|metro|rail|trolley|monorail)\b/i, 'rail', 'by rail'],
-    [/\b(horse|steed|mount|carriage|wagon|cart|caravan|sled|rickshaw|palanquin|chariot)\b/i, 'cart', 'by cart'],
-    [/\b(car|taxi|cab|van|truck|bus|suv|limo|jeep|motorcycle|bike|scooter|emira)\b/i, 'car', 'by road'],
-];
+/* How a journey went: the tag's `transportMedium` says. This is the ONLY
+   source of a mode - a vehicle's NAME is display only and is never parsed
+   (no name guessing, ever). The twelve tag values map to the road grammar's
+   glyphs and labels; '' (an old chat without the field) reads as the generic
+   route. */
+const MEDIUMS = {
+    walk: { glyph: 'walk', label: 'on foot' },
+    bike: { glyph: 'bike', label: 'by bike' },
+    car: { glyph: 'car', label: 'by car' },
+    truck: { glyph: 'car', label: 'by truck' },
+    bus: { glyph: 'car', label: 'by bus' },
+    train: { glyph: 'rail', label: 'by train' },
+    plane: { glyph: 'plane', label: 'by plane' },
+    spaceship: { glyph: 'rocket', label: 'by spaceship' },
+    carriage: { glyph: 'cart', label: 'by carriage' },
+    ship: { glyph: 'boat', label: 'by ship' },
+    animal: { glyph: 'animal', label: 'mounted' },
+    other: { glyph: 'route', label: 'on the way' },
+};
 
 /**
- * How one named vehicle travels - or the generic route glyph for a walk or
- * a name nothing recognises ("the Nightjar" is a ship until the curator says).
+ * How one journey went - from the tag's `transportMedium`, never from any
+ * name. Unknown or absent reads the generic route glyph.
  *
- * @param {string} name the vehicle's name
- * @returns {{glyph:string, label:string, name:string}}
+ * @param {string} medium the normalised `transportMedium` value
+ * @returns {{glyph:string, label:string, medium:string}}
  */
-export function travelMode(name) {
-    const text = String(name ?? '');
-    for (const [pattern, glyph, label] of MODES) {
-        if (pattern.test(text)) return { glyph, label, name: text };
-    }
-    return { glyph: 'route', label: 'on the way', name: text };
+export function travelMode(medium) {
+    return { ...(MEDIUMS[medium] || { glyph: 'route', label: 'on the way' }), medium: medium || '' };
 }
 
 /**
@@ -849,7 +860,7 @@ export function travelMode(name) {
  *
  * @param {object} atlas the `buildAtlas` result
  * @returns {{legs:object[], nowId:string|null, inTransit:boolean, transitMode:object|null, fromId:string|null, present:Record<string, Record<string, number>>}}
- *   each leg is `{a, b, key, count, at[], lastObs, order, dir:[from,to], mode:{glyph,label,name}|null, local}`;
+ *   each leg is `{a, b, key, count, at[], lastObs, order, dir:[from,to], mode:{glyph,label,medium}|null, local}`;
  *   `a`/`b` are the first trip's direction, `dir` the latest
  */
 export function deriveLegs(atlas) {
@@ -865,7 +876,7 @@ export function deriveLegs(atlas) {
        it is located for the legs, so the journey segments itself through
        every level the ship sailed. */
     const loc = obs.map(entry => {
-        if (entry.transit) return { transit: true, mode: travelMode('') };
+        if (entry.transit) return { transit: true, mode: travelMode(entry.transportMedium || '') };
 
         const node = nodes[entry.nodeId];
         if (!node) return {};
@@ -875,7 +886,7 @@ export function deriveLegs(atlas) {
         if (aboard) {
             const stop = (aboard.trajectory || []).find(item => item.obs === entry.obsIndex);
             const position = stop && stop.positionId ? nodes[stop.positionId] : null;
-            const mode = travelMode(aboard.name);
+            const mode = travelMode(entry.transportMedium || aboard.medium || '');
             if (position && position.kind !== 'transient') {
                 return stop.moving
                     ? { id: position.id, vehicle: aboard.id, mode, moving: true, own: node.id }
@@ -886,7 +897,7 @@ export function deriveLegs(atlas) {
 
         for (let at = node; at; at = at.parentId ? nodes[at.parentId] : null) {
             if (at.kind === 'transient') {
-                return { transit: true, mode: at === node ? travelMode('') : travelMode(node.name), own: node.id };
+                return { transit: true, mode: travelMode(entry.transportMedium || ''), own: node.id };
             }
         }
         return { id: node.id, own: node.id };

@@ -1163,7 +1163,7 @@ function renderChart(mode) {
             const r = 15;
             const kids = node.children.filter(id => nodes[id].kind !== 'mobile' && nodes[id].kind !== 'transient').length;
             const isNow = !!nowAboard && nowAboard.id === node.id;
-            const glyph = `m-${travelMode(node.name).glyph}`;
+            const glyph = `m-${travelMode(node.medium).glyph}`;
             const spot = nodes[endId] || null;
             /* the map names no vehicles: the icon carries the PLACE it sits
                at (a scene in a car at Residential Street) - and only where
@@ -1384,7 +1384,7 @@ function renderChart(mode) {
         <circle class="mzc-pin-ring" r="${r}"/>
         ${hiddenKids && !mini ? `<g class="mzc-count" transform="translate(${f1(r * 0.78)} ${f1(r * 0.78)})"><circle r="7.5"/><text y="3" text-anchor="middle">${hiddenKids}</text></g>` : ''}
         ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-r * 0.78)} ${f1(-r * 0.78)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
-        ${parked && !mini ? `<g class="mzc-parked" transform="translate(${f1(r * 0.8)} ${f1(-r * 0.8)})"><circle r="8"/>${icon(`m-${travelMode(parked.name).glyph}`, 0, 0, 10)}</g>` : ''}
+        ${parked && !mini ? `<g class="mzc-parked" transform="translate(${f1(r * 0.8)} ${f1(-r * 0.8)})"><circle r="8"/>${icon(`m-${travelMode(parked.medium).glyph}`, 0, 0, 10)}</g>` : ''}
         ${label && !item.hub ? labelSvg(node.name, r + 14, mini ? 16 : 18) : ''}
         <title>${esc(node.name)}</title></g>`);
     });
@@ -1700,7 +1700,7 @@ function renderIndex() {
         const twist = kids.length
             ? `<button class="mz-map-twist${open ? ' is-open' : ''}" type="button" data-mz-map-twist="${esc(node.key)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(node.name)}">${svg('chevdown')}</button>`
             : '<span class="mz-map-twist"></span>';
-        const rowsFor = [`<div class="mz-map-row d0${selectedKey === node.key ? ' is-sel' : ''}${derived.nowId === node.id ? ' is-now' : ''}">${twist}<button class="mz-map-pick" type="button" data-mz-map-pick="${esc(node.key)}">${svg(`m-${travelMode(node.name).glyph}`)}<span>${esc(node.name)}</span></button></div>`];
+        const rowsFor = [`<div class="mz-map-row d0${selectedKey === node.key ? ' is-sel' : ''}${derived.nowId === node.id ? ' is-now' : ''}">${twist}<button class="mz-map-pick" type="button" data-mz-map-pick="${esc(node.key)}">${svg(`m-${travelMode(node.medium).glyph}`)}<span>${esc(node.name)}</span></button></div>`];
         if (open) kids.forEach(kid => walk(kid, 1, rowsFor));
         return rowsFor.join('');
     });
@@ -1772,7 +1772,12 @@ function renderDetail() {
     const mobile = node.kind === 'mobile';
     const path = pathOf(node);
     const stoppedHere = node.stops > 0;
-    const chips = [`<span class="mz-map-chip${mobile ? ' is-accent' : ''}">${mobile ? svg(`m-${travelMode(node.name).glyph}`) : ''}${mobile ? 'moves' : node.kind}</span>`];
+    // the pill speaks the tag's transportMedium ("On foot", "By train") -
+    // never a guess from the vehicle's name; old chats without the field
+    // keep the plain 'moves'
+    const mode = travelMode(node.medium);
+    const modeLabel = node.medium ? `${mode.label[0].toUpperCase()}${mode.label.slice(1)}` : 'moves';
+    const chips = [`<span class="mz-map-chip${mobile ? ' is-accent' : ''}">${mobile ? svg(`m-${mode.glyph}`) : ''}${mobile ? modeLabel : node.kind}</span>`];
     if (!mobile && !stoppedHere) chips.push('<span class="mz-map-chip">Passed through</span>');
     if (!mobile) {
         // the map's own indoor/outdoor verdicts (the classifier's majority),

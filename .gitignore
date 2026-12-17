@@ -8,6 +8,10 @@ AGENTS.md
 # local only: the roadmap scratchpad (parked features, discarded ideas)
 roadmapIdeas.md
 
+# local only: the tag contract mirror (the author's Author's Note; the
+# living authority for scene/speech tag fields as we tune them)
+TAG_RULES.md
+
 # editors and OS noise
 .vscode/
 .idea/

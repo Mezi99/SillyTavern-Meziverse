@@ -207,6 +207,54 @@ export function locationTagValue(value) {
     return '';
 }
 
+/* The transportMedium vocabulary: the twelve the tag contract allows, and
+   the near-misses that fold onto them (a sloppy LLM still lands right).
+   An unrecognised but present value reads 'other' - never guessed from a
+   vehicle's NAME, which is display only. */
+const TRANSPORT_WORDS = [
+    ['walk', ['walk', 'walking', 'foot', 'on foot', 'run', 'running', 'hike', 'hiking', 'sprint', 'crawl', 'swim', 'swimming']],
+    ['bike', ['bike', 'bicycle', 'cycle', 'cycling', 'motorbike', 'motorcycle', 'scooter', 'moped', 'skateboard', 'skates', 'ski', 'skis']],
+    ['car', ['car', 'taxi', 'cab', 'suv', 'limo', 'limousine', 'jeep', 'automobile', 'roadster', 'sedan', 'coupe', 'van', 'rickshaw']],
+    ['truck', ['truck', 'lorry', 'pickup', 'semi', 'rig', 'tractor', 'van truck']],
+    ['bus', ['bus', 'coach', 'tram', 'trolley', 'streetcar', 'shuttle bus']],
+    ['train', ['train', 'rail', 'railway', 'railroad', 'subway', 'metro', 'monorail', 'locomotive', 'tram train', 'underground']],
+    ['plane', ['plane', 'airplane', 'aeroplane', 'jet', 'flight', 'aircraft', 'helicopter', 'chopper', 'airship', 'dirigible', 'balloon', 'glider', 'seaplane', 'dropship', 'wyvern', 'dragon', 'griffin', 'hawk', 'eagle', 'wing']],
+    ['spaceship', ['spaceship', 'space ship', 'spacecraft', 'starship', 'star ship', 'shuttle', 'rocket', 'pod', 'orbiter', 'freighter', 'lander', 'hovercar', 'speeder', 'cruiser', 'destroyer', 'frigate', 'corvette', 'yacht ship']],
+    ['carriage', ['carriage', 'wagon', 'cart', 'caravan', 'sled', 'sleigh', 'palanquin', 'chariot', 'buggy', 'carriage cart']],
+    ['ship', ['ship', 'boat', 'ferry', 'yacht', 'vessel', 'skiff', 'canoe', 'kayak', 'barge', 'galleon', 'raft', 'submarine', 'dinghy', 'sailboat', 'schooner', 'steamboat', 'gondola', 'hovercraft']],
+    ['animal', ['animal', 'horse', 'steed', 'mount', 'camel', 'donkey', 'mule', 'elephant', 'wolf', 'bear', 'stag', 'beast', 'pony', 'mare', 'stallion', 'puma', 'tiger', 'lion', 'griffin mount']],
+];
+
+/**
+ * The scene's transportMedium, normalised: exactly the tag contract's
+ * twelve values ('walk' ... 'other'), '' when the tag carries none. This is
+ * the ONLY way the map reads a journey's mode - never the vehicle's name.
+ *
+ * @param {string} value
+ * @returns {'walk'|'bike'|'car'|'truck'|'bus'|'train'|'plane'|'spaceship'|'carriage'|'ship'|'animal'|'other'|''}
+ */
+export function transportMediumValue(value) {
+    const raw = text(value).trim().toLowerCase().replace(/['"]/g, '');
+    if (!raw) return '';
+
+    for (const [id, words] of TRANSPORT_WORDS) {
+        if (words.includes(raw)) return id;
+    }
+    /* Loose scan: prefer the longest word that fits, so "cargo truck" reads
+       truck, not car. */
+    let best = '';
+    let bestWord = '';
+    for (const [id, words] of TRANSPORT_WORDS) {
+        for (const word of words) {
+            if (raw.includes(word) && word.length > bestWord.length) {
+                best = id;
+                bestWord = word;
+            }
+        }
+    }
+    return best || 'other';
+}
+
 /* The free-text weather's tone words: they scale an effect, never pick one. */
 const INTENSITY_HEAVY = ['heavy', 'downpour', 'pouring', 'torrential', 'intense', 'blizzard', 'howling', 'fierce', 'relentless', 'driving'];
 const INTENSITY_LIGHT = ['light', 'gentle', 'mild', 'faint', 'slight', 'weak', 'drizzle', 'drizzly', 'sparse', 'patchy', 'thin', 'scattered', 'flurry', 'flurries', 'barely', 'soft'];
@@ -796,7 +844,7 @@ function pickAttr(attrs, ...names) {
  *
  * @param {object} tag
  * @param {{persona?: string}} [options]
- * @returns {{date:string, time:string, timeRaw:string, hour:number|null, place:string, placeFull:string, levels:string[], weather:string, weatherTag:string, locationTag:string, lot:string, present:string[], dateRaw:string}}
+ * @returns {{date:string, time:string, timeRaw:string, hour:number|null, place:string, placeFull:string, levels:string[], weather:string, weatherTag:string, locationTag:string, lot:string, transportMedium:string, present:string[], dateRaw:string}}
  */
 export function describeScene(tag, { persona = '' } = {}) {
     const attrs = tag?.attrs || {};
@@ -835,6 +883,9 @@ export function describeScene(tag, { persona = '' } = {}) {
         // LAB-FLOORPLAN: the LLM names the lot (the whole site) for indoor
         // scenes - absent for outdoor scenes and old chats.
         lot: text(pickAttr(attrs, 'lot', 'site')).trim(),
+        // The journey's mode, spelled by the tag (En Route scenes only) -
+        // absent for old chats; never guessed from a vehicle's name.
+        transportMedium: transportMediumValue(pickAttr(attrs, 'transportMedium', 'transport_medium', 'transport-medium', 'transport')),
         present: splitPresent(attrs.present, persona),
     };
 }
