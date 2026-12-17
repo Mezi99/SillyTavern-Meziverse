@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planLayout, planRooms, roomSize, sharedWall, UNIT } from '../src/mapplan.js';
+import { planLayout, planRooms, roomSize, sharedWall, UNIT, fitLabel, LABEL_CHAR, placeLotName } from '../src/mapplan.js';
 
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -200,4 +200,56 @@ test('planLayout: the first room IS the container\u2019s origin, and pixels keep
             'door pixels are finite');
         assert.equal(door.width, door.g.width * UNIT, 'the grid twin matches');
     }
+});
+
+test('room tone comes from the name - cool service, stone passages, warm living (3.2)', () => {
+    assert.equal(roomSize('Kitchen', 'm').tone, 'cool');
+    assert.equal(roomSize('The kitchen hallway', 'm').tone, 'cool', 'COOL is tested first - a kitchen hallway is a kitchen');
+    assert.equal(roomSize('Bath', 'm').tone, 'cool');
+    assert.equal(roomSize('Main hallway', 'm').tone, 'stone');
+    assert.equal(roomSize('East Corridor', 'm').tone, 'stone');
+    assert.equal(roomSize('Lobby', 'm').tone, 'stone');
+    assert.equal(roomSize('Living Room', 'm').tone, 'warm');
+    assert.equal(roomSize("Jin's Bedroom", 'm').tone, 'warm');
+    assert.equal(roomSize('Private Study', 'm').tone, 'warm');
+});
+
+test('fitLabel: every name fits its room - two lines at most, or an ellipsis (4.2)', () => {
+    const names = ['Living Room', "Jin's Bedroom", 'Dining Area', 'Hallway', 'Kitchen', "Apprentices' Dormitory", 'Closet', 'The extraordinarily long gallery of mirrors', 'Bath'];
+    const rooms = [[24, 24], [32, 24], [40, 40], [48, 40], [56, 56], [64, 56], [72, 16], [30, 22]];
+    for (const name of names) {
+        for (const [w, h] of rooms) {
+            const fit = fitLabel(name, w, h);
+            assert.ok(fit.lines.length <= 2, `${name} in ${w}x${h}: at most two lines`);
+            const widest = Math.max(...fit.lines.map(line => line.length * fit.size * LABEL_CHAR));
+            const clipped = fit.lines.some(line => line.endsWith('\u2026'));
+            assert.ok(widest <= w - 4 || clipped, `${name} in ${w}x${h}: fits, or clips with an ellipsis`);
+            if (!clipped) assert.ok(fit.size >= 6.4 - 1e-6, `${name} in ${w}x${h}: never below the minimum`);
+        }
+    }
+    assert.equal(fitLabel('Hallway', 72, 16).lines.length, 1, 'a hallway keeps one line at base size');
+    assert.deepEqual(fitLabel('Dining Area', 40, 40).lines, ['Dining', 'Area'], 'the two-line split reads as words');
+    assert.ok(fitLabel('The extraordinarily long gallery of mirrors', 24, 24).lines[0].endsWith('\u2026'), 'a closet clips');
+});
+
+test('placeLotName: free anchor wins, collisions nudge, a lot name is never dropped (4.3)', () => {
+    const block = { x0: 0, y0: 0, x1: 100, y1: 80 };
+    const site = { name: 'Maison 78', size: 12.5, ls: 0.6, cx: 50, block, inner: false };
+    const free = placeLotName(site, []);
+    assert.equal(free.baseline, block.y0 - 14, 'the site name sits above its block first');
+    assert.deepEqual(placeLotName(site, []), free, 'deterministic');
+
+    const above = { x: -60, y: -17, w: 220, h: 15 };    // the first anchor's box only
+    const second = placeLotName(site, [above]);
+    assert.equal(second.baseline, block.y1 + 17, 'below the block next');
+
+    const below = { x: -60, y: 82, w: 220, h: 40 };    // together: both anchors covered
+    const nudged = placeLotName(site, [above, below]);
+    assert.equal(nudged.baseline, block.y0 - 14 - 6, 'then the first anchor nudged outward in 6px steps');
+
+    const inner = { name: 'CHOI APARTMENT', size: 8.2, ls: 1.3, cx: 50, block, inner: true };
+    assert.equal(placeLotName(inner, []).baseline, block.y1 + 17, 'an inner plate names itself below its block first');
+    const crowd = Array.from({ length: 14 }, (_, k) => ({ x: -60, y: -200 + k * 30, w: 220, h: 26 }));
+    const kept = placeLotName(inner, crowd);
+    assert.ok(Number.isFinite(kept.baseline), 'even a fully crowded plate keeps its name - never dropped');
 });

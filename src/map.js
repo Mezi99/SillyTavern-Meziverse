@@ -28,6 +28,7 @@ import {
 } from './mapdata.js';
 import { recordSrc } from './backgrounds.js';
 import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
+import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
 import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, setLotOverride, terrainStore } from './st.js';
 import { mapMiniOn, mapOn, saveSettings, settings } from './settings.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord, weatherFx } from './terrain.js';
@@ -624,118 +625,97 @@ function paletteOf(src) {
     return null;
 }
 
-/* The lot ground's tiles (7.2): procedural like the approved mock's -
-   cobble stones (a jittered grid's Voronoi, dark mortar edges) and speckled
-   dirt - drawn once per session and cached as data URIs. */
+/* The lot ground's tiles (7.2): vector Voronoi stones - crisp at every zoom
+   (the bitmap tiles stair-stepped into big square pixels once the world
+   scaled up) and cheap (a few hundred path segments, not 60M hypot calls).
+   Pure: same inputs, same tile. */
 const tileRnd = (...key) => hashFold(key.map(String).join('|')) / 4294967296;
-let cobbleTile = '';
-let dirtTile = '';
-let voronoiTile = '';
-function tileOf(kind) {
-    if (kind === 'cobble') {
-        if (cobbleTile) return cobbleTile;
-        const S = 240;
-        const canvas = document.createElement('canvas');
-        canvas.width = S;
-        canvas.height = S;
-        const x = canvas.getContext('2d');
-        const cell = 22;
-        const n = Math.ceil(S / cell);
-        const seeds = [];
-        for (let i = 0; i < n; i += 1) {
-            for (let j = 0; j < n; j += 1) {
-                seeds.push([(i + 0.15 + tileRnd('cx', i, j) * 0.7) * cell, (j + 0.15 + tileRnd('cy', i, j) * 0.7) * cell, i * n + j]);
-            }
+
+/* keep the points with p.n <= c: clip a polygon against one half-plane */
+function clipHalf(poly, nx, ny, c) {
+    const out = [];
+    for (let i = 0; i < poly.length; i += 1) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const da = a[0] * nx + a[1] * ny - c;
+        const db = b[0] * nx + b[1] * ny - c;
+        if (da <= 0) out.push(a);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            const t = da / (da - db);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
         }
-        const img = x.createImageData(S, S);
-        for (let py = 0; py < S; py += 1) {
-            for (let px = 0; px < S; px += 1) {
-                let d1 = 1e9;
-                let d2 = 1e9;
-                let id = 0;
-                for (const [sx, sy, k] of seeds) {
-                    for (const ox of [-S, 0, S]) {
-                        for (const oy of [-S, 0, S]) {
-                            const d = Math.hypot(px - (sx + ox), py - (sy + oy));
-                            if (d < d1) { d2 = d1; d1 = d; id = k; } else if (d < d2) d2 = d;
-                        }
-                    }
-                }
-                const v = (tileRnd('cv', id) - 0.5) * 14;
-                const edge = d2 - d1 < 2.2;
-                const o = (py * S + px) * 4;
-                img.data[o] = edge ? 30 : 58 + v;
-                img.data[o + 1] = edge ? 29 : 55 + v;
-                img.data[o + 2] = edge ? 24 : 46 + v;
-                img.data[o + 3] = 255;
-            }
-        }
-        x.putImageData(img, 0, 0);
-        cobbleTile = canvas.toDataURL();
-        return cobbleTile;
     }
-    if (kind === 'voronoi') {
-        if (voronoiTile) return voronoiTile;
-        const S = 120;
-        const canvas = document.createElement('canvas');
-        canvas.width = S;
-        canvas.height = S;
-        const x = canvas.getContext('2d');
-        const cell = 10;
-        const n = Math.ceil(S / cell);
-        const seeds = [];
-        for (let i = 0; i < n; i += 1) {
-            for (let j = 0; j < n; j += 1) {
-                seeds.push([(i + 0.15 + tileRnd('vx', i, j) * 0.7) * cell, (j + 0.15 + tileRnd('vy', i, j) * 0.7) * cell, i * n + j]);
-            }
-        }
-        const img = x.createImageData(S, S);
-        for (let py = 0; py < S; py += 1) {
-            for (let px = 0; px < S; px += 1) {
-                let d1 = 1e9;
-                let d2 = 1e9;
-                let id = 0;
-                for (const [sx, sy, k] of seeds) {
-                    for (const ox of [-S, 0, S]) {
-                        for (const oy of [-S, 0, S]) {
-                            const d = Math.hypot(px - (sx + ox), py - (sy + oy));
-                            if (d < d1) { d2 = d1; d1 = d; id = k; } else if (d < d2) d2 = d;
-                        }
-                    }
-                }
-                const v = (tileRnd('vv', id) - 0.5) * 10;
-                const edge = d2 - d1 < 1.1;
-                const o = (py * S + px) * 4;
-                // a warm beige/wood floor, never near-white: the room's
-                // outline and walls read against it
-                img.data[o] = (edge ? 128 : 158) + v;
-                img.data[o + 1] = (edge ? 102 : 128) + v;
-                img.data[o + 2] = (edge ? 72 : 94) + v;
-                img.data[o + 3] = 255;
-            }
-        }
-        x.putImageData(img, 0, 0);
-        voronoiTile = canvas.toDataURL();
-        return voronoiTile;
-    }
-    if (!dirtTile) {
-        const S = 160;
-        const canvas = document.createElement('canvas');
-        canvas.width = S;
-        canvas.height = S;
-        const x = canvas.getContext('2d');
-        x.fillStyle = '#4a3e2e';
-        x.fillRect(0, 0, S, S);
-        for (let i = 0; i < 900; i += 1) {
-            x.fillStyle = tileRnd('d', i) < 0.5 ? 'rgba(30,24,16,.35)' : 'rgba(120,104,78,.28)';
-            x.fillRect(tileRnd('dx', i) * S, tileRnd('dy', i) * S, 1 + tileRnd('ds', i) * 2.2, 1 + tileRnd('ds2', i) * 2);
-        }
-        dirtTile = canvas.toDataURL();
-    }
-    return dirtTile;
+    return out;
 }
 
-const LOT_TILES = () => `<pattern id="mz-cobble" width="240" height="240" patternUnits="userSpaceOnUse"><image href="${tileOf('cobble')}" width="240" height="240"/></pattern><pattern id="mz-dirt" width="160" height="160" patternUnits="userSpaceOnUse"><image href="${tileOf('dirt')}" width="160" height="160"/></pattern><pattern id="mz-voronoi" width="120" height="120" patternUnits="userSpaceOnUse"><image href="${tileOf('voronoi')}" width="120" height="120"/></pattern><filter id="mz-lotmask" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter><filter id="mz-lotglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>`;
+/**
+ * A tileable vector Voronoi pattern: a jittered grid whose stones are the
+ * exact Voronoi cells of their seeds (a square clipped by the neighbours'
+ * bisector half-planes), pulled in by half the mortar so the gap is the
+ * mortar and a round-joined stroke of the stone's own colour rounds the
+ * corners. The seeds AND the tones hash the WRAPPED indices and the loop
+ * runs -1..n - skip either and the tile has seams or does not repeat.
+ *
+ * @param {string} id pattern id; the class is `vp-${id}`
+ * @param {{ size: number, cell: number, seed: string, mortar: number, round: number, tones?: number }} spec
+ */
+function voronoiPattern(id, { size, cell, seed, mortar, round, tones = 5 }) {
+    const n = Math.max(2, Math.round(size / cell));
+    const c = size / n;
+    const wrap = k => ((k % n) + n) % n;
+    const seedAt = (i, j) => [
+        (i + 0.15 + tileRnd(seed, 'x', wrap(i), wrap(j)) * 0.7) * c,
+        (j + 0.15 + tileRnd(seed, 'y', wrap(i), wrap(j)) * 0.7) * c,
+    ];
+    let paths = '';
+    // i, j run from -1 to n: the stones that stick over the tile's edge are
+    // drawn too, or the tile has a mortar band along every seam
+    for (let i = -1; i <= n; i += 1) {
+        for (let j = -1; j <= n; j += 1) {
+            const s = seedAt(i, j);
+            let poly = [[-2 * c, -2 * c], [2 * c, -2 * c], [2 * c, 2 * c], [-2 * c, 2 * c]];   // seed-relative
+            for (let di = -2; di <= 2 && poly.length; di += 1) {
+                for (let dj = -2; dj <= 2; dj += 1) {
+                    if (!di && !dj) continue;
+                    const o = seedAt(i + di, j + dj);
+                    const dx = o[0] - s[0];
+                    const dy = o[1] - s[1];
+                    const d = Math.hypot(dx, dy);
+                    poly = clipHalf(poly, dx / d, dy / d, d / 2 - (mortar + round) / 2);
+                }
+            }
+            if (poly.length < 3) continue;
+            const k = Math.floor(tileRnd(seed, 't', wrap(i), wrap(j)) * tones);
+            paths += `<path class="t${k}" stroke-width="${round}" stroke-linejoin="round" d="M${poly.map(p => `${f1(p[0] + s[0])} ${f1(p[1] + s[1])}`).join('L')}Z"/>`;
+        }
+    }
+    return `<pattern id="${id}" class="vp-${id}" width="${size}" height="${size}" patternUnits="userSpaceOnUse"><rect class="m" width="${size}" height="${size}"/>${paths}</pattern>`;
+}
+
+/** The open ground's dirt: a base speckled with two tones of grit. */
+function dirtPattern() {
+    const S = 160;
+    let dots = '';
+    for (let i = 0; i < 120; i += 1) {
+        const r = 0.6 + tileRnd('dr', i) * 1.2;
+        dots += `<circle class="s${tileRnd('dt', i) < 0.5 ? 0 : 1}" cx="${f1(tileRnd('dx', i) * S)}" cy="${f1(tileRnd('dy', i) * S)}" r="${f1(r)}"/>`;
+    }
+    return `<pattern id="mz-dirt" class="vp-mz-dirt" width="${S}" height="${S}" patternUnits="userSpaceOnUse"><rect class="m" width="${S}" height="${S}"/>${dots}</pattern>`;
+}
+
+let lotTilesCache = '';
+const LOT_TILES = () => {
+    if (!lotTilesCache) {
+        lotTilesCache = voronoiPattern('mz-g-site', { size: 200, cell: 20, seed: 'site', mortar: 1.6, round: 2.4 })
+            + voronoiPattern('mz-g-bld', { size: 160, cell: 24, seed: 'bld', mortar: 1.4, round: 2.2 })
+            + voronoiPattern('mz-f-warm', { size: 96, cell: 12, seed: 'fwarm', mortar: 0.9, round: 1.4 })
+            + voronoiPattern('mz-f-cool', { size: 96, cell: 12, seed: 'fcool', mortar: 0.9, round: 1.4 })
+            + voronoiPattern('mz-f-stone', { size: 96, cell: 16, seed: 'fstone', mortar: 1, round: 1.6 })
+            + dirtPattern()
+            + `<filter id="mz-lotmask" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter><filter id="mz-lotglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>`;
+    }
+    return lotTilesCache;
+};
 
 /**
  * Every lot (and wing) on the chart: ONE group per lot - its plate, the
@@ -756,37 +736,38 @@ function lotGroupsSvg(lay, ctx) {
         const floors = [];
         const fills = [];
         for (const room of rooms) {
-            // lod 1: a translucent dark floor; lod 2: the finished floor -
-            // the picture, or the code-drawn voronoi (the same language a
-            // passed-through room speaks until a response stops there)
+            // a translucent dark floor under the finished one: the picture,
+            // or the code-drawn stone (the same language a passed-through
+            // room speaks until a response stops there)
             floors.push(`<rect class="mzc-roomfloor" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
             const node = lay.items[room.id] ? lay.items[room.id].n : null;
             const img = node && node.stops > 0 ? thumbOf(node) : '';
+            const tone = `tone-${room.tone || 'warm'}`;
             if (img && style === 'fill') {
                 const id = `mz-r${room.id}`;
                 fills.push(`<clipPath id="${id}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath><image href="${esc(img)}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/>`);
             } else if (img && style === 'window') {
-                // the code-drawn floor (voronoi) with the picture inset as a
-                // framed window
+                // the code-drawn floor (the room's tone) with the picture
+                // inset as a framed window
                 const id = `mz-r${room.id}`;
                 const m = Math.min(room.w, room.h) * 0.14;
-                fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
+                fills.push(`<rect class="mzc-roomfloor is-plain ${tone}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><clipPath id="${id}"><rect x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/></clipPath><image href="${esc(img)}" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})" draggable="false"/><rect class="mzc-windowframe" x="${f1(room.x + m)}" y="${f1(room.y + m)}" width="${f1(room.w - 2 * m)}" height="${f1(room.h - 2 * m)}" rx="9"/>`);
             } else if (img && style === 'palette') {
                 const pal = paletteOf(img);
                 if (pal) {
                     fills.push(`<rect class="mzc-roomfloor is-palette" style="--mzc-pic:rgb(${pal.floor.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/><rect class="mzc-roomband" style="--mzc-band:rgb(${pal.band.join(',')})" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h * 0.08)}"/>`);
                 } else {
-                    fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
+                    fills.push(`<rect class="mzc-roomfloor is-plain ${tone}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
                 }
             } else {
                 // a room with no picture (or only passed through) draws the
-                // voronoi floor and its label
-                fills.push(`<rect class="mzc-roomfloor is-plain" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
+                // code-drawn floor in the room's own tone
+                fills.push(`<rect class="mzc-roomfloor is-plain ${tone}" x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/>`);
             }
         }
 
         /* one wall path over all perimeters - shared walls once - with the
-           door gaps cut out (7.5: hairlines, 1.1px at lod 1, 1.9 at 2) */
+           door gaps cut out (7.5: hairlines at one weight) */
         const segs = new Map();
         for (const room of rooms) {
             for (let i = 0; i < room.gw; i += 1) {
@@ -850,19 +831,32 @@ function lotGroupsSvg(lay, ctx) {
         };
     };
 
-    /* the room's chip or label (7.5): a dark pill under a picture room, a
-       plain label on a bare floor. The chain's own spelling, typed like an
-       outdoor node's label (the same family, the same zoom - indoor and
-       outdoor places read alike). Coordinates are the room's centred frame. */
-    const roomLabel = (room, node, picture, light) => {
+    /* the room's label (4.2): a FITTED halo text on the picture or the
+       floor - the dark pill is gone, it was the main thing hiding the
+       pictures. One line at 8px, else smaller, else two lines, else an
+       ellipsis (the full name lives in the room's title and detail card).
+       The one chip that survives is the selected/now room's: an accent pill
+       with the full name. Coordinates are the room's centred frame. */
+    const roomLabel = (room, node, picture, hot, light) => {
         if (!node) return '';
-        const name = trunc(node.name, 18);
         const hy = room.h / 2;
-        if (picture) {
-            const cw = name.length * 6.5 + 16;
-            return `<g transform="translate(0 ${f1(hy - 12)})"><g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="-8.5" width="${f1(cw)}" height="17" rx="8.5"/><text y="3.7" text-anchor="middle">${esc(name)}</text></g></g>`;
+        if (hot) {
+            const name = node.name;
+            const cw = name.length * 5.2 + 12;
+            return `<g transform="translate(0 ${f1(hy - 12)})"><g class="mzc-roomchip"><rect x="${f1(-cw / 2)}" y="-8.5" width="${f1(cw)}" height="17" rx="8.5"/><text y="3.2" text-anchor="middle">${esc(name)}</text></g></g>`;
         }
-        return `<g transform="translate(0 3)"><text class="mzc-roomlabel${light ? ' is-light' : ''}" text-anchor="middle">${esc(name)}</text></g>`;
+        const fit = fitLabel(node.name, room.w, room.h);
+        const size = fit.size;
+        const cls = style === 'palette' ? (light ? ' is-light' : '') : (picture ? ' is-pic' : '');
+        // a picture room puts the label at the bottom edge (m + 3 up in the
+        // window style, the picture inset by m), growing upward for two
+        // lines; a bare floor centres it
+        const dy = size * 1.15;
+        const inset = style === 'window' ? Math.min(room.w, room.h) * 0.14 : 0;
+        const first = picture
+            ? hy - inset - 3 - (fit.lines.length - 1) * dy
+            : -(fit.lines.length - 1) * dy / 2 + size * 0.35;
+        return `<text class="mzc-roomlabel${cls}" y="${f1(first)}" text-anchor="middle" font-size="${f1(size)}" stroke-width="${f1(size * 0.34)}">${fit.lines.map((line, i) => `<tspan x="0"${i ? ` dy="${f1(dy)}"` : ''}>${esc(line)}</tspan>`).join('')}</text>`;
     };
     /* a palette floor decides its own label colour */
     const labelLight = img => {
@@ -890,7 +884,7 @@ function lotGroupsSvg(lay, ctx) {
         ${!stopped ? `<circle class="mzc-roomdot" r="10"/>` : ''}
         ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-half.x + 10)} ${f1(-half.y + 10)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
         ${people.length && !mini ? `<g class="mzc-people">${people.map((name, k) => `<g transform="translate(${f1(-half.x + 7 + k * 14)} ${f1(-half.y - 6)})"><circle r="7"/><text y="3" text-anchor="middle">${esc(name[0])}</text></g>`).join('')}</g>` : ''}
-        ${!mini || isNow ? roomLabel(room, node, !!img, labelLight(img)) : ''}
+        ${!mini || isNow ? roomLabel(room, node, !!img, isSel || isNow, labelLight(img)) : ''}
         <title>${esc(node.name)}</title></g>`;
     };
 
@@ -904,19 +898,55 @@ function lotGroupsSvg(lay, ctx) {
         const box = outline.box;
         const maskId = `mz-lotmask-${plate.n.id}`;
         return `<g transform="translate(${f1(plate.ax)} ${f1(plate.ay)})"><defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="${f1(box.x - 40)}" y="${f1(box.y - 40)}" width="${f1(box.w + 80)}" height="${f1(box.h + 80)}"><path d="${outline.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs>
-        <g class="mzc-lot-platewrap${isInner ? ' is-inner' : ''}"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#mz-cobble)" mask="url(#${maskId})"/>${isInner ? `<path class="mzc-lot-wash" d="${outline.d}"/>` : ''}<path class="mzc-lot-edge" d="${outline.d}"/></g></g>`;
+        <g class="mzc-lot-platewrap${isInner ? ' is-inner' : ''}"><path class="mzc-lot-glow" d="${outline.d}" filter="url(#mz-lotglow)"/><path class="mzc-lot-plate" d="${outline.d}" fill="url(#${isInner ? 'mz-g-bld' : 'mz-g-site'})" mask="url(#${maskId})"/><path class="mzc-lot-edge" d="${outline.d}"/></g></g>`;
     };
 
-    /* the old type system's tier for a territory name: region 17px, city
-       11px, everything below 10.5px - one family for blobs and plates */
-    const nameTier = node => node.level === 0 ? 'mzc-name-region' : node.level === 1 ? 'mzc-name-city' : 'mzc-name-plot';
+    /* the lot-name placer (4.3): one small deterministic pass over the
+       world's obstacles - every room, every pin and its label - and the
+       names already placed (site first, then inner), so no lot name ever
+       lands on a room, a pin or another name. */
+    const nameObstacles = [];
+    for (const item of lay.order) {
+        if (item.lot || item.wing) continue;
+        if (item.room) {
+            nameObstacles.push({ x: item.ax - item.room.w / 2, y: item.ay - item.room.h / 2, w: item.room.w, h: item.room.h });
+        } else {
+            const r = Math.max(item.r || 0, PIN_R);
+            nameObstacles.push({ x: item.ax - r, y: item.ay - r, w: 2 * r, h: 2 * r });
+            nameObstacles.push({ x: item.ax - 32, y: item.ay + r + 1, w: 64, h: 13 });
+        }
+    }
+    const nameSpots = new Map();
+    const namePlates = [];
+    const collectNamePlates = (plate, isInner) => {
+        namePlates.push({ plate, isInner });
+        for (const kid of plate.kids || []) if (kid.wing) collectNamePlates(kid, true);
+    };
+    for (const item of lay.order) if (item.lot) collectNamePlates(item, false);
+    for (const wantInner of [false, true]) {
+        for (const { plate, isInner } of namePlates) {
+            if (isInner !== wantInner) continue;
+            const block = plate.block;
+            const size = isInner ? 8.2 : 12.5;
+            const spot = placeLotName({
+                name: isInner ? plate.n.name.toUpperCase() : plate.n.name,
+                size,
+                ls: size * (isInner ? 0.16 : 0.05),
+                cx: plate.ax + block.x0 + (block.x1 - block.x0) / 2,
+                block: { x0: plate.ax + block.x0, y0: plate.ay + block.y0, x1: plate.ax + block.x1, y1: plate.ay + block.y1 },
+                inner: isInner,
+            }, nameObstacles);
+            nameObstacles.push(spot);
+            nameSpots.set(plate.n.id, { ...spot, isInner, name: plate.n.name });
+        }
+    }
 
-    /* a plate's name: as the chain writes it (no shouting capitals), centred
-       ABOVE its block and inside its shape - typed like the map's own
-       territory names, world-scaled and zoom-LOD'd like them */
+    /* a plate's name (4.1): the site as the chain writes it, the inner plate
+       small-caps in the accent - world-scaled, placed by the placer above */
     const plateNameSvg = plate => {
-        const blockBox = plate.block;
-        return `<g class="mzc-lot-name-mid"><g class="mzc-lot-fixname" transform="translate(${f1(plate.ax + blockBox.x0 + (blockBox.x1 - blockBox.x0) / 2)} ${f1(plate.ay + blockBox.y0)})"><text class="mzc-lot-name mzc-name ${nameTier(plate.n)}" y="-12" text-anchor="middle">${esc(plate.n.name)}</text></g></g>`;
+        const spot = nameSpots.get(plate.n.id);
+        if (!spot) return '';
+        return `<text class="mzc-lot-name ${spot.isInner ? 'is-inner' : 'is-site'}" x="${f1(spot.x + spot.w / 2)}" y="${f1(spot.baseline)}" text-anchor="middle">${esc(spot.isInner ? spot.name.toUpperCase() : spot.name)}</text>`;
     };
 
     const groups = [];
@@ -930,6 +960,7 @@ function lotGroupsSvg(lay, ctx) {
 
         const mid = [];
         const near = [];
+        const names = [];
 
         // every plate of the lot - itself and its inner plates, recursively
         // (a palace's wings, a house's rooms-within-rooms, a galaxy's systems)
@@ -952,7 +983,7 @@ function lotGroupsSvg(lay, ctx) {
             // wrap rides every lod, and its name has the far copy)
             if (!isTop && plate.outline) {
                 mid.push(plateWrapSvg(plate, true));
-                mid.push(plateNameSvg(plate));
+                names.push(plateNameSvg(plate));
             }
 
             planItems.forEach(planItem => {
@@ -974,16 +1005,13 @@ function lotGroupsSvg(lay, ctx) {
                 if (img) clipR.add(pr);
                 const kids = (sub.kids || []).length;
                 const isNow = nowItem === sub || !!(nowItem && nowItem.hub && nowItem.n.id === node.id);
-                // the sub-lot names itself like a plot blob ("Herb-
-                // wright's Row"): the old family, its own zoom LOD
-                const subLabel = `<text class="mzc-name mzc-name-plot" y="${f1(kids ? -(pr + 10) : pr + 14)}" text-anchor="middle">${esc(trunc(node.name, 22))}</text>`;
-                mid.push(`<g class="mzc-pin is-attach${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
+                mid.push(`<g class="mzc-pin is-attach lv${Math.min(node.level ?? 3, 3)}${stopped ? '' : ' is-passed'}${sel === node.id ? ' is-sel' : ''}" data-node="${esc(node.key)}" transform="translate(${f1(sub.ax)} ${f1(sub.ay)})" tabindex="${mini ? -1 : 0}" role="button" aria-label="${esc(node.name)}">
                     ${isNow ? `<circle class="mzc-ping" r="${f1(pr + 4)}"/><circle class="mzc-ping p2" r="${f1(pr + 4)}"/>` : ''}
                     <circle class="mzc-pin-disc" r="${f1(pr)}"/>
                     ${stopped ? icon('map', 0, 0, pr * 0.9) : ''}
                     ${img ? `<image href="${esc(img)}" x="${f1(-pr)}" y="${f1(-pr)}" width="${f1(pr * 2)}" height="${f1(pr * 2)}" clip-path="url(#${clip})" preserveAspectRatio="xMidYMid slice" draggable="false"/>` : ''}
                     <circle class="mzc-pin-ring" r="${f1(pr)}"/>
-                    ${!mini || isNow ? subLabel : ''}
+                    ${!mini || isNow ? labelSvg(node.name, kids ? -(pr + 10) : pr + 14, 15) : ''}
                     <title>${esc(node.name)}</title></g>`);
             }
             // walks between separate structures stay honest dotted links
@@ -1011,7 +1039,7 @@ function lotGroupsSvg(lay, ctx) {
         // carries no translate of its own (one frame, no doubling). The plan
         // draws whole at every zoom and on every surface: it just gets
         // smaller, like a node map's pins.
-        groups.push(`<g class="mzc-lot${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}">${plateSvg}<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>${plateNameSvg(item)}</g>`);
+        groups.push(`<g class="mzc-lot${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}">${plateSvg}<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>${names.join('')}${plateNameSvg(item)}</g>`);
     }
     return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }

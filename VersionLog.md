@@ -1,5 +1,22 @@
 # Meziverse — version log
 
+## 2.17.2 - 2026-12-17
+
+**The polish round: labels, ground tiles, colours** - the designer's review of the floor-plan lab (FLOORPLAN_POLISH, against her reference mock). No layout, placement or lot-resolution changes; still off by default, still excisable at the `LAB-FLOORPLAN` seams.
+
+### The names are a hierarchy again
+- Where every label wore one size and weight, the three levels are now told apart at a glance: the **site** is the biggest (12.5px/650, as the chain writes it), the **inner lot** is small, uppercase and in the accent ("CHOI APARTMENT", 8.2px), outdoor pin labels sit between (9px, tuned globally - the node map follows), and **room labels fit their room**: one line at 8px, else smaller, else two lines at the word split, else an ellipsis (the full name stays in the title and detail card). The dark pill over picture rooms is gone - it was the main thing hiding the pictures - and the one chip that survives is the selected/now room's, an accent pill with the full name.
+- Lot names never collide: a small deterministic placer tries each anchor (site above its block, inner below), against every room, pin and already-placed name, then nudges outward; a lot name is never dropped.
+
+### The ground is vector
+- The bitmap tiles stair-stepped into big square pixels above zoom 1 and cost ~60M `Math.hypot` calls on first draw. The stones are SVG paths now (exact Voronoi cells of a jittered grid, mortar gaps, round-joined strokes): crisp at every zoom, a few milliseconds to build, and coloured from CSS tokens. Five patterns - site ground (cool slate), building ground (warm umber, a step darker), and three floor tones - plus vector dirt.
+
+### Floors in three tones
+- A bare room's floor takes its tone from the same name that fixes its size: cool tile for kitchens and baths, stone for halls and passages, warm wood for living rooms. Site ground, building ground and floors are three distinct looks; the bare floors are no longer the brightest thing on the map. The colours are skin-relative (`color-mix` from the theme's surface), the dark skin landing on the designer's judged hexes.
+
+### Tests
+- `fitLabel` (acceptance 9: at most two lines, fits or clips), `roomSize` tones, `placeLotName` anchors and nudges: 504 tests.
+
 ## 2.17.1 - 2026-12-17
 
 **Lab fixes from the author's test batches** - the floor-plan lab (2.17.0) measured against real chats. Still off by default (`mapPlan`), still excisable at the `LAB-FLOORPLAN` seams; `main` stays the tested v2.16.6.

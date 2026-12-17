@@ -17,6 +17,44 @@
     --mzc-halo: var(--mz-surface-solid);
     --mzc-trail: var(--mz-accent);
     --mzc-flag: var(--mz-flag);
+    /* LAB-FLOORPLAN: the ground and floor families (3.1). The mix puts the
+       dark skin at the designer's judged hexes; every other skin follows
+       from its own surface. The lightness ordering is the rule: site ground
+       quietest and cool, the building's ground darker and warm, the bare
+       floors lighter than both but muted. */
+    --mzc-g-site-m: color-mix(in srgb, var(--mz-surface-solid) 92%, #6d8088);
+    --mzc-g-site-0: color-mix(in srgb, var(--mz-surface-solid) 73%, #6d8088);
+    --mzc-g-site-1: color-mix(in srgb, var(--mz-surface-solid) 68%, #6d8088);
+    --mzc-g-site-2: color-mix(in srgb, var(--mz-surface-solid) 76%, #6d8088);
+    --mzc-g-site-3: color-mix(in srgb, var(--mz-surface-solid) 64%, #6d8088);
+    --mzc-g-site-4: color-mix(in srgb, var(--mz-surface-solid) 71%, #6d8088);
+    --mzc-g-bld-m: color-mix(in srgb, var(--mz-surface-solid) 99%, #7a6552);
+    --mzc-g-bld-0: color-mix(in srgb, var(--mz-surface-solid) 73%, #7a6552);
+    --mzc-g-bld-1: color-mix(in srgb, var(--mz-surface-solid) 67%, #7a6552);
+    --mzc-g-bld-2: color-mix(in srgb, var(--mz-surface-solid) 79%, #7a6552);
+    --mzc-g-bld-3: color-mix(in srgb, var(--mz-surface-solid) 62%, #7a6552);
+    --mzc-g-bld-4: color-mix(in srgb, var(--mz-surface-solid) 71%, #7a6552);
+    --mzc-g-dirt-m: color-mix(in srgb, var(--mz-surface-solid) 47%, #7a6552);
+    --mzc-g-dirt-0: color-mix(in srgb, var(--mz-surface-solid) 62%, #7a6552);
+    --mzc-g-dirt-1: color-mix(in srgb, var(--mz-surface-solid) 30%, #7a6552);
+    --mzc-f-warm-m: color-mix(in srgb, var(--mz-surface-solid) 74%, #9a7a55);
+    --mzc-f-warm-0: color-mix(in srgb, var(--mz-surface-solid) 38%, #9a7a55);
+    --mzc-f-warm-1: color-mix(in srgb, var(--mz-surface-solid) 33%, #9a7a55);
+    --mzc-f-warm-2: color-mix(in srgb, var(--mz-surface-solid) 43%, #9a7a55);
+    --mzc-f-warm-3: color-mix(in srgb, var(--mz-surface-solid) 27%, #9a7a55);
+    --mzc-f-warm-4: color-mix(in srgb, var(--mz-surface-solid) 39%, #9a7a55);
+    --mzc-f-cool-m: color-mix(in srgb, var(--mz-surface-solid) 71%, #7f959b);
+    --mzc-f-cool-0: color-mix(in srgb, var(--mz-surface-solid) 29%, #7f959b);
+    --mzc-f-cool-1: color-mix(in srgb, var(--mz-surface-solid) 23%, #7f959b);
+    --mzc-f-cool-2: color-mix(in srgb, var(--mz-surface-solid) 34%, #7f959b);
+    --mzc-f-cool-3: color-mix(in srgb, var(--mz-surface-solid) 19%, #7f959b);
+    --mzc-f-cool-4: color-mix(in srgb, var(--mz-surface-solid) 30%, #7f959b);
+    --mzc-f-stone-m: color-mix(in srgb, var(--mz-surface-solid) 77%, #85817a);
+    --mzc-f-stone-0: color-mix(in srgb, var(--mz-surface-solid) 36%, #85817a);
+    --mzc-f-stone-1: color-mix(in srgb, var(--mz-surface-solid) 31%, #85817a);
+    --mzc-f-stone-2: color-mix(in srgb, var(--mz-surface-solid) 42%, #85817a);
+    --mzc-f-stone-3: color-mix(in srgb, var(--mz-surface-solid) 26%, #85817a);
+    --mzc-f-stone-4: color-mix(in srgb, var(--mz-surface-solid) 35%, #85817a);
 }
 
 
@@ -147,8 +185,8 @@
    a flat small dot, promoted to a picture pin when a response does stop */
 .mzc-pin.is-passed .mzc-pin-disc { fill: var(--mzc-land-2); }
 .mzc-pin.is-passed .mzc-pin-ring { stroke-width: 1px; stroke-opacity: .55; }
-.mzc-pin.is-passed .mzc-pin-label, .mzc-pin.is-passed .mzc-roomlabel { font-size: 9.5px; }
-.mzc-pin-label { fill: var(--mz-text); font-size: 10.5px; font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.4px; stroke-linejoin: round; stroke-opacity: .85; }
+.mzc-pin.is-passed .mzc-pin-label { font-size: 8px; }
+.mzc-pin-label { fill: var(--mz-text); font-size: 9px; font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.2px; stroke-linejoin: round; stroke-opacity: .85; }
 /* LAB-FLOORPLAN: a room's label and chip gate on the zoom like a pin's -
    one type system, indoor and outdoor alike */
 .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip), .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel, .mzc-roomchip) { opacity: 0; transition: opacity var(--mz-dur) var(--mz-ease); }
@@ -374,21 +412,62 @@
    like a node map's pins - it just gets smaller. */
 .mzc-lot-glow { fill: color-mix(in srgb, var(--mz-accent) 14%, transparent); pointer-events: none; }
 .mzc-lot-plate { pointer-events: none; }
-.mzc-lot-wash { fill: color-mix(in srgb, var(--mz-surface-solid) 8%, transparent); pointer-events: none; }
 .mzc-lot-edge { fill: none; stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .5; stroke-width: 1.1px; stroke-dasharray: 1 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mzc-lot.is-sel .mzc-lot-edge, .mzc-lot:hover .mzc-lot-edge { stroke: var(--mz-accent); stroke-opacity: .95; stroke-width: 1.7px; }
 .mzc-lot-platewrap.is-inner .mzc-lot-edge { stroke-opacity: .8; stroke-width: 1.3px; }
-.mzc-lot-name-mid { pointer-events: none; }
 .mzc-terr.is-dirt { fill: url(#mz-dirt); stroke: color-mix(in srgb, var(--mz-text) 32%, transparent); }
 #mz-lotdoor :is(path, circle), #mz-lotsite :is(path, circle) { fill: none; stroke: color-mix(in srgb, var(--mz-text) 78%, transparent); stroke-width: 1.15px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-/* the lot/plate name takes the map's own territory type (mzc-name-* by
-   level); this class only owns its display gating */
-.mzc-lot-name { font-family: var(--mz-font-ui); pointer-events: none; }
+/* the vector ground patterns (2.4): the pattern classes only name roles,
+   the values are tokens - skins recolour the stones */
+.vp-mz-g-site .m { fill: var(--mzc-g-site-m); }
+.vp-mz-g-site .t0 { fill: var(--mzc-g-site-0); stroke: var(--mzc-g-site-0); }
+.vp-mz-g-site .t1 { fill: var(--mzc-g-site-1); stroke: var(--mzc-g-site-1); }
+.vp-mz-g-site .t2 { fill: var(--mzc-g-site-2); stroke: var(--mzc-g-site-2); }
+.vp-mz-g-site .t3 { fill: var(--mzc-g-site-3); stroke: var(--mzc-g-site-3); }
+.vp-mz-g-site .t4 { fill: var(--mzc-g-site-4); stroke: var(--mzc-g-site-4); }
+.vp-mz-g-bld .m { fill: var(--mzc-g-bld-m); }
+.vp-mz-g-bld .t0 { fill: var(--mzc-g-bld-0); stroke: var(--mzc-g-bld-0); }
+.vp-mz-g-bld .t1 { fill: var(--mzc-g-bld-1); stroke: var(--mzc-g-bld-1); }
+.vp-mz-g-bld .t2 { fill: var(--mzc-g-bld-2); stroke: var(--mzc-g-bld-2); }
+.vp-mz-g-bld .t3 { fill: var(--mzc-g-bld-3); stroke: var(--mzc-g-bld-3); }
+.vp-mz-g-bld .t4 { fill: var(--mzc-g-bld-4); stroke: var(--mzc-g-bld-4); }
+.vp-mz-dirt .m { fill: var(--mzc-g-dirt-m); }
+.vp-mz-dirt .s0 { fill: var(--mzc-g-dirt-0); }
+.vp-mz-dirt .s1 { fill: var(--mzc-g-dirt-1); }
+.vp-mz-f-warm .m { fill: var(--mzc-f-warm-m); }
+.vp-mz-f-warm .t0 { fill: var(--mzc-f-warm-0); stroke: var(--mzc-f-warm-0); }
+.vp-mz-f-warm .t1 { fill: var(--mzc-f-warm-1); stroke: var(--mzc-f-warm-1); }
+.vp-mz-f-warm .t2 { fill: var(--mzc-f-warm-2); stroke: var(--mzc-f-warm-2); }
+.vp-mz-f-warm .t3 { fill: var(--mzc-f-warm-3); stroke: var(--mzc-f-warm-3); }
+.vp-mz-f-warm .t4 { fill: var(--mzc-f-warm-4); stroke: var(--mzc-f-warm-4); }
+.vp-mz-f-cool .m { fill: var(--mzc-f-cool-m); }
+.vp-mz-f-cool .t0 { fill: var(--mzc-f-cool-0); stroke: var(--mzc-f-cool-0); }
+.vp-mz-f-cool .t1 { fill: var(--mzc-f-cool-1); stroke: var(--mzc-f-cool-1); }
+.vp-mz-f-cool .t2 { fill: var(--mzc-f-cool-2); stroke: var(--mzc-f-cool-2); }
+.vp-mz-f-cool .t3 { fill: var(--mzc-f-cool-3); stroke: var(--mzc-f-cool-3); }
+.vp-mz-f-cool .t4 { fill: var(--mzc-f-cool-4); stroke: var(--mzc-f-cool-4); }
+.vp-mz-f-stone .m { fill: var(--mzc-f-stone-m); }
+.vp-mz-f-stone .t0 { fill: var(--mzc-f-stone-0); stroke: var(--mzc-f-stone-0); }
+.vp-mz-f-stone .t1 { fill: var(--mzc-f-stone-1); stroke: var(--mzc-f-stone-1); }
+.vp-mz-f-stone .t2 { fill: var(--mzc-f-stone-2); stroke: var(--mzc-f-stone-2); }
+.vp-mz-f-stone .t3 { fill: var(--mzc-f-stone-3); stroke: var(--mzc-f-stone-3); }
+.vp-mz-f-stone .t4 { fill: var(--mzc-f-stone-4); stroke: var(--mzc-f-stone-4); }
+
+/* the lot names (4.1): the site as the chain writes it - the biggest thing
+   on the plate - and the inner lot small-caps in the accent, small enough
+   to never compete with a room */
+.mzc-lot-name { font-family: var(--mz-font-ui); pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-linejoin: round; stroke-opacity: .7; }
+.mzc-lot-name.is-site { font-size: 12.5px; font-weight: 650; letter-spacing: .05em; fill: color-mix(in srgb, var(--mz-text) 94%, transparent); stroke-width: 4px; }
+.mzc-lot-name.is-inner { font-size: 8.2px; font-weight: 650; letter-spacing: .16em; fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); stroke-width: 3px; }
+.mzc[data-zoom="0"] .mzc-lot-name { opacity: 0; }
 
 .mzc-attach { fill: rgba(70, 86, 58, .28); stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .55; stroke-width: 1px; stroke-dasharray: 1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 
 .mzc-roomfloor { fill: rgba(40, 36, 28, .55); stroke: none; pointer-events: none; }
-.mzc-roomfloor.is-plain { fill: url(#mz-voronoi); }
+.mzc-roomfloor.is-plain.tone-warm { fill: url(#mz-f-warm); }
+.mzc-roomfloor.is-plain.tone-cool { fill: url(#mz-f-cool); }
+.mzc-roomfloor.is-plain.tone-stone { fill: url(#mz-f-stone); }
+.mzc-roomfloor.is-plain { fill: url(#mz-f-warm); }
 .mzc-roomfloor.is-palette { fill: color-mix(in srgb, var(--mzc-pic, var(--mzc-land)) 78%, var(--mzc-land)); }
 .mzc-roomband { fill: var(--mzc-band, var(--mzc-land-3)); pointer-events: none; }
 .mzc-windowframe { fill: none; stroke: color-mix(in srgb, var(--mz-surface-solid) 92%, transparent); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
@@ -397,11 +476,15 @@
 .mzc-door-over { fill: none; stroke: color-mix(in srgb, var(--mz-surface-solid) 92%, transparent); stroke-width: 1px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .mzc-plantrail { fill: none; stroke: var(--mzc-trail); stroke-opacity: .55; stroke-width: 1.6px; stroke-dasharray: 2 6; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 
-.mzc-roomchip rect { fill: rgba(14, 12, 10, .66); }
-.mzc-roomchip text { fill: #fff; font-size: 10.5px; font-weight: 600; letter-spacing: .5px; }
+/* the room's fitted label (4.2): halo text on the picture or the floor -
+   no pill (it was the main thing hiding the pictures). Size rides inline
+   (the fit); the one chip that survives is the selected/now room's. */
+.mzc-roomchip rect { fill: var(--mz-accent); }
+.mzc-roomchip text { fill: var(--mz-accent-ink); font-size: 9px; font-weight: 600; letter-spacing: .5px; }
 .mzc-roomchip, .mzc-roomlabel { pointer-events: none; }
-.mzc-roomlabel { fill: var(--mz-text); font-size: 10.5px; font-weight: 500; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.4px; stroke-linejoin: round; stroke-opacity: .85; }
-.mzc-roomlabel.is-light { fill: color-mix(in srgb, var(--mz-surface-solid) 88%, white); stroke-opacity: .45; }
+.mzc-roomlabel { fill: #f1ebdd; font-weight: 600; letter-spacing: .2px; paint-order: stroke; stroke: #0c0a08; stroke-opacity: .88; stroke-linejoin: round; }
+.mzc-roomlabel.is-pic { fill: #fff; }
+.mzc-roomlabel.is-light { fill: color-mix(in srgb, var(--mz-surface-solid) 88%, white); stroke: var(--mz-text); stroke-opacity: .35; }
 .mzc-roomdot { fill: var(--mzc-land-2); stroke: color-mix(in srgb, var(--mz-text) 38%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .mzc-roomhit { cursor: pointer; }
 .mzc-roomhit:hover { stroke: var(--mz-accent); stroke-width: 2px; }

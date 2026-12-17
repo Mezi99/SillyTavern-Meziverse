@@ -64,13 +64,19 @@ const SMALL = [[3, 3], [4, 3], [3, 4]];
 const LARGE = [[8, 6], [7, 6], [8, 7]];
 const MED = [[5, 5], [6, 5], [5, 6], [6, 6]];
 
+/* The floor's tone from the same name that fixes the size (3.2): cool tile
+   for wet/service rooms, stone for halls and passages, warm wood for the
+   living rooms. COOL is tested first - a "kitchen hallway" is a kitchen. */
+const COOL = /kitchen|bath|toilet|wc|laundry|pantry|scullery|lab|clinic|infirmary|dispensary|workshop|forge|engine|galley|storage|utility/;
+const STONE = /hall(way)?$|corridor|passage|landing|lobby|foyer|vestibule|entrance|stair|cellar|dungeon|cell|crypt|courtyard|yard|atrium|lift|elevator/;
+
 /**
  * A room's size, fixed forever from its NAME and the building's seed. The
  * visit count lives in the right rail; it must never reach the geometry.
  *
  * @param {string} name the room's name ('Kitchen', 'The great hall')
  * @param {string} [seed] the building's hashFold (two houses differ)
- * @returns {{ w: number, h: number, cls: 'hall'|'small'|'large'|'med', open: boolean }}
+ * @returns {{ w: number, h: number, cls: 'hall'|'small'|'large'|'med', open: boolean, tone: 'warm'|'cool'|'stone' }}
  */
 export function roomSize(name, seed = '') {
     const n = String(name).toLowerCase();
@@ -92,7 +98,84 @@ export function roomSize(name, seed = '') {
     } else {
         [w, h] = pick(MED);
     }
-    return { w, h, cls, open: /courtyard|yard|garden|balcony|escape|terrace/.test(n) };
+    return {
+        w,
+        h,
+        cls,
+        open: /courtyard|yard|garden|balcony|escape|terrace/.test(n),
+        tone: COOL.test(n) ? 'cool' : STONE.test(n) ? 'stone' : 'warm',
+    };
+}
+
+/* ---------- fitted room labels (4.2) ---------- */
+
+/** The label's width estimate: chars x size x this, plus letter-spacing. */
+export const LABEL_CHAR = 0.56;
+
+/**
+ * A room label that fits its room (4.2): one line at base size, else smaller,
+ * else two lines at the best word split, else clipped with an ellipsis at the
+ * minimum size. The full name always lives in the room's title and detail
+ * card, so an ellipsis on a 3x3 closet is honest.
+ *
+ * @param {string} name
+ * @param {number} w the room's width in world px
+ * @param {number} h the room's height in world px
+ * @param {number} [base] the first size tried
+ * @param {number} [min] the floor for the size
+ * @returns {{ lines: string[], size: number }}
+ */
+export function fitLabel(name, w, h, base = 8, min = 6.4) {
+    const text = String(name);
+    const wide = (t, size) => t.length * size * LABEL_CHAR;
+    for (let s = base; s >= min - 1e-6; s -= 0.8) {
+        if (wide(text, s) <= w - 4) return { lines: [text], size: s };
+    }
+    const cuts = [...text.matchAll(/[ \-]/g)].map(m => m.index);
+    if (cuts.length) {
+        let best = null;
+        for (const i of cuts) {
+            const a = text.slice(0, i + 1).trim();
+            const b = text.slice(i + 1).trim();
+            const longest = Math.max(a.length, b.length);
+            if (!best || longest < best.longest) best = { a, b, longest };
+        }
+        for (let s = base; s >= min - 1e-6; s -= 0.8) {
+            if (best.longest * s * LABEL_CHAR <= w - 4 && 2 * s * 1.15 <= h - 2) return { lines: [best.a, best.b], size: s };
+        }
+    }
+    const max = Math.max(3, Math.floor((w - 4) / (min * LABEL_CHAR)));
+    return { lines: [text.length > max ? `${text.slice(0, max - 1)}\u2026` : text], size: min };
+}
+
+/* ---------- the lot-name placer (4.3) ---------- */
+
+/**
+ * Where a lot's name goes: deterministic and collision-aware. Candidates are
+ * tried in order - the site above its block then below, an inner plate below
+ * its block then above - and the first whose box is free wins; if every one
+ * collides, the first is kept and nudged outward in 6px steps (max 5). A lot
+ * name is never dropped (a room label is dropped before a lot label).
+ *
+ * @param {{ name: string, size: number, ls?: number, cx: number, block: {x0: number, y0: number, x1: number, y1: number}, inner: boolean }} spec
+ * @param {Array<{x: number, y: number, w: number, h: number}>} obstacles boxes already claimed (rooms, pins, placed names)
+ * @returns {{ x: number, y: number, w: number, h: number, baseline: number }} the name's world box
+ */
+export function placeLotName(spec, obstacles) {
+    const { name, size, ls = 0, cx, block, inner } = spec;
+    const w = name.length * size * LABEL_CHAR + ls * name.length;
+    const boxAt = baseline => ({ x: cx - w / 2, y: baseline - size, w, h: size * 1.2, baseline });
+    const free = box => !obstacles.some(o => box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h);
+    const first = inner ? block.y1 + 17 : block.y0 - 14;
+    const second = inner ? block.y0 - 9 : block.y1 + 17;
+    const out = inner ? 1 : -1;   // outward = away from the block
+    const candidates = [first, second];
+    for (let k = 1; k <= 5; k += 1) candidates.push(first + out * k * 6);
+    for (const baseline of candidates) {
+        const box = boxAt(baseline);
+        if (free(box)) return box;
+    }
+    return boxAt(candidates[0]);
 }
 
 /** Rectangle overlap in grid units (touching edges do not overlap). */
