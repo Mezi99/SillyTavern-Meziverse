@@ -339,6 +339,9 @@
 .mz-map-seg.is-round button { width: 28px; padding: 0; justify-content: center; }
 
 .mz-map-key { position: absolute; z-index: 3; left: 22px; bottom: 22px; display: grid; gap: 5px; padding: 9px 12px; border: 1px solid var(--mz-line); border-radius: var(--mz-r); background: color-mix(in srgb, var(--mz-surface-solid) 84%, transparent); backdrop-filter: blur(6px); font-size: var(--mz-text-2xs); color: var(--mz-text-muted); pointer-events: none; }
+.mz-map-keyhead { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; pointer-events: auto; }
+.mz-map-keyhead .k-caret { width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 4px solid currentColor; transition: transform var(--mz-dur) var(--mz-ease); }
+.mz-map-keyhead[aria-expanded="true"] .k-caret { transform: rotate(180deg); }
 .mz-map-key div { display: flex; align-items: center; gap: 8px; }
 .mz-map-key i { display: inline-block; flex: none; width: 18px; height: 0; border-top: 2px dotted var(--mz-accent); }
 .mz-map-key i.k-now { width: 11px; height: 11px; border: 2px solid var(--mz-accent); border-radius: 50%; margin: 0 3px; }
@@ -389,6 +392,7 @@
 .mz-map-visits .when, .mz-map-visits .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mz-map-visits .who { color: var(--mz-text-dim); }
 .mz-map-goto { flex: none; font-size: var(--mz-text-2xs); }
+.mz-map-edit { flex: none; padding: 2px 6px; font-size: var(--mz-text-2xs); }
 .mz-map-more { justify-self: start; font-size: var(--mz-text-2xs); color: var(--mz-text-dim); }
 .mz-map-empty { padding: 28px 22px; font-size: var(--mz-text-sm); line-height: 1.6; color: var(--mz-text-dim); }
 
@@ -482,10 +486,12 @@
 
 /* LAB-FLOORPLAN: a room's picture rests muted; the story's room, the
    selected room and a hovered room show it as it is. Saturation only -
-   never dimmed, never tinted. Outdoor pins stay full colour. */
-.mz-map, .mz-mapwin { --mzc-room-sat: .6; }
+   never dimmed, never tinted. Outdoor pins stay full colour. Full colour
+   is saturate(1), never filter:none - one rendering path keeps the label
+   text from re-rasterizing (and shifting) when the value changes. */
+.mz-map, .mz-mapwin { --mzc-room-sat: .3; }
 .mzc-roomimg { filter: saturate(var(--mzc-room-sat)); transition: filter var(--mz-dur) var(--mz-ease); }
-.mzc-roomimg.is-full, .mzc-roomimg.is-hot { filter: none; }
+.mzc-roomimg.is-full, .mzc-roomimg.is-hot { filter: saturate(1); }
 #mz-root[data-mz-motion="reduced"] .mzc-roomimg { transition: none; }
 @media (prefers-reduced-motion: reduce) { .mzc-roomimg { transition: none; } }
 .mzc-roomdot { fill: var(--mzc-land-2); stroke: color-mix(in srgb, var(--mz-text) 38%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }

@@ -47,7 +47,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-export const VERSION = '2.17.3';
+export const VERSION = '2.17.4';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -553,8 +553,8 @@ const FRAME_HTML = `
                     </div>
                 </div>
                 <div class="mz-set-row">
-                    <span class="mz-set-label"><b>Floor plans</b><button type="button" class="mz-hint" data-tip="LAB: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws today's pins." aria-label="LAB: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws today's pins.">i</button></span>
-                    <button class="mz-switch" type="button" role="switch" aria-checked="false" aria-label="Floor plans" data-mz-action="map-plan"><i></i></button>
+                    <span class="mz-set-label"><b>Floorplan mode</b><button type="button" class="mz-hint" data-tip="MAP MODE: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws the classic node map." aria-label="MAP MODE: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws the classic node map.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="false" aria-label="Floorplan mode" data-mz-action="map-plan"><i></i></button>
                 </div>
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Land</b><button type="button" class="mz-hint" data-tip="Terrain paints the story's land under the map; Flat is the plain chart." aria-label="Terrain paints the story's land under the map; Flat is the plain chart.">i</button></span>

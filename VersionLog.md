@@ -1,5 +1,17 @@
 # Meziverse — version log
 
+## 2.17.4 - 2026-12-17
+
+**The lab graduates to a map mode** - the author's verdict after the test batches. Seven polish fixes before inclusion:
+
+- **Room pictures rest at `saturate(.3)`** (was .6): the plan reads harder, the full-colour room pops.
+- **The hover text shift is gone**: full colour is now `filter: saturate(1)` - never `filter: none` - so the image stays on one rendering path and the label text never re-rasterizes (and shifts) when the value changes. Labels sit outside every filtered element.
+- **The rail's Indoor/Outdoor reads the map's own verdicts** (the classifier's majority), not the first tagged scene - the card and the layout agree now.
+- **The map is a view.** The Auto/Yes/No lot override is deleted from the map window; every place in a site shows **"Part of: \<lot\>"** (a site's own card keeps its name and the resolver's reason). Corrections belong to the scenes - and each Seen row now has the narration pane's **pencil** beside its Turn button: it jumps to the turn and opens the scene's own editor.
+- **The legend folds** ("Legend" head, closed by default, remembers while open).
+- **Node / Floorplan**: the "Plan: Off/On" chips are a map-mode switch now (a diorama joins later); the settings switch reads "Floorplan mode".
+- **Flags are off by default** (chip, legend and rail all follow).
+
 ## 2.17.3 - 2026-12-17
 
 **One room fill, muted at rest** (the designer's second note). Two small changes inside the seam:

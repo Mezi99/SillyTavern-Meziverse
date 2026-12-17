@@ -29,7 +29,8 @@ import {
 import { recordSrc } from './backgrounds.js';
 import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
 import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
-import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, setLotOverride, terrainStore } from './st.js';
+import { faHtml } from './icons.js';
+import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
 import { mapMiniOn, mapOn, saveSettings, settings } from './settings.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord, weatherFx } from './terrain.js';
 
@@ -70,7 +71,8 @@ let lastChatId = null;
 let selectedKey = null;
 let visitsExpanded = false;
 let trails = true;
-let flagsShown = true;
+let flagsShown = false;
+let keyOpen = false;    // the legend's fold - closed until asked for
 let view = { tx: 0, ty: 0, s: 1, placed: false };
 let lastFocus = null;
 
@@ -222,14 +224,15 @@ const WIN_HTML = `
                 <button type="button" aria-pressed="true" data-mz-map-look="ink">Terrain</button>
                 <button type="button" aria-pressed="false" data-mz-map-look="flat">Flat</button>
             </div>
-            <!-- LAB-FLOORPLAN: the lab's A/B chips - same setting as the Floor plans switch -->
-            <div class="mz-map-seg" role="group" aria-label="Floor plans">
-                <button type="button" aria-pressed="false" data-mz-map-plan="0">Plan: Off</button>
-                <button type="button" aria-pressed="false" data-mz-map-plan="1">Plan: On</button>
+            <!-- LAB-FLOORPLAN: the map mode - Node or Floorplan (a diorama
+                 joins later); same setting as the Floorplan mode switch -->
+            <div class="mz-map-seg" role="group" aria-label="Map mode">
+                <button type="button" aria-pressed="false" data-mz-map-plan="0">Node</button>
+                <button type="button" aria-pressed="false" data-mz-map-plan="1">Floorplan</button>
             </div>
             <div class="mz-map-seg">
                 <button type="button" aria-pressed="true" data-mz-map-layer="trails">${svg('m-route')}Journeys</button>
-                <button type="button" aria-pressed="true" data-mz-map-layer="flags">Flags</button>
+                <button type="button" aria-pressed="false" data-mz-map-layer="flags">Flags</button>
                 <button type="button" aria-pressed="false" data-mz-map-layer="fog">Fog</button>
             </div>
             <div class="mz-map-seg is-round">
@@ -1597,6 +1600,14 @@ function syncLookChips() {
     });
 }
 
+/* The legend: a fold that opens on its little head. It takes too much
+   space standing open, so it is closed until asked for. */
+function renderKey(hasFlags = false) {
+    if (!els.key) return;
+    const rows = `<div><i class="k-now"></i>Where the story is</div><div><i class="k-pin"></i>Stopped here, as last drawn</div><div><i class="k-pass"></i>Passed through</div><div><i class="k-ride"></i>The vehicle, where a scene was narrated</div><div><i class="k-road"></i>Passed through on the road</div><div><i></i>A journey, with how it went</div>${flagsShown && hasFlags ? '<div><i class="k-flag"></i>Needs a look</div>' : ''}`;
+    els.key.innerHTML = `<button type="button" class="mz-map-keyhead" data-mz-map-keytoggle aria-expanded="${keyOpen}">Legend<span class="k-caret" aria-hidden="true"></span></button>${keyOpen ? rows : ''}`;
+}
+
 function renderWin() {
     if (!win || win.hidden) return;
 
@@ -1622,7 +1633,7 @@ function renderWin() {
     els.cartSub.textContent = `${places} places \u00b7 ${atlas.observations.length} scenes`;
 
     const hasFlags = atlas.flags.same.length || atlas.flags.ambiguous.length || atlas.flags.mobilePending.length;
-    els.key.innerHTML = `<div><i class="k-now"></i>Where the story is</div><div><i class="k-pin"></i>Stopped here, as last drawn</div><div><i class="k-pass"></i>Passed through</div><div><i class="k-ride"></i>The vehicle, where a scene was narrated</div><div><i class="k-road"></i>Passed through on the road</div><div><i></i>A journey, with how it went</div>${flagsShown && hasFlags ? '<div><i class="k-flag"></i>Needs a look</div>' : ''}`;
+    renderKey(hasFlags);
 
     renderIndex();
     renderDetail();
@@ -1713,7 +1724,7 @@ function seenHtml(node) {
         const obs = atlas.observations[index];
         const when = [obs.date, obs.time].filter(Boolean).join(' \u00b7 ') || 'undated';
         const who = obs.present?.length ? `<span class="who">${esc(obs.present.join(', '))}</span>` : '';
-        return `<li><span class="lines"><span class="when">${esc(when)}</span>${who}</span><button class="mz-btn-ghost mz-map-goto" type="button" data-mz-map-goto="${obs.at?.msgIndex ?? ''}">Turn ${(obs.at?.msgIndex ?? -1) + 1}</button></li>`;
+        return `<li><span class="lines"><span class="when">${esc(when)}</span>${who}</span><button class="mz-btn-ghost mz-map-edit" type="button" title="Edit this scene" aria-label="Edit this scene" data-mz-map-edit="${obs.at?.msgIndex ?? ''}">${faHtml('fa-solid fa-pencil')}</button><button class="mz-btn-ghost mz-map-goto" type="button" data-mz-map-goto="${obs.at?.msgIndex ?? ''}">Turn ${(obs.at?.msgIndex ?? -1) + 1}</button></li>`;
     }).join('');
 
     const more = node.visits.length > 3
@@ -1766,7 +1777,13 @@ function renderDetail() {
     const stoppedHere = node.stops > 0;
     const chips = [`<span class="mz-map-chip${mobile ? ' is-accent' : ''}">${mobile ? svg(`m-${travelMode(node.name).glyph}`) : ''}${mobile ? 'moves' : node.kind}</span>`];
     if (!mobile && !stoppedHere) chips.push('<span class="mz-map-chip">Passed through</span>');
-    if (!mobile) chips.push(`<span class="mz-map-chip">${isOutdoor(node) ? 'Outdoor' : 'Indoor'}</span>`);
+    if (!mobile) {
+        // the map's own indoor/outdoor verdicts (the classifier's majority),
+        // never the first tagged scene - the rail and the layout agree
+        const verdict = (lotClasses || classifyPlaces(atlas)).get(node.id) || '';
+        const outdoor = verdict ? verdict === 'outdoor' : isOutdoor(node);
+        chips.push(`<span class="mz-map-chip">${outdoor ? 'Outdoor' : 'Indoor'}</span>`);
+    }
     if (derived.nowId === node.id) chips.push('<span class="mz-map-chip is-accent">Now</span>');
 
     const flags = flagsShown ? flagsFor(node) : [];
@@ -1775,11 +1792,17 @@ function renderDetail() {
         .map(id => atlas.nodes[id])
         .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient').length;
 
-    // LAB-FLOORPLAN: the lot override - three-way, with the resolver's
-    // reason under Auto. Containers only; the decision lives in the chat.
-    const lotable = !mobile && (Number.isFinite(node.level) ? node.level : 99) >= 2;
-    const userLot = lotOverrides().get(node.key);
-    const lotWhy = lotInfo ? lotInfo.why.get(node.id) : '';
+    // LAB-FLOORPLAN: which site this place belongs to - VIEW ONLY (the
+    // decision is corrected in the scenes, never on the map). The innermost
+    // plate that holds the place names itself.
+    let owner = null;
+    let walk = node;
+    while (walk && !owner) {
+        const it = layout ? layout.items[walk.id] : null;
+        if (it && (it.lot || it.wing)) owner = walk;
+        walk = walk.parentId ? atlas.nodes[walk.parentId] : null;
+    }
+    const lotWhy = lotInfo && owner ? lotInfo.why.get(owner.id) : '';
     const reason = lotWhy === 'declared' ? 'declared by the story'
         : lotWhy === 'structural' ? 'guessed from structure'
             : lotWhy === 'override' ? 'set by hand' : '';
@@ -1790,11 +1813,7 @@ function renderDetail() {
             <div><h3>${esc(node.name)}</h3><p class="mz-map-crumb">${esc(path.slice(0, -1).join(' \u203a ') || 'Top level')}</p></div>
             <div class="mz-map-chips">${chips.join('')}</div>
             ${mobile && rooms ? `<button class="mz-btn-ghost mz-map-lookinside" type="button" data-mz-map-inside="${esc(node.key)}">Look inside \u00b7 ${rooms} ${rooms === 1 ? 'room' : 'rooms'}</button>` : ''}
-            ${lotable ? `<div class="mz-map-lotrow"><span class="mz-map-lotlabel">Site${reason ? ` <i>${esc(reason)}</i>` : ''}</span><div class="mz-map-seg" role="group" aria-label="Site">
-                <button type="button" aria-pressed="${userLot === undefined}" data-mz-map-lot="auto">Auto</button>
-                <button type="button" aria-pressed="${userLot === true}" data-mz-map-lot="on">Yes</button>
-                <button type="button" aria-pressed="${userLot === false}" data-mz-map-lot="off">No</button>
-            </div></div>` : ''}
+            ${owner ? `<div class="mz-map-lotrow"><span class="mz-map-lotlabel">${owner.id === node.id ? `Site${reason ? ` <i>${esc(reason)}</i>` : ''}` : `Part of: ${esc(owner.name)}`}</span></div>` : ''}
             ${flags.length ? `<ul class="mz-map-flags">${flags.map(text => `<li>${esc(text)}</li>`).join('')}</ul>` : ''}
             ${seenHtml(node)}
             ${whoHtml(node.id)}
@@ -2732,16 +2751,6 @@ function wireWin() {
             saveSettings();
             ensure();
             renderWin();
-        } else if (button.dataset.mzMapLot) {
-            // LAB-FLOORPLAN: the lot override - save it on the chat,
-            // re-resolve, re-lay, keep the selection.
-            const node = findByKey(selectedKey);
-            if (node) {
-                const pick = button.dataset.mzMapLot;
-                setLotOverride(node.key, pick === 'on' ? true : pick === 'off' ? false : null);
-                ensure();
-                renderWin();
-            }
         } else if (button.dataset.mzMapLook) {
             settings().mapTerrain = button.dataset.mzMapLook;
             saveSettings();
@@ -2770,6 +2779,24 @@ function wireWin() {
     });
 
     win.addEventListener('click', event => {
+        const keyToggle = event.target.closest('[data-mz-map-keytoggle]');
+        if (keyToggle) {
+            keyOpen = !keyOpen;
+            renderKey();
+            return;
+        }
+        const edit = event.target.closest('[data-mz-map-edit]');
+        if (edit) {
+            // the pencil: the narration pane's own scene editor - jump to
+            // the turn, then press its pencil (the scene is corrected there)
+            const index = Number(edit.dataset.mzMapEdit);
+            if (Number.isInteger(index) && index >= 0) {
+                closeMapWin();
+                gotoTurn?.(index);
+                document.querySelector(`[data-mz-action="scene-edit"][data-mz-scene-at="${index}"]`)?.click();
+            }
+            return;
+        }
         const goto = event.target.closest('[data-mz-map-goto]');
         if (!goto) return;
         const index = Number(goto.dataset.mzMapGoto);
