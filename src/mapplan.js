@@ -1,8 +1,9 @@
 /**
  * The floor-plan lab's pure core: an indoor container's rooms laid out on a
- * grid, doors where the story actually walked. LAB-FLOORPLAN - this whole
- * file is the lab; if the lab fails evaluation it goes in the bin whole and
- * nothing outside it survives (the seams in mapdata.js / map.js are tagged).
+ * grid, doors where the story actually walked. LAB-FLOORPLAN - APPROVED
+ * (v2.17.5) and implemented as the map's Floorplan mode. This whole file is
+ * one feature's core; the seams in mapdata.js / map.js stay tagged so the
+ * feature's boundary remains visible (Node mode is untouched by any of it).
  *
  * Pure like mapdata.js: names and walk pairs in, geometry out. Nothing here
  * stores, draws or fetches. The rules the geometry keeps:

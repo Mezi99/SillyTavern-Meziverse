@@ -1,8 +1,9 @@
 /**
- * The floor-plan lab's lot resolution (LAB-FLOORPLAN): which places are
- * indoor rooms, and which nodes are LOTS - the sites (house, school, castle,
- * compound) that draw as plates with plans inside and their own outdoor
- * attachments around them.
+ * The floor-plan lab's lot resolution (LAB-FLOORPLAN - APPROVED v2.17.5,
+ * shipped as the map's Floorplan mode): which places are indoor rooms, and
+ * which nodes are LOTS - the sites (house, school, castle, compound) that
+ * draw as plates with plans inside and their own outdoor attachments around
+ * them.
  *
  * Pure like mapdata.js and mapplan.js: an atlas in, classifications and lot
  * ids out. Nothing here stores, draws or fetches. The rules:

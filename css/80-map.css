@@ -408,7 +408,8 @@
 #mz-root[data-mz-motion="reduced"] .mzc-ping, #mz-root[data-mz-motion="reduced"] .mzc-leg.is-last { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mzc-ping, .mzc-leg.is-last { animation: none; } .mzc-world { transition: none; } }
 
-/* ---------- LAB-FLOORPLAN: lots and floor plans (lab feature, off by default) ----------
+/* ---------- LAB-FLOORPLAN: lots and floor plans (APPROVED v2.17.5 - the map's
+   Floorplan mode; these rules live only in that mode) ----------
    The plate and its fine dotted outline, hairline walls, picture-filled
    rooms, door swings and dotted trails. Theme tokens only; the mock's
    parchment values guide the alphas. The plan draws whole at every zoom,

@@ -1642,7 +1642,7 @@ function applyMap() {
         button.classList.toggle('is-on', isOn);
         button.setAttribute('aria-checked', String(isOn));
     }
-    // LAB-FLOORPLAN: the lab's toggle
+    // LAB-FLOORPLAN: the mode toggle (Node / Floorplan; approved v2.17.5)
     for (const button of root.querySelectorAll('[data-mz-action="map-plan"]')) {
         const isOn = !!settings().mapPlan;
         button.classList.toggle('is-on', isOn);
@@ -3317,7 +3317,7 @@ function wireActions() {
                 saveSettings();
                 break;
             case 'map-plan':
-                // LAB-FLOORPLAN: the lab's toggle - applyMap re-lays the
+                // LAB-FLOORPLAN: the mode toggle - applyMap re-lays the
                 // chart (the layout cache key reads the flag).
                 settings().mapPlan = !settings().mapPlan;
                 applyMap();

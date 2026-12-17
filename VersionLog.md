@@ -2,7 +2,9 @@
 
 ## 2.17.5 - 2026-12-17
 
-**One room is enough** - the author's third polish batch:
+**THE FLOOR-PLAN LAB IS APPROVED - it ships as the map's Floorplan mode.** Four test batches against real chats settled it (v2.17.0-v2.17.5): lots draw as content-hugging plates whose picture rooms tell two houses with the same rooms apart; the names are a hierarchy again (the site as written, the inner lot small-caps in the accent, fitted room labels that never spill their room); the ground and floors are vector stone in skin-aware tones; the plan draws whole at every zoom, the node map's rules; pictures rest muted and mark the story's room in full colour; and the map is a view - the rail shows "Part of: <lot>" and corrections belong to the scenes. The **Node | Floorplan** switch is the map's mode now (a diorama joins in the next upgrade). Wrapped to `main`: `mapPlan` off still draws the classic node map byte for byte (the frozen test stays), and the `LAB-FLOORPLAN` seams are marked approved - they document the feature's boundaries now.
+
+### The third polish batch: one room is enough
 
 - **A lone bedroom is a room, never a node.** The "two rooms" wall is gone: a resolved lot with ONE indoor place plates and plans it (passed-through rooms keep their small dot, as the rooms rules always said). Only a lot with nothing to draw stays ordinary. Eli's Bedroom draws on Eli's Apartment's plate now.
 - **The initials badges are gone** from the map (who is present in the current scene) - "where was last seen" comes later uncluttered. The rail's "Who has been here" stays.

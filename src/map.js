@@ -587,15 +587,15 @@ function isOutdoor(node) {
     return !!kinded && locationTagValue(kinded.locationTag) === 'outdoor';
 }
 
-/* LAB-FLOORPLAN: begin lab seam - lots on the chart (see the matching seams
-   in mapdata.js and src/mapplan.js). Delete this block, the marked spots in
-   renderChart, the LOD loop in applyTransform and the css block to take the
-   lab out whole. */
+/* LAB-FLOORPLAN: begin the feature's seam - lots on the chart (see the
+   matching seams in mapdata.js and src/mapplan.js). APPROVED v2.17.5 and
+   shipped as the map's Floorplan mode; the seam marks the feature's
+   boundary: delete this block, the marked spots in renderChart and the css
+   block to return the chart to Node mode only. */
 
-/* The far-zoom marks: thin-line, genre-neutral. The plan mark (a square
-   split by cross walls with door gaps) ships; the mock's doorway and site
-   marks are defined for later. Never a house icon - stories include space
-   stations, caves and fantasy sites. */
+/* The plan's thin-line marks: the mock's doorway and site marks; the door
+   swings and dotted trails draw with them. Never a house icon - stories
+   include space stations, caves and fantasy sites. */
 const LOT_GLYPHS = `<symbol id="mz-lotdoor" viewBox="-1.35 -1.2 2.7 2.4"><path d="M-.8 1V-.15A.8 .8 0 0 1 .8 -.15V1M-1.25 1H1.25"/></symbol>
 <symbol id="mz-lotsite" viewBox="-1.15 -1.15 2.3 2.3"><circle r=".72"/><circle r=".14"/><path d="M0 -1.05V-.8M0 .8V1.05M-1.05 0H-.8M.8 0H1.05"/></symbol>`;
 

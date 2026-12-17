@@ -1254,10 +1254,11 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
     const expands = node => kidsOf(node).length > 0
         && (depth === 99 || levelOf(node) < depth - 1);
 
-    /* LAB-FLOORPLAN: begin lab seam - lots and their floor plans
-       (src/mapplan.js, src/maplots.js). Delete this block, the block branch
-       in `lay`, the two lines in `walk` and the mapplan.js import to take
-       the lab out whole. */
+    /* LAB-FLOORPLAN: begin the feature's seam - lots and their floor plans
+       (src/mapplan.js, src/maplots.js). APPROVED v2.17.5, shipped as the
+       map's Floorplan mode; the seam marks the feature's boundary: delete
+       this block, the block branch in `lay`, the two lines in `walk` and the
+       mapplan.js import to leave Node mode only. */
     const lotsOn = lots instanceof Set && classes instanceof Map;
     const classOf = id => (classes instanceof Map ? classes.get(id) : '') || '';
     const indoorCount = node => {
