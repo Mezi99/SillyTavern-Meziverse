@@ -1,5 +1,9 @@
 # Meziverse — version log
 
+## 2.17.7 - 2026-12-18
+
+**The land follows the chart again.** The terrain's story-bake keyed only on `(chat, depth)`, so switching Node <-> Floorplan re-laid the chart at new positions but left the land at the old ones - the town/terrain drifted off the map until a Reseed (and again on the next switch). The bake now keys on the **mode and the lot hand** too, so the land re-bakes whenever the chart re-lays. Pre-existing (from the floor-plan lab's mode toggle, which re-lays without telling the land), surfaced while tuning the town - not from the recent map work.
+
 ## 2.17.6 - 2026-12-17
 
 **Journeys speak `transportMedium`** - the map's mode comes from the tag, never from a name:

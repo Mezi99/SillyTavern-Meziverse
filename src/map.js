@@ -2054,8 +2054,11 @@ function drawTerrain() {
     const on = terrainLayerOn() && !win.hidden && document.visibilityState !== 'hidden' && atlas && layout;
     terrainCanvas.hidden = !on;
     if (!on) return;
-    /* the story texture is baked per (chat, depth) - rare, and never stale */
-    const signature = `${lastSignature}|${layoutDepth}`;
+    /* the story texture is baked per (chat, depth, mode, lot hand) - rare,
+       and never stale. The mode and lot hand are part of it: a Node/Floorplan
+       switch re-lays the chart at new positions, so the land must re-bake to
+       follow it (it used to keep the old positions and drift). */
+    const signature = `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}`;
     if (terrainStory !== signature) {
         terrainStory = signature;
         const fresh = chartWalks && chartWalks.sig === signature ? chartWalks.walks : null;
