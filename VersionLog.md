@@ -1,5 +1,13 @@
 # Meziverse — version log
 
+## 2.17.9 - 2026-12-18
+
+**The map reads like a map** - head-location names and the land itself both fixed:
+
+- **Head-location names hug their content.** USA (the world/continent) names itself OUTSIDE its blob - a map title over the sea, never mid-land. Inner head locations (cities/areas with no scenes of their own) hug their content near their lots, in the accent like an inner plate (Choi Apartment), and dodge every name around them - and each other. `placeLotName`'s collision box is inflated to the real glyph width (the estimate let names overlap) and its nudge step scales with the label (a 6px step could not separate stacked names).
+- **The land is organic and textured.** The places-hull (the land that expands to contain the story) is a noise-wobbled patch, not a perfect circle, and it reaches past the flattened town core so the expanded land shows real terrain - no more grey bump.
+- A place never moves once placed: a new test guards the append-only rule as the story grows.
+
 ## 2.17.8 - 2026-12-18
 
 **The map grows around the story** - the placement is organic and the land hugs the places:

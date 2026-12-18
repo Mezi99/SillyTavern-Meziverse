@@ -416,9 +416,10 @@ export function townSources(layout, atlas, derived) {
         if (!node || node.kind === 'mobile' || node.kind === 'transient') continue;
         // The places-hull: every leaf and lot must sit on land, so the land
         // expands to contain them - a place is never in the sea, and more
-        // places just grow the land (uncapped).
-        if (item.pin) land.push({ ax: item.ax, ay: item.ay, r: Math.max(item.r || 17, 18) });
-        else if (item.lot || item.wing) land.push({ ax: item.ax, ay: item.ay, r: Math.max(item.r || 40, 26) });
+        // places just grow the land (uncapped). Wide enough to reach past the
+        // flattened town core, so the expanded land shows real terrain.
+        if (item.pin) land.push({ ax: item.ax, ay: item.ay, r: Math.max(item.r || 17, 62) });
+        else if (item.lot || item.wing) land.push({ ax: item.ax, ay: item.ay, r: (item.r || 40) + 42 });
         if (!item.pin) continue;
         const now = derived && derived.nowId === id;
         const stops = node.stops || 0;
@@ -563,12 +564,17 @@ float townField(vec2 p){
   for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
   return t;
 }
-/* the places-hull: a soft cap at every place the story put on the map (each
-   leaf and lot). The land EXPANDS to contain them - a place is never in the
-   sea, and the land grows with the story (uncapped locations are free). */
+/* the places-hull: an organic patch of land at every place the story put on
+   the map (each leaf and lot). The land EXPANDS to contain them - a place is
+   never in the sea, and the land grows with the story (uncapped locations
+   are free). A noise-wobbled edge, so no land is a perfect circle. */
 float landHull(vec2 p){
   float t=0.;
-  for(int i=0;i<MAXP;i++){if(i>=uNLand)break;vec4 q=uLand[i];if(q.z>.5){float d=length(p-q.xy);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
+  for(int i=0;i<MAXP;i++){if(i>=uNLand)break;vec4 q=uLand[i];if(q.z>.5){
+    float d=length(p-q.xy);
+    float wob=(vn(p*.035+q.xy*.01)-.5)*q.z*.55;
+    t=max(t,1.-ss(.55,1.,(d+wob)/q.z));
+  }}
   return t;
 }
 float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
