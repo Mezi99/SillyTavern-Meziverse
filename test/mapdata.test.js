@@ -637,6 +637,26 @@ test('an untagged ride keeps the generic route (old chats, no name guessing)', (
     assert.equal(leg.mode.glyph, 'route', 'no medium, no claim');
 });
 
+test('a place never moves once placed: a growing story keeps every spot', () => {
+    const first = obs(
+        ['USA', 'NYC', 'Queens', 'House', 'Kitchen'],
+        ['USA', 'NYC', 'Queens', 'House', 'Bedroom'],
+        ['USA', 'NYC', 'Queens', 'Shop'],
+    );
+    const l1 = layoutAtlas(buildAtlas(first), { depth: 99, landings: new Set() });
+    // the story grows: a return to an old room and a brand-new place
+    const grown = [...first, ...obs(['USA', 'NYC', 'Queens', 'House', 'Kitchen'], ['USA', 'NYC', 'Queens', 'Park'])];
+    const l2 = layoutAtlas(buildAtlas(grown), { depth: 99, landings: new Set() });
+    const spots = l1.order.filter(item => item.pin || item.lot);
+    assert.ok(spots.length >= 3, 'the first story has places');
+    for (const item of spots) {
+        const after = l2.items[item.n.id];
+        assert.ok(after, `${item.n.name} is still on the map`);
+        assert.equal(after.ax, item.ax, `${item.n.name} never moves (x)`);
+        assert.equal(after.ay, item.ay, `${item.n.name} never moves (y)`);
+    }
+});
+
 test('stoodPlaces: a land node draws for its own tags - the road never stands', () => {
     const atlas = buildAtlas(obs(
         ['USA', 'Residential Street', 'Accident Site'],

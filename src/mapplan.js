@@ -164,14 +164,17 @@ export function fitLabel(name, w, h, base = 8, min = 6.4) {
  */
 export function placeLotName(spec, obstacles) {
     const { name, size, ls = 0, cx, block, inner } = spec;
-    const w = name.length * size * LABEL_CHAR + ls * name.length;
+    // the collision box is inflated a touch: the real glyphs run wider than
+    // LABEL_CHAR's estimate, so a snug box let names overlap on the map
+    const w = (name.length * size * LABEL_CHAR + ls * name.length) * 1.45;
     const boxAt = baseline => ({ x: cx - w / 2, y: baseline - size, w, h: size * 1.2, baseline });
     const free = box => !obstacles.some(o => box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h);
     const first = inner ? block.y1 + 17 : block.y0 - 14;
     const second = inner ? block.y0 - 9 : block.y1 + 17;
     const out = inner ? 1 : -1;   // outward = away from the block
     const candidates = [first, second];
-    for (let k = 1; k <= 5; k += 1) candidates.push(first + out * k * 6);
+    // a nudge step must clear a whole line box, or stacked names still touch
+    for (let k = 1; k <= 8; k += 1) candidates.push(first + out * k * size * 1.5);
     for (const baseline of candidates) {
         const box = boxAt(baseline);
         if (free(box)) return box;

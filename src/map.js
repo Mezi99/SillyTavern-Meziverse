@@ -901,6 +901,34 @@ function lotGroupsSvg(lay, ctx) {
         return `<text class="mzc-lot-name ${spot.isInner ? 'is-inner' : 'is-site'}" x="${f1(spot.x + spot.w / 2)}" y="${f1(spot.baseline)}" text-anchor="middle">${esc(spot.isInner ? spot.name.toUpperCase() : spot.name)}</text>`;
     };
 
+    /* Inner head locations (cities/areas with no scenes of their own) hug
+       their content: named near their lots like the lot names, in the accent
+       like an inner plate - pushed through the SAME placer so they dodge
+       every name already placed (and each other). Never mid-land. */
+    const headNameSvg = [];
+    for (const item of lay.order) {
+        if (item.lot || item.wing || item.attach || item.pin) continue;
+        if (!Number.isInteger(item.n.level) || item.n.level < 1) continue;
+        const content = [];
+        const walk = at => {
+            for (const kid of at.kids || []) {
+                if (kid.lot || kid.wing || kid.pin) content.push(kid);
+                walk(kid);
+            }
+        };
+        walk(item);
+        if (!content.length) continue;
+        const box = content.reduce((b, c) => {
+            const r = c.r || 17;
+            return { x0: Math.min(b.x0, c.ax - r), y0: Math.min(b.y0, c.ay - r), x1: Math.max(b.x1, c.ax + r), y1: Math.max(b.y1, c.ay + r) };
+        }, { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+        const size = 8.2;
+        const name = item.n.name.toUpperCase();
+        const spot = placeLotName({ name, size, ls: size * 0.16, cx: (box.x0 + box.x1) / 2, block: box, inner: false }, nameObstacles);
+        nameObstacles.push(spot);
+        headNameSvg.push(`<text class="mzc-lot-name is-inner" x="${f1(spot.x + spot.w / 2)}" y="${f1(spot.baseline)}" text-anchor="middle">${esc(name)}</text>`);
+    }
+
     const groups = [];
     for (const item of lay.order) {
         if (!item.lot) continue;
@@ -993,7 +1021,8 @@ function lotGroupsSvg(lay, ctx) {
         // smaller, like a node map's pins.
         groups.push(`<g class="mzc-lot${sel === item.n.id ? ' is-sel' : ''}" data-node="${esc(item.n.key)}">${plateSvg}<g class="mzc-lot-mid">${mid.join('')}</g><g class="mzc-lot-near">${near.join('')}</g>${names.join('')}${plateNameSvg(item)}</g>`);
     }
-    return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
+    const head = headNameSvg.length ? `<g class="mzc-names">${headNameSvg.join('')}</g>` : '';
+    return (groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '') + head;
 }
 /* LAB-FLOORPLAN: end lab seam */
 
@@ -1281,46 +1310,21 @@ function renderChart(mode) {
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
 
-    /* territory names: regions along an arc, like an atlas plate. A
-       head-location name never lands on a lot's plate (that reads as "the
-       region is inside the lot") - each is nudged clear of the lots. */
+    /* The outermost region (the world/continent) names itself OUTSIDE its
+       blob - a map title over the sea, never inside the land. Inner head
+       locations hug their content and are named in the lot-name placer
+       (lotGroupsSvg) so they dodge every name around them. */
     const names = [];
-    const lotBoxes = containers
-        .filter(item => item.lot || item.wing || item.attach)
-        .map(item => ({ x: item.ax - item.r, y: item.ay - item.r, w: item.r * 2, h: item.r * 2 }));
-    const hitsLot = box => lotBoxes.some(o => box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h);
     containers.forEach(item => {
         // LAB-FLOORPLAN: a lot or an inner plate names itself above its
         // block, and an attachment names itself on its pin (the lab seam)
         if (item.lot || item.wing || item.attach) return;
-        const level = item.n.level;
-        const size = level === 0 ? 13 : level === 1 ? 10 : 9;
-        const text = level === 2 ? trunc(item.n.name, 22) : item.n.name.toUpperCase();
-        const w = text.length * size * 0.62;
-        if (level === 0) {
-            // the region name rides its arc; shrink the arc clear of the lots
-            let ra = item.r * 0.74;
-            for (let k = 0; k < 6; k += 1) {
-                if (!hitsLot({ x: item.ax - w / 2, y: item.ay + 6 - ra - size, w, h: size * 1.3 })) break;
-                ra *= 0.86;
-            }
-            const arc = `mzc-arc-${item.n.id}`;
-            names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath></text>`);
-        } else if (level === 1) {
-            let y = item.ay - item.r * 0.72;
-            for (let k = 0; k < 6; k += 1) {
-                if (!hitsLot({ x: item.ax - w / 2, y: y - size, w, h: size * 1.3 })) break;
-                y -= size * 1.5;
-            }
-            names.push(`<text class="mzc-name mzc-name-city" x="${f1(item.ax)}" y="${f1(y)}" text-anchor="middle">${esc(text)}</text>`);
-        } else {
-            let y = item.ay - item.r + 15;
-            for (let k = 0; k < 6; k += 1) {
-                if (!hitsLot({ x: item.ax - w / 2, y: y - size, w, h: size * 1.3 })) break;
-                y -= size * 1.5;
-            }
-            names.push(`<text class="mzc-name mzc-name-plot" x="${f1(item.ax)}" y="${f1(y)}" text-anchor="middle">${esc(text)}</text>`);
-        }
+        if (item.n.level !== 0) return;
+        // the world/continent: its name rides OUTSIDE its blob
+        const ra = item.r + 26;
+        const text = item.n.name.toUpperCase();
+        const arc = `mzc-arc-${item.n.id}`;
+        names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath></text>`);
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
 
