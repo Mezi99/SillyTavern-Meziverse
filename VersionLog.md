@@ -1,5 +1,14 @@
 # Meziverse — version log
 
+## 2.17.8 - 2026-12-18
+
+**The map grows around the story** - the placement is organic and the land hugs the places:
+
+- **Organic scatter.** The ring sweep is isotropic (the `x0.82` squash is gone) so places settle N/S/E/W with no horizontal banding, plus a subtle seeded wobble so it reads natural. Compact clusters kept. The root ring is seeded from the world's own first region (stable under chat rename + growth), so each world scatters uniquely and the same world reproduces exactly. Deterministic + append-only throughout.
+- **The land hugs the places.** A "places-hull" field in the terrain makes the sea-line yield around every leaf and lot: a place is never in the sea by construction, and more places just grow the land (uncapped locations are free). The outermost region (USA) still spans the whole landmass - it may sit over the sea, saying "the whole land is USA".
+- **Head-location names dodge the lots.** A region/city/plot name is nudged clear of a lot's plate (it used to land on one and read as "the region is inside the lot").
+- The frozen Node baseline is rebased to the new scatter (still byte-for-byte deterministic; it now guards the lab against the new classic).
+
 ## 2.17.7 - 2026-12-18
 
 **The land follows the chart again.** The terrain's story-bake keyed only on `(chat, depth)`, so switching Node <-> Floorplan re-laid the chart at new positions but left the land at the old ones - the town/terrain drifted off the map until a Reseed (and again on the next switch). The bake now keys on the **mode and the lot hand** too, so the land re-bakes whenever the chart re-lays. Pre-existing (from the floor-plan lab's mode toggle, which re-lays without telling the land), surfaced while tuning the town - not from the recent map work.

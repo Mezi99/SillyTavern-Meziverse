@@ -401,18 +401,25 @@ export function weatherFx(text) {
  * @param {object} atlas `buildAtlas` output (nodes carry stops/level/kind)
  * @param {object} derived `deriveLegs` output (nowId)
  * @returns {{pins:Array<{ax:number,ay:number,size:number,r:number}>,
- *            ters:Array<{ax:number,ay:number,r:number,w:number}>}}
+ *            ters:Array<{ax:number,ay:number,r:number,w:number}>,
+ *            land:Array<{ax:number,ay:number,r:number}>}}
  */
 export function townSources(layout, atlas, derived) {
     const items = (layout && layout.items) || {};
     const nodes = (atlas && atlas.nodes) || {};
     const pins = [];
+    const land = [];
     const terIds = new Set();
     for (const item of Object.values(items)) {
-        if (!item.pin) continue;
         const id = item.n && item.n.id;
         const node = nodes[id];
         if (!node || node.kind === 'mobile' || node.kind === 'transient') continue;
+        // The places-hull: every leaf and lot must sit on land, so the land
+        // expands to contain them - a place is never in the sea, and more
+        // places just grow the land (uncapped).
+        if (item.pin) land.push({ ax: item.ax, ay: item.ay, r: Math.max(item.r || 17, 18) });
+        else if (item.lot || item.wing) land.push({ ax: item.ax, ay: item.ay, r: Math.max(item.r || 40, 26) });
+        if (!item.pin) continue;
         const now = derived && derived.nowId === id;
         const stops = node.stops || 0;
         const stood = !!(stops || now);
@@ -439,7 +446,7 @@ export function townSources(layout, atlas, derived) {
         if (!item || !node) continue;
         ters.push({ ax: item.ax, ay: item.ay, r: item.r, w: node.level === 1 ? 0.55 : 0.8 });
     }
-    return { pins, ters };
+    return { pins, ters, land };
 }
 
 /**
@@ -526,8 +533,8 @@ uniform int uNR;
 uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
 uniform vec3 uRC[MAXR*3];
 uniform vec4 uWeather;
-uniform vec4 uPin[MAXP],uTer[MAXT],uLeg[MAXL];
-uniform int uNP,uNT,uNL;
+uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
+uniform int uNP,uNT,uNLand,uNL;
 uniform float uRelief,uWater,uForest,uTowns;
 
 float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -556,6 +563,14 @@ float townField(vec2 p){
   for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
   return t;
 }
+/* the places-hull: a soft cap at every place the story put on the map (each
+   leaf and lot). The land EXPANDS to contain them - a place is never in the
+   sea, and the land grows with the story (uncapped locations are free). */
+float landHull(vec2 p){
+  float t=0.;
+  for(int i=0;i<MAXP;i++){if(i>=uNLand)break;vec4 q=uLand[i];if(q.z>.5){float d=length(p-q.xy);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
+  return t;
+}
 float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
 float roadField(vec2 p,float w,float aa){
   vec2 wp=p+(vec2(vn(p*.045),vn(p*.045+9.))-.5)*16.;
@@ -570,7 +585,7 @@ float elev(vec2 p,float towns,float oct,out float landV,out int rid,out float mo
   vec2 sp=p+uSeedV;
   float wob=(fbm(sp*.016,min(oct,3.))-.5)*.6;
   if(oct>4.5)wob+=(fbm(sp*.05+5.,4.)-.5)*.09;
-  float land=S+wob;landV=land;
+  float land=max(S+wob,landHull(p));landV=land;
   vec4 P=uRegP[rid];
   float rug=clamp(P.x*uRelief,0.,1.5);
   vec2 q=sp+(vec2(fbm(sp*.012+3.,3.),fbm(sp*.012+9.,3.))-.5)*60.;
@@ -794,6 +809,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
     let scene = null;
     const pinBuf = new Float32Array(48 * 4);
     const terBuf = new Float32Array(20 * 4);
+    const landBuf = new Float32Array(48 * 4);
     const legBuf = new Float32Array(64 * 4);
     let qIndex = Math.max(0, Math.min(TERRAIN_QUALITY.length - 1, quality));
     /* Session-only quality guard: a GPU timer (when the driver exposes one)
@@ -841,6 +857,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             nRegions: roots.length,
             pins: towns.pins,
             ters: towns.ters,
+            land: towns.land,
             legs: roadCurves(layout, atlas, derived, walks),
             sea: hexToRgb(rec.sea || '#143a45'),
             shallow: hexToRgb(rec.shallow || '#2b7b82'),
@@ -907,7 +924,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         const y0 = cy - height / 2 / sx - 120, y1 = cy + height / 2 / sx + 120;
         const pinCap = qIndex >= 2 ? 48 : qIndex === 1 ? 36 : 24;
         const terCap = qIndex >= 2 ? 20 : qIndex === 1 ? 14 : 10;
-        let np = 0, nt = 0;
+        let np = 0, nt = 0, nlh = 0;
         for (const pin of scene.pins) {
             if (np >= pinCap) break;
             if (pin.ax < x0 || pin.ax > x1 || pin.ay < y0 || pin.ay > y1) continue;
@@ -920,10 +937,18 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             terBuf.set([ter.ax, ter.ay, ter.r, ter.w], nt * 4);
             nt += 1;
         }
+        for (const lh of scene.land) {
+            if (nlh >= 48) break;
+            if (lh.ax + lh.r < x0 || lh.ax - lh.r > x1 || lh.ay + lh.r < y0 || lh.ay - lh.r > y1) continue;
+            landBuf.set([lh.ax, lh.ay, lh.r, 1], nlh * 4);
+            nlh += 1;
+        }
         gl.uniform4fv(U.uPin, pinBuf);
         gl.uniform1i(U.uNP, np);
         gl.uniform4fv(U.uTer, terBuf);
         gl.uniform1i(U.uNT, nt);
+        gl.uniform4fv(U.uLand, landBuf);
+        gl.uniform1i(U.uNLand, nlh);
         /* the roads: culled like the towns, with a per-road share of the
            segment budget - a close-up road runs smooth, an overview samples
            coarser, and every road reaches its node exactly */

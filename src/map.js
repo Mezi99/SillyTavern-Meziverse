@@ -1281,21 +1281,45 @@ function renderChart(mode) {
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
 
-    /* territory names: regions along an arc, like an atlas plate */
+    /* territory names: regions along an arc, like an atlas plate. A
+       head-location name never lands on a lot's plate (that reads as "the
+       region is inside the lot") - each is nudged clear of the lots. */
     const names = [];
+    const lotBoxes = containers
+        .filter(item => item.lot || item.wing || item.attach)
+        .map(item => ({ x: item.ax - item.r, y: item.ay - item.r, w: item.r * 2, h: item.r * 2 }));
+    const hitsLot = box => lotBoxes.some(o => box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h);
     containers.forEach(item => {
         // LAB-FLOORPLAN: a lot or an inner plate names itself above its
         // block, and an attachment names itself on its pin (the lab seam)
         if (item.lot || item.wing || item.attach) return;
         const level = item.n.level;
+        const size = level === 0 ? 13 : level === 1 ? 10 : 9;
+        const text = level === 2 ? trunc(item.n.name, 22) : item.n.name.toUpperCase();
+        const w = text.length * size * 0.62;
         if (level === 0) {
-            const ra = item.r * 0.74;
+            // the region name rides its arc; shrink the arc clear of the lots
+            let ra = item.r * 0.74;
+            for (let k = 0; k < 6; k += 1) {
+                if (!hitsLot({ x: item.ax - w / 2, y: item.ay + 6 - ra - size, w, h: size * 1.3 })) break;
+                ra *= 0.86;
+            }
             const arc = `mzc-arc-${item.n.id}`;
-            names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(item.n.name.toUpperCase())}</textPath></text>`);
+            names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath></text>`);
         } else if (level === 1) {
-            names.push(`<text class="mzc-name mzc-name-city" x="${f1(item.ax)}" y="${f1(item.ay - item.r * 0.72)}" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text>`);
+            let y = item.ay - item.r * 0.72;
+            for (let k = 0; k < 6; k += 1) {
+                if (!hitsLot({ x: item.ax - w / 2, y: y - size, w, h: size * 1.3 })) break;
+                y -= size * 1.5;
+            }
+            names.push(`<text class="mzc-name mzc-name-city" x="${f1(item.ax)}" y="${f1(y)}" text-anchor="middle">${esc(text)}</text>`);
         } else {
-            names.push(`<text class="mzc-name mzc-name-plot" x="${f1(item.ax)}" y="${f1(item.ay - item.r + 15)}" text-anchor="middle">${esc(trunc(item.n.name, 22))}</text>`);
+            let y = item.ay - item.r + 15;
+            for (let k = 0; k < 6; k += 1) {
+                if (!hitsLot({ x: item.ax - w / 2, y: y - size, w, h: size * 1.3 })) break;
+                y -= size * 1.5;
+            }
+            names.push(`<text class="mzc-name mzc-name-plot" x="${f1(item.ax)}" y="${f1(y)}" text-anchor="middle">${esc(text)}</text>`);
         }
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);

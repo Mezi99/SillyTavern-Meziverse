@@ -1,6 +1,6 @@
 # Meziverse — how it works
 
-Technical notes for version 2.17.7 - the map's Floorplan mode (the floor-plan lot lab: **APPROVED and implemented**, wrapped to `main` from `Background_Module`). Written for whoever picks this up next - including future us.
+Technical notes for version 2.17.8 - the map's Floorplan mode (the floor-plan lot lab: **APPROVED and implemented**, wrapped to `main` from `Background_Module`). Written for whoever picks this up next - including future us.
 
 ## The one rule: Ride SillyTavern
 

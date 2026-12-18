@@ -1173,7 +1173,9 @@ export function walkedPath(ax, ay, bx, by, seed, bow = 0, steps = 8) {
  * so a newcomer can only claim a free slot. The ring search starts at a
  * radius independent of the item's own size, too: a plate that grows (a
  * house gains a room) keeps its slot unless the growth truly collides.
- * The ring step is squashed to 0.82 so clusters read wider than tall.
+ * The scatter is isotropic - a round ring, so places settle in every
+ * direction with no horizontal banding - with a subtle seeded wobble off the
+ * ring points so it reads organic, not grid-like.
  *
  * @returns {number} the radius enclosing the placed cluster
  */
@@ -1192,6 +1194,11 @@ function pack(items, gap, seed) {
         const cx = placed.reduce((sum, p) => sum + p.x, 0) / placed.length;
         const cy = placed.reduce((sum, p) => sum + p.y, 0) / placed.length;
         const start = rand() * 6.2832;
+        // a subtle organic wobble (seeded, deterministic): nudges the slot off
+        // the exact ring point so placement reads natural, not grid-like.
+        const wob = gap * 0.45;
+        const wobX = (rand() - 0.5) * wob;
+        const wobY = (rand() - 0.5) * wob;
 
         for (let rho = 0; rho < 4000; rho += 5) {
             let best = null;
@@ -1199,7 +1206,7 @@ function pack(items, gap, seed) {
             for (let step = 0; step < 28; step += 1) {
                 const angle = start + step * 6.2832 / 28;
                 const x = Math.cos(angle) * rho;
-                const y = Math.sin(angle) * rho * 0.82;
+                const y = Math.sin(angle) * rho;
                 if (placed.every(p => Math.hypot(p.x - x, p.y - y) >= p.r + item.r + gap)) {
                     const distance = Math.hypot(x - cx, y - cy);
                     if (distance < bestDistance) {
@@ -1209,8 +1216,11 @@ function pack(items, gap, seed) {
                 }
             }
             if (best) {
-                item.x = best.x;
-                item.y = best.y;
+                const nx = best.x + wobX;
+                const ny = best.y + wobY;
+                const clear = placed.every(p => Math.hypot(p.x - nx, p.y - ny) >= p.r + item.r + gap);
+                item.x = clear ? nx : best.x;
+                item.y = clear ? ny : best.y;
                 placed.push(item);
                 return;
             }
@@ -1555,7 +1565,11 @@ export function layoutAtlas(atlas, { depth = 4, inside = '', landings = null, lo
             .map(id => nodes[id])
             .filter(node => node && node.kind !== 'mobile' && node.kind !== 'transient'))
         .map(lay);
-    pack(roots, 130, 7);
+    // The root ring is seeded from the world's own first region (stable under
+    // chat rename and story growth - the first region never changes), so each
+    // world scatters uniquely while the same world reproduces exactly.
+    const worldSeed = roots.length ? hashFold(roots[0].n.fold) : 7;
+    pack(roots, 130, worldSeed);
 
     const out = { items: {}, order: [], roots, bounds: null };
     const walk = (item, ox, oy) => {
