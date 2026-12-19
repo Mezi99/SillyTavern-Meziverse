@@ -1313,14 +1313,15 @@ function renderChart(mode) {
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
 
     /* Names. The outermost land (the world/continent - USA, a future Japan)
-       names itself BIG and FADED across its landmass, like a real map's
-       continent name. A city/area head names itself on the top pixel of its
-       own blob outline - the blob is a wobbled, 0.9-squashed ellipse, so its
-       real top sits lower than the bounding circle and a nested head's name
-       stays off the blob above it. Only a PURE CONTAINER (no messages, not a
-       lot, not inside one) wears the theme colour; a lot or a place with
-       scenes keeps the plain site name - never a mislabeled lot, never a lost
-       name. Same in Node and Floorplan (the blobs are shared). */
+       names itself BIG and FADED on the sea OUTSIDE its blob, like a real
+       map's continent name (never hidden behind the land). A city/area head
+       names itself on the top pixel of its own blob outline - the blob is a
+       wobbled, 0.9-squashed ellipse, so its real top sits lower than the
+       bounding circle and a nested head's name stays off the blob above it.
+       Theme colour is for a PURE CONTAINER (no messages, not a lot, not inside
+       one). In Node mode lot/scene places keep the inner head style (same
+       class as a pure container) but their original case; Floorplan is
+       unchanged (lots/rooms return early and name themselves on their plan). */
     const names = [];
     const lotSet = labelLots ? labelLots.ids : null;
     const isLotNode = node => !!lotSet && lotSet.has(node.id);
@@ -1338,16 +1339,23 @@ function renderChart(mode) {
         const text = node.name.toUpperCase();
         const level = Number.isFinite(node.level) ? node.level : 3;
         if (level === 0) {
-            // a continent / master head: big + faded, spread across the land
-            names.push(`<text class="mzc-name mzc-name-region" x="${f1(item.ax)}" y="${f1(item.ay)}" text-anchor="middle">${esc(text)}</text>`);
+            // a continent / master head: big + faded, out on the sea (not over the land)
+            const ra = item.r + 26;
+            const arc = `mzc-arc-${item.n.id}`;
+            names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath></text>`);
             return;
         }
-        // a city/area head: the theme colour only for a pure container
+        // a city/area head: theme colour for a pure container; in Node mode a
+        // lot/scene place keeps the inner style (same class as Harlem) but its
+        // original case. Floorplan lots/rooms already returned early above.
         const pure = !node.stops && !isLotNode(node) && !inLotNode(node);
-        const size = pure ? 8.2 : 12.5;
+        const nodeLot = !layoutPlans && isLotNode(node);
+        const accent = pure || nodeLot;
+        const size = accent ? 8.2 : 12.5;
         const amp = level === 1 ? 0.09 : 0.07;
         const top = blobTop(item.ax, item.ay, item.r, hashFold(node.fold), amp);
-        names.push(`<text class="mzc-lot-name ${pure ? 'is-inner' : 'is-site'}" x="${f1(top.x)}" y="${f1(top.y + size * 0.3)}" text-anchor="middle">${esc(text)}</text>`);
+        const label = nodeLot ? node.name : text;
+        names.push(`<text class="mzc-lot-name ${accent ? 'is-inner' : 'is-site'}" x="${f1(top.x)}" y="${f1(top.y + size * 0.3)}" text-anchor="middle">${esc(label)}</text>`);
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
 
