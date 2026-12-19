@@ -128,7 +128,7 @@
 .mzc-terr.is-sel { stroke: var(--mz-accent); stroke-width: 2; stroke-dasharray: none; }
 
 .mzc-name { fill: var(--mzc-name); pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; stroke-linejoin: round; stroke-opacity: .7; }
-.mzc-name-region { font-size: 17px; font-weight: 600; letter-spacing: .34em; }
+.mzc-name-region { font-size: 27px; font-weight: 600; letter-spacing: .34em; opacity: .5; }
 .mzc-name-city { font-size: 11px; font-weight: 600; letter-spacing: .22em; }
 .mzc-name-plot { font-size: 10.5px; font-weight: 500; letter-spacing: .02em; }
 

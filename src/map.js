@@ -66,6 +66,7 @@ let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layou
 let layoutLots = null;    // LAB-FLOORPLAN: ...and so is the user's lot hand
 let lotClasses = null;    // LAB-FLOORPLAN: per-place indoor/outdoor verdicts
 let lotInfo = null;       // LAB-FLOORPLAN: the resolved lots ({ ids, why, rejected })
+let labelLots = null;     // the resolved lots for NAME classification (both Node and Floorplan)
 
 let lastSignature = null;
 let lastChatId = null;
@@ -471,8 +472,14 @@ function ensure() {
         layoutDepth = depth;
         layoutPlans = planOn;
         layoutLots = overrideSig;
-        lotClasses = planOn ? classifyPlaces(atlas) : null;
-        lotInfo = planOn ? resolveLots(atlas, lotClasses, overrides) : null;
+        // The resolved lots are needed for NAME classification in BOTH modes
+        // (a theme-color name is one that is not a lot and not inside one), so
+        // they are computed always - but only Floorplan builds lot plates, so
+        // `lotInfo`/`lotClasses` stay gated to planOn and Node renders as ever.
+        const allClasses = classifyPlaces(atlas);
+        labelLots = resolveLots(atlas, allClasses, overrides);
+        lotClasses = planOn ? allClasses : null;
+        lotInfo = planOn ? labelLots : null;
         layout = layoutAtlas(atlas, {
             depth,
             landings: landingsFrom(derived),
@@ -1013,7 +1020,12 @@ function randomFrom(seed) {
 }
 
 /** A soft land outline: 18 name-seeded points, smoothed closed. */
-function blob(cx, cy, r, seed, amp) {
+/* The blob's outline points: a wobbled ring, vertically squashed to 0.9,
+   fully determined by its seed. The path and a label's anchor both read
+   these, so a name can sit on the exact pixel the outline draws - the real
+   top is lower than the bounding circle (the 0.9 squash), so anchoring to
+   it is what keeps a nested head's name off the blob above it. */
+function blobPoints(cx, cy, r, seed, amp) {
     const rand = randomFrom(seed);
     const phase = [rand() * 6, rand() * 6, rand() * 6];
     const count = 18;
@@ -1023,6 +1035,20 @@ function blob(cx, cy, r, seed, amp) {
         const k = 1 + amp * (Math.sin(2 * t + phase[0]) * 0.55 + Math.sin(3 * t + phase[1]) * 0.3 + Math.sin(5 * t + phase[2]) * 0.2);
         pts.push([cx + Math.cos(t) * r * k, cy + Math.sin(t) * r * k * 0.9]);
     }
+    return pts;
+}
+
+/** The topmost pixel of a blob's outline - where a head's name is anchored. */
+function blobTop(cx, cy, r, seed, amp) {
+    const pts = blobPoints(cx, cy, r, seed, amp);
+    let top = pts[0];
+    for (const p of pts) if (p[1] < top[1]) top = p;
+    return { x: top[0], y: top[1] };
+}
+
+function blob(cx, cy, r, seed, amp) {
+    const pts = blobPoints(cx, cy, r, seed, amp);
+    const count = pts.length;
     let d = `M${f1(pts[0][0])} ${f1(pts[0][1])}`;
     for (let i = 0; i < count; i += 1) {
         const p0 = pts[(i - 1 + count) % count];
@@ -1286,29 +1312,42 @@ function renderChart(mode) {
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
 
-    /* The outermost region (the world/continent) names itself OUTSIDE its
-       blob - a map title over the sea, never inside the land. Every inner
-       head location (a city/area with no scenes of its own - just a circled
-       blob) names itself ON its blob's top line. The blob line is empty
-       space - the lots it contains never reach it - so it is a safe, natural
-       anchor: a nested head's blob is smaller, so its top sits lower and the
-       two never collide. Same in Node and Floorplan (the blobs are shared). */
+    /* Names. The outermost land (the world/continent - USA, a future Japan)
+       names itself BIG and FADED across its landmass, like a real map's
+       continent name. A city/area head names itself on the top pixel of its
+       own blob outline - the blob is a wobbled, 0.9-squashed ellipse, so its
+       real top sits lower than the bounding circle and a nested head's name
+       stays off the blob above it. Only a PURE CONTAINER (no messages, not a
+       lot, not inside one) wears the theme colour; a lot or a place with
+       scenes keeps the plain site name - never a mislabeled lot, never a lost
+       name. Same in Node and Floorplan (the blobs are shared). */
     const names = [];
+    const lotSet = labelLots ? labelLots.ids : null;
+    const isLotNode = node => !!lotSet && lotSet.has(node.id);
+    const inLotNode = node => {
+        for (let up = node.parentId ? nodes[node.parentId] : null; up; up = up.parentId ? nodes[up.parentId] : null) {
+            if (lotSet && lotSet.has(up.id)) return true;
+        }
+        return false;
+    };
     containers.forEach(item => {
-        // LAB-FLOORPLAN: a lot or an inner plate names itself above its
-        // block, and an attachment names itself on its pin (the lab seam)
-        if (item.lot || item.wing || item.attach) return;
-        const text = item.n.name.toUpperCase();
-        if (item.n.level !== 0) {
-            // an inner head: on the top line of its own blob
-            const size = 8.2;
-            names.push(`<text class="mzc-lot-name is-inner" x="${f1(item.ax)}" y="${f1(item.ay - item.r + 3)}" text-anchor="middle" font-size="${f1(size)}">${esc(text)}</text>`);
+        // LAB-FLOORPLAN: a lot, an inner plate or a room names itself where
+        // its plan draws; an attachment names itself on its pin (the lab seam)
+        if (item.lot || item.wing || item.attach || item.room) return;
+        const node = item.n;
+        const text = node.name.toUpperCase();
+        const level = Number.isFinite(node.level) ? node.level : 3;
+        if (level === 0) {
+            // a continent / master head: big + faded, spread across the land
+            names.push(`<text class="mzc-name mzc-name-region" x="${f1(item.ax)}" y="${f1(item.ay)}" text-anchor="middle">${esc(text)}</text>`);
             return;
         }
-        // the world/continent: its name rides OUTSIDE its blob
-        const ra = item.r + 26;
-        const arc = `mzc-arc-${item.n.id}`;
-        names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath></text>`);
+        // a city/area head: the theme colour only for a pure container
+        const pure = !node.stops && !isLotNode(node) && !inLotNode(node);
+        const size = pure ? 8.2 : 12.5;
+        const amp = level === 1 ? 0.09 : 0.07;
+        const top = blobTop(item.ax, item.ay, item.r, hashFold(node.fold), amp);
+        names.push(`<text class="mzc-lot-name ${pure ? 'is-inner' : 'is-site'}" x="${f1(top.x)}" y="${f1(top.y + size * 0.3)}" text-anchor="middle">${esc(text)}</text>`);
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
 
