@@ -1345,17 +1345,19 @@ function renderChart(mode) {
             names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath></text>`);
             return;
         }
-        // a city/area head: theme colour for a pure container; in Node mode a
-        // lot/scene place keeps the inner style (same class as Harlem) but its
-        // original case. Floorplan lots/rooms already returned early above.
+        // Node-mode names use the SAME two styles as a Floorplan plate: a
+        // site lot is is-site (white/bigger, original case); an inner plate /
+        // wing inside a lot, and a pure container, are is-inner (theme colour,
+        // small caps). Floorplan lots/wings/rooms returned early above, so
+        // this only shapes Node - and both modes now read alike.
         const pure = !node.stops && !isLotNode(node) && !inLotNode(node);
-        const nodeLot = !layoutPlans && isLotNode(node);
-        const accent = pure || nodeLot;
-        const size = accent ? 8.2 : 12.5;
+        const wing = !isLotNode(node) && inLotNode(node);
+        const inner = pure || wing;
+        const size = inner ? 8.2 : 12.5;
         const amp = level === 1 ? 0.09 : 0.07;
         const top = blobTop(item.ax, item.ay, item.r, hashFold(node.fold), amp);
-        const label = nodeLot ? node.name : text;
-        names.push(`<text class="mzc-lot-name ${accent ? 'is-inner' : 'is-site'}" x="${f1(top.x)}" y="${f1(top.y + size * 0.3)}" text-anchor="middle">${esc(label)}</text>`);
+        const label = inner ? text : node.name;
+        names.push(`<text class="mzc-lot-name ${inner ? 'is-inner' : 'is-site'}" x="${f1(top.x)}" y="${f1(top.y + size * 0.3)}" text-anchor="middle">${esc(label)}</text>`);
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
 
