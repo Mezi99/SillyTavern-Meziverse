@@ -391,11 +391,12 @@ export function weatherFx(text) {
 /* ---------- the towns: where the story stood ---------- */
 
 /**
- * The town field's sources: the pins the story actually stood in, and the
- * city / plot territories those pins belong to - never regions, never a
- * whole blob (the mockup paints towns at places, not across lands). Each
- * pin carries the fog clearing it earns (200 now / 160 stopped / 112
- * passed), so one list serves both fields.
+ * The town field's sources: the place pins the story discovered through
+ * narration. Each narrated pin gets a fixed, local paved glow (constant by
+ * level/type - never by visit count, never by a territory's blob radius) so
+ * the terrain shows through and no whole land is washed beige. "Discovered"
+ * is uniform: a stood-in place and a passed-through place both count.
+ * Fog clearing stays separate (200 now / 160 stopped / 112 passed).
  *
  * @param {object} layout `layoutAtlas` output (items with ax/ay/r/pin)
  * @param {object} atlas `buildAtlas` output (nodes carry stops/level/kind)
@@ -409,7 +410,6 @@ export function townSources(layout, atlas, derived) {
     const nodes = (atlas && atlas.nodes) || {};
     const pins = [];
     const land = [];
-    const terIds = new Set();
     for (const item of Object.values(items)) {
         const id = item.n && item.n.id;
         const node = nodes[id];
@@ -423,31 +423,18 @@ export function townSources(layout, atlas, derived) {
         if (!item.pin) continue;
         const now = derived && derived.nowId === id;
         const stops = node.stops || 0;
-        const stood = !!(stops || now);
         const level = Number.isFinite(node.level) ? node.level : 3;
         pins.push({
             ax: item.ax,
             ay: item.ay,
-            // passed-through places get no town glow - just their clearing
-            size: stood ? (level <= 1 ? 46 : level === 2 ? 34 : 24) : 0,
+            // discovered through narration = paved, uniform (stood or passed through);
+            // fixed by type, never by visit count and never a territory blob
+            size: level <= 1 ? 130 : level === 2 ? 100 : 75,
             r: now ? 200 : stops ? 160 : 112,
         });
-        if (!stood) continue;
-        for (let at = node; at; at = at.parentId ? nodes[at.parentId] : null) {
-            if (at.kind === 'mobile' || at.kind === 'transient') continue;
-            const holder = items[at.id];
-            const lvl = Number.isFinite(at.level) ? at.level : 3;
-            if (holder && !holder.pin && (lvl === 1 || lvl === 2)) terIds.add(at.id);
-        }
     }
-    const ters = [];
-    for (const id of terIds) {
-        const item = items[id];
-        const node = nodes[id];
-        if (!item || !node) continue;
-        ters.push({ ax: item.ax, ay: item.ay, r: item.r, w: node.level === 1 ? 0.55 : 0.8 });
-    }
-    return { pins, ters, land };
+    // No territory (ters) wash: towns paint at discovered places only, never a whole blob.
+    return { pins, ters: [], land };
 }
 
 /**
@@ -560,7 +547,7 @@ void regionField(vec2 p,out float S,out int rid){
    city/plot discs, MAX-combined so stacking never grows the town */
 float townField(vec2 p){
   float t=0.;
-  for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];if(q.z>.5){float d=length(p-q.xy);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
+  for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];if(q.z>.5){float d=length(p-q.xy);float wob=(vn(p*.05+q.xy*.013)-.5)*q.z*.45;d=max(d+wob,0.);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
   for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
   return t;
 }

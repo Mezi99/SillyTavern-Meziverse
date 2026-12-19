@@ -1,5 +1,13 @@
 # Meziverse — version log
 
+## 2.17.11 - 2026-12-19
+
+**Paved ground belongs to places, not whole lands** - the map's town paint is local now:
+
+- **No more huge town circles.** The territory-blob wash (a whole city/plot painted beige) is gone - it hid the terrain under giant discs. A paved mark now belongs to a discovered place itself, never to a whole land.
+- **Discovered = paved, locally and uniformly.** Each narrated place gets a fixed local paved glow by level (stood-in and passed-through the same - discovered is discovered), never scaled by visit count. The radius reads around nodes and peeks beyond lot footprints, and close places merge into continuous paved ground.
+- **Organic, not a perfect circle.** The glow is a noise-wobbled blob (deterministic), so it reads like ground, not a stamped disc. Fog clearing (now/stopped/passed) is unchanged.
+
 ## 2.17.10 - 2026-12-19
 
 **The map's names land right** - one label language in both modes, and the continent named from the sea:
