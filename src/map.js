@@ -33,7 +33,7 @@ import { faHtml } from './icons.js';
 import { locationTagValue } from './scene.js';
 import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
 import { mapMiniOn, mapOn, saveSettings, settings } from './settings.js';
-import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord, weatherFx } from './terrain.js';
+import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord } from './terrain.js';
 
 const LOG = '[Meziverse map]';
 
@@ -2142,9 +2142,9 @@ function drawTerrain() {
     }
     terrainDirty = false;
     terrainLastDraw = nowMs;
-    /* the sky over the land: the scene's own hour and weather - dawn light,
-       night tint, rain on the hills - or a plain day when the story has
-       said nothing. The flat chart stays itself. */
+    /* the sky over the land: the scene's own hour - dawn light, day, dusk,
+       night tint - or a plain day when the story has said nothing. The flat
+       chart stays itself. */
     const scene = atlas.observations?.[atlas.observations.length - 1] || null;
     const skyOn = !!settings().mapTerrainSky && settings().mapTerrain !== 'flat';
     terrain.draw({
@@ -2159,7 +2159,6 @@ function drawTerrain() {
         fog: !!settings().mapTerrainFog && settings().mapTerrain !== 'flat',
         fogOnly: settings().mapTerrain === 'flat',
         sky: skyOn && scene ? skyFor(scene.hour) : null,
-        weather: skyOn && scene ? weatherFx(scene.weather) : null,
         acc: mapInk(terrainStore() || {}),
     });
     // how many frames the land has drawn - the quiet proof it is alive

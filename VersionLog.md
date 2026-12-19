@@ -1,5 +1,14 @@
 # Meziverse — version log
 
+## 2.17.13 - 2026-12-20
+
+**The map stops pretending to have weather** - the 2D canvas map draws no weather overlay anymore:
+
+- **Weather effects off the map.** The rain / snow / sand / storm / fog-veil overlay the terrain shader painted is gone. It never looked right on a flat 2D map and never synced with all the weather tags - so it's removed, not hidden. If a future diorama mode wants weather effects, they get redrawn there.
+- **Day and night stay.** The land still follows the scene's own clock - dawn light, day, dusk, night tint (the `skyFor` daylight curve, scene-clock driven). Nothing about the day/night sky changed. Fog of war, the drifting fog/water and the terrain colours are untouched too.
+- **The background weather is untouched.** The extension window's weather (rain, snow, lights, sun/moon, frost - the whole stage pipeline) plays exactly as before. This is the map's weather only.
+- **A lighter map.** Settings row "Sky and weather" is now "Day / night sky" (same toggle).
+
 ## 2.17.12 - 2026-12-19
 
 **The continents go organic** - the head-location land shape is no longer a round blob:

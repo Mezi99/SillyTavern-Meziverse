@@ -159,9 +159,8 @@ const DEFAULTS = {
     // places the story stood still in. Works on both looks - over Flat it
     // is a veil on the plain chart.
     mapTerrainFog: true,
-    // Sky and weather: the land follows the scene's own hour and weather -
-    // dawn light, night tint, rain or dust on the hills. The Ink land only;
-    // the flat chart stays itself.
+    // Sky / day-night: the land follows the scene's own hour - dawn light,
+    // day, dusk, night tint. The Ink land only; the flat chart stays itself.
     mapTerrainSky: true,
     // LAB-FLOORPLAN (APPROVED v2.17.5 - the map's Floorplan mode): indoor
     // places draw as floor plans instead of pins in a blob. The mode toggle
