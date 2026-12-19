@@ -429,7 +429,7 @@ export function townSources(layout, atlas, derived) {
             ay: item.ay,
             // discovered through narration = paved, uniform (stood or passed through);
             // fixed by type, never by visit count and never a territory blob
-            size: level <= 1 ? 46 : level === 2 ? 34 : 24,
+            size: level <= 1 ? 110 : level === 2 ? 85 : 60,
             r: now ? 200 : stops ? 160 : 112,
         });
     }
