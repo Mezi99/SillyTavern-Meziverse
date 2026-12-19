@@ -1,5 +1,12 @@
 # Meziverse — version log
 
+## 2.17.12 - 2026-12-19
+
+**The continents go organic** - the head-location land shape is no longer a round blob:
+
+- **Abstract, wobbled continent edge.** The base land (region/continent) uses a richer 5-harmonic wobble (same formula in the SVG outline and the terrain shader, kept in sync) with a higher amplitude, so the coastline reads organic instead of circular. The places-hull still expands the land around discovered places.
+- **Tuning (land shape numbers).** To retune the land silhouette, change the amplitude in BOTH places (keep them in sync): `src/map.js` `blobPoints()` callers set `amp` per level (level 0 = continent, level 1 = city, level 2 = plot) — currently `0.32 / 0.26 / 0.21`; `src/terrain.js` bakes the root amp as `regB.w` in `updateScene()` (currently `0.32`, must match level 0) and `regionField()` holds the matching harmonic formula. Higher = wilder/more pinched (can look islandy and can collide neighbors at very high values like 0.45); lower = rounder. The harmonic mix is the `k = 1 + amp*(...)` line in both `map.js` (`blobPoints`) and `terrain.js` (`regionField`).
+
 ## 2.17.11 - 2026-12-19
 
 **Paved ground belongs to places, not whole lands** - the map's town paint is local now:

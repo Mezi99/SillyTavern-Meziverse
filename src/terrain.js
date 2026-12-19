@@ -536,7 +536,7 @@ void regionField(vec2 p,out float S,out int rid){
   for(int i=0;i<MAXR;i++){if(i>=uNR)break;
     vec4 r=uReg[i],b=uRegB[i];vec2 q=p-r.xy;q.y/=.9;
     float t=atan(q.y,q.x);
-    float k=1.+b.w*(sin(2.*t+b.x)*.55+sin(3.*t+b.y)*.3+sin(5.*t+b.z)*.2);
+    float k=1.+b.w*(sin(2.*t+b.x)*.42+sin(3.*t+b.y)*.26+sin(5.*t+b.z)*.16+sin(7.*t+b.x+b.y)*.10+sin(11.*t+b.z-b.x)*.06);
     float d=r.z*k-length(q);
     if(d>best){best=d;bi=i;}
   }
@@ -839,7 +839,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
                 || { ...ratiosFromText([], fold), colors: paletteFromSamples([], fold) };
             const rand = randomFrom(hashFold(fold));
             reg.set([root.ax, root.ay, root.r, 0], i * 4);
-            regB.set([rand() * 6, rand() * 6, rand() * 6, 0.12], i * 4);
+            regB.set([rand() * 6, rand() * 6, rand() * 6, 0.32], i * 4);
             regP.set([region.rugged, region.forest, region.water, 0], i * 4);
             (region.colors || []).slice(0, 3).forEach((color, k) => rc.set(hexToRgb(color), i * 9 + k * 3));
         });

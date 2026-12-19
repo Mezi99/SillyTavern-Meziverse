@@ -1032,7 +1032,7 @@ function blobPoints(cx, cy, r, seed, amp) {
     const pts = [];
     for (let i = 0; i < count; i += 1) {
         const t = i / count * 6.2832;
-        const k = 1 + amp * (Math.sin(2 * t + phase[0]) * 0.55 + Math.sin(3 * t + phase[1]) * 0.3 + Math.sin(5 * t + phase[2]) * 0.2);
+        const k = 1 + amp * (Math.sin(2 * t + phase[0]) * 0.42 + Math.sin(3 * t + phase[1]) * 0.26 + Math.sin(5 * t + phase[2]) * 0.16 + Math.sin(7 * t + phase[0] + phase[1]) * 0.10 + Math.sin(11 * t + phase[2] - phase[0]) * 0.06);
         pts.push([cx + Math.cos(t) * r * k, cy + Math.sin(t) * r * k * 0.9]);
     }
     return pts;
@@ -1299,7 +1299,7 @@ function renderChart(mode) {
     containers.slice().sort((a, b) => b.r - a.r).forEach(item => {
         const level = item.n.level;
         const cls = item.n.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
-        const amp = level === 0 ? 0.12 : level === 1 ? 0.09 : 0.07;
+        const amp = level === 0 ? 0.32 : level === 1 ? 0.26 : 0.21;
         const d = blob(item.ax, item.ay, item.r, hashFold(item.n.fold), amp);
         // LAB-FLOORPLAN: a lot's plate IS its territory (and an inner
         // plate's or a sub-lot's shape is its own) - the old blob is not
@@ -1354,7 +1354,7 @@ function renderChart(mode) {
         const wing = !isLotNode(node) && inLotNode(node);
         const inner = pure || wing;
         const size = inner ? 8.2 : 12.5;
-        const amp = level === 1 ? 0.09 : 0.07;
+        const amp = level === 1 ? 0.26 : 0.21;
         const top = blobTop(item.ax, item.ay, item.r, hashFold(node.fold), amp);
         const label = inner ? text : node.name;
         names.push(`<text class="mzc-lot-name ${inner ? 'is-inner' : 'is-site'}" x="${f1(top.x)}" y="${f1(top.y + size * 0.3)}" text-anchor="middle">${esc(label)}</text>`);
