@@ -233,9 +233,9 @@ test('townSources: discovered pins get a fixed local paved glow (no territory wa
     assert.equal(stopped.r, 160, 'a stopped pin, the middle clearing');
     assert.equal(passed.r, 112, 'a passed pin keeps a small clearing');
     // paving is uniform: discovered = paved, fixed by level/type, never by visit count
-    assert.equal(now.size, 60, 'a level-3 place gets a fixed local paved glow');
-    assert.equal(stopped.size, 60, 'stood-in is paved the same fixed size');
-    assert.equal(passed.size, 60, 'a passed-through narrated place is paved the same (discovered)');
+    assert.equal(now.size, 75, 'a level-3 place gets a fixed local paved glow');
+    assert.equal(stopped.size, 75, 'stood-in is paved the same fixed size');
+    assert.equal(passed.size, 75, 'a passed-through narrated place is paved the same (discovered)');
     // no territory blob wash - that was the huge-circle bug
     assert.deepEqual(ters, [], 'no territory discs: never paint a whole blob');
 });
@@ -253,13 +253,13 @@ test('townSources: passed-through is paved, and size is constant by level (not v
     } };
     const { pins, ters } = townSources(layout, atlas, { nowId: null });
     const by = Object.fromEntries(pins.map(p => [p.ax, p]));
-    assert.equal(by[1].size, 60, 'level-3 passed-through is paved (discovered)');
+    assert.equal(by[1].size, 75, 'level-3 passed-through is paved (discovered)');
     assert.equal(by[1].r, 112, 'passed-through clearing is still the small one');
-    assert.equal(by[3].size, 85, 'level-2 is a fixed larger local mark');
-    assert.equal(by[5].size, 110, 'level-1 is a fixed larger local mark');
+    assert.equal(by[3].size, 100, 'level-2 is a fixed larger local mark');
+    assert.equal(by[5].size, 130, 'level-1 is a fixed larger local mark');
     // no activity scaling: stops do not grow the size
-    assert.equal(by[3].size, 85, 'many stops do not grow the paved size');
-    assert.equal(by[5].size, 110, 'one stop equals many - same fixed size');
+    assert.equal(by[3].size, 100, 'many stops do not grow the paved size');
+    assert.equal(by[5].size, 130, 'one stop equals many - same fixed size');
     assert.deepEqual(ters, [], 'no territory discs');
 });
 

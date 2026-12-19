@@ -429,7 +429,7 @@ export function townSources(layout, atlas, derived) {
             ay: item.ay,
             // discovered through narration = paved, uniform (stood or passed through);
             // fixed by type, never by visit count and never a territory blob
-            size: level <= 1 ? 110 : level === 2 ? 85 : 60,
+            size: level <= 1 ? 130 : level === 2 ? 100 : 75,
             r: now ? 200 : stops ? 160 : 112,
         });
     }
@@ -547,7 +547,7 @@ void regionField(vec2 p,out float S,out int rid){
    city/plot discs, MAX-combined so stacking never grows the town */
 float townField(vec2 p){
   float t=0.;
-  for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];if(q.z>.5){float d=length(p-q.xy);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
+  for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];if(q.z>.5){float d=length(p-q.xy);float wob=(vn(p*.05+q.xy*.013)-.5)*q.z*.45;d=max(d+wob,0.);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
   for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
   return t;
 }
