@@ -6,8 +6,7 @@
  * record per chat. This module is the quiet half of that: it derives the
  * record entirely by code - no calls, no requests, no picture files - and
  * answers the pure questions the renderer asks (what the sky is doing at
- * this hour, what the weather is doing, where the story has earned the fog
- * to part).
+ * this hour and where the story has earned the fog to part).
  *
  * The GL half (shader source, the controller) joins in the next step. It
  * consumes exactly what is defined here and adds nothing to it.
@@ -360,33 +359,6 @@ export function skyFor(hour) {
     return { tint, sun, warm, night };
 }
 
-/* ---------- the weather: words to overlay ---------- */
-
-const WEATHER_KINDS = [
-    ['storm', /\b(thunder|storm|gale|hurricane|typhoon|tempest)/],
-    ['snow', /\b(snow|blizzard|sleet|hail|flurr)/],
-    ['rain', /\b(rain|drizzle|shower|downpour|rainy|wet)/],
-    ['sand', /\b(sand|dust|sirocco)/],
-    ['fog', /\b(fog|mist|haze|smog|murk|overcast|cloud|grey|drab)/],
-];
-
-/**
- * What the weather is doing, as one overlay the shader knows how to draw.
- * The strongest kind wins (a thunderstorm is not "rain with thunder"), and
- * repeats only thicken it.
- *
- * @param {string} text a scene tag's weather
- * @returns {{kind:string|null, strength:number}} strength in 0..1
- */
-export function weatherFx(text) {
-    const body = String(text || '').toLowerCase();
-    if (!body) return { kind: null, strength: 0 };
-    for (const [kind, re] of WEATHER_KINDS) {
-        const found = body.match(new RegExp(re.source, 'g'));
-        if (found) return { kind, strength: r2(clamp(0.55 + 0.15 * (found.length - 1), 0, 1)) };
-    }
-    return { kind: null, strength: 0 };
-}
 
 /* ---------- the towns: where the story stood ---------- */
 
@@ -520,7 +492,6 @@ uniform vec3 uAcc,uSea,uShallow,uTownC,uTint,uSun;
 uniform int uNR;
 uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
 uniform vec3 uRC[MAXR*3];
-uniform vec4 uWeather;
 uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
 uniform int uNP,uNT,uNLand,uNL;
 uniform float uRelief,uWater,uForest,uTowns;
@@ -685,15 +656,6 @@ void main(){
     fogA=(1.-rev)*.88;
   }
 
-  /* the weather: one overlay per sky */
-  if(uWeather.y>.001){
-    float k=uWeather.x,s=uWeather.y;
-    if(k<1.5){float streak=smoothstep(.72,1.,fract((px.x*.4+px.y*1.35+t*240.)/22.));col*=1.-.5*streak*s;col*=1.-.3*s;}
-    else if(k<2.5){vec2 cell=fract(px/4.+vec2(0.,t*70.))-.5;float flake=step(.94,h21(floor(px/4.+vec2(0.,t*70.))))*ss(.28,0.,length(cell));col=mix(col,vec3(.92,.94,.97),flake*s);col=mix(col,vec3(.75,.78,.84),s*.3);}
-    else if(k<3.5){float streak=smoothstep(.78,1.,fract((px.x*.25+px.y*1.5+t*320.)/26.));col*=1.-.45*streak*s;col*=1.-.22*s;}
-    else if(k<4.5){col=mix(col,vec3(.42,.46,.5),s*.5);}
-    else{col=mix(col,vec3(.52,.4,.26),s*.38);col+=(h21(px*.7)-.5)*.06*s;}
-  }
 
   if(uFogOnly>.5){
     /* the flat chart keeps its own ground: the veil alone rides above it */
@@ -747,8 +709,6 @@ export function mapInk(record) {
     const mix = [28 * 0.7 + avg[0] * 0.3, 48 * 0.7 + avg[1] * 0.3, 45 * 0.7 + avg[2] * 0.3];
     return rgbToHex(mix.map(v => v * 1.8 + 42));
 }
-
-const WEATHER_ID = { storm: 1, snow: 2, rain: 3, fog: 4, sand: 5 };
 
 /**
  * The GL controller: one per map window, thrown away on context loss and
@@ -876,7 +836,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
      */
     const draw = ({
         width, height, dpr = 1, tx = 0, ty = 0, s = 1, interact = false,
-        time = 0, sky = null, weather = null, fog = false, fogOnly = false, acc = '#77c2aa',
+        time = 0, sky = null, fog = false, fogOnly = false, acc = '#77c2aa',
     }) => {
         if (!scene) return;
         const q = TERRAIN_QUALITY[qIndex];
@@ -905,8 +865,6 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         gl.uniform3fv(U.uTint, skyNow.tint);
         gl.uniform3fv(U.uSun, skyNow.sun);
         gl.uniform3fv(U.uAcc, hexToRgb(acc));
-        gl.uniform4f(U.uWeather, weather && weather.kind ? WEATHER_ID[weather.kind] || 0 : 0,
-            weather ? weather.strength || 0 : 0, 0, 0);
 
         /* the story's towns: analytic, so all that matters is which ones the
            window shows - culled to the view, capped per tier */

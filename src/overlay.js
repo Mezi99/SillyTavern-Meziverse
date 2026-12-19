@@ -580,8 +580,8 @@ const FRAME_HTML = `
                     <button class="mz-switch" type="button" role="switch" aria-checked="false" aria-label="Fog of war" data-mz-action="map-terrain-fog"><i></i></button>
                 </div>
                 <div class="mz-set-row">
-                    <span class="mz-set-label"><b>Sky and weather</b><button type="button" class="mz-hint" data-tip="The land follows the scene's hour and weather - dawn light, night tint, rain or dust." aria-label="The land follows the scene's hour and weather - dawn light, night tint, rain or dust.">i</button></span>
-                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Sky and weather" data-mz-action="map-terrain-sky"><i></i></button>
+                    <span class="mz-set-label"><b>Day / night sky</b><button type="button" class="mz-hint" data-tip="The land follows the scene's hour - dawn, day, dusk and night tint." aria-label="The land follows the scene's hour - dawn, day, dusk and night tint.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Day / night sky" data-mz-action="map-terrain-sky"><i></i></button>
                 </div>
                 <div class="mz-adv-field">
                     <div class="mz-adv-label"><span>Terrain record</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="terrain-reseed">Reseed noise</button><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="terrain-rederive">Re-derive</button></div>
