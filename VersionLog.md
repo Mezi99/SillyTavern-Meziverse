@@ -1,5 +1,14 @@
 # Meziverse — version log
 
+## 2.17.10 - 2026-12-19
+
+**The map's names land right** - one label language in both modes, and the continent named from the sea:
+
+- **Names hug their own blob.** A city/area head's name anchors to the TOP PIXEL of its own blob outline. The blob is a wobbled, 0.9-squashed ellipse, so its real top is lower than the bounding circle - a nested head (Harlem, West 138th Street) no longer prints on the blob above it. Verified with zero name overlaps in both Node and Floorplan.
+- **Theme colour means "pure container"** - no messages, not a lot, not inside one (Manhattan, Harlem, West 138th, NYC). A lot or a place with scenes keeps the plain site name in both modes - nothing is lost.
+- **One label language in both modes.** Node mode now uses the same two styles a Floorplan plate uses: a site lot is `is-site` (12.5px white, as the chain writes it - Maison 78, Westbrook High School, Mike's Apartment); an inner plate/wing and a pure container are `is-inner` (8.2px accent, small caps - Choi Apartment, Aquatics Center, Roof Access Stairwell). Earlier "Mike's Apartment reads like Harlem in Node" is superseded - Floorplan is the standard.
+- **The world name is big and out at sea.** USA (and a future Japan) is named on an arc OUTSIDE its blob, not over the land where nodes hid it - 50px, faded, so it reads when zoomed out.
+
 ## 2.17.9 - 2026-12-18
 
 **The map reads like a map** - head-location names and the land itself both fixed:
