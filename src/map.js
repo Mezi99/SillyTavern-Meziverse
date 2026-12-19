@@ -66,6 +66,7 @@ let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layou
 let layoutLots = null;    // LAB-FLOORPLAN: ...and so is the user's lot hand
 let lotClasses = null;    // LAB-FLOORPLAN: per-place indoor/outdoor verdicts
 let lotInfo = null;       // LAB-FLOORPLAN: the resolved lots ({ ids, why, rejected })
+let labelLots = null;     // the resolved lots for NAME classification (both Node and Floorplan)
 
 let lastSignature = null;
 let lastChatId = null;
@@ -471,8 +472,14 @@ function ensure() {
         layoutDepth = depth;
         layoutPlans = planOn;
         layoutLots = overrideSig;
-        lotClasses = planOn ? classifyPlaces(atlas) : null;
-        lotInfo = planOn ? resolveLots(atlas, lotClasses, overrides) : null;
+        // The resolved lots are needed for NAME classification in BOTH modes
+        // (a theme-color name is one that is not a lot and not inside one), so
+        // they are computed always - but only Floorplan builds lot plates, so
+        // `lotInfo`/`lotClasses` stay gated to planOn and Node renders as ever.
+        const allClasses = classifyPlaces(atlas);
+        labelLots = resolveLots(atlas, allClasses, overrides);
+        lotClasses = planOn ? allClasses : null;
+        lotInfo = planOn ? labelLots : null;
         layout = layoutAtlas(atlas, {
             depth,
             landings: landingsFrom(derived),
@@ -901,6 +908,11 @@ function lotGroupsSvg(lay, ctx) {
         return `<text class="mzc-lot-name ${spot.isInner ? 'is-inner' : 'is-site'}" x="${f1(spot.x + spot.w / 2)}" y="${f1(spot.baseline)}" text-anchor="middle">${esc(spot.isInner ? spot.name.toUpperCase() : spot.name)}</text>`;
     };
 
+    /* Inner head locations (cities/areas with no scenes of their own) name
+       themselves ON their blob's top line in renderChart's names block - a
+       natural, collision-free anchor (the blob line is empty space). They
+       are NOT run through the lot-name placer here. */
+
     const groups = [];
     for (const item of lay.order) {
         if (!item.lot) continue;
@@ -1008,7 +1020,12 @@ function randomFrom(seed) {
 }
 
 /** A soft land outline: 18 name-seeded points, smoothed closed. */
-function blob(cx, cy, r, seed, amp) {
+/* The blob's outline points: a wobbled ring, vertically squashed to 0.9,
+   fully determined by its seed. The path and a label's anchor both read
+   these, so a name can sit on the exact pixel the outline draws - the real
+   top is lower than the bounding circle (the 0.9 squash), so anchoring to
+   it is what keeps a nested head's name off the blob above it. */
+function blobPoints(cx, cy, r, seed, amp) {
     const rand = randomFrom(seed);
     const phase = [rand() * 6, rand() * 6, rand() * 6];
     const count = 18;
@@ -1018,6 +1035,20 @@ function blob(cx, cy, r, seed, amp) {
         const k = 1 + amp * (Math.sin(2 * t + phase[0]) * 0.55 + Math.sin(3 * t + phase[1]) * 0.3 + Math.sin(5 * t + phase[2]) * 0.2);
         pts.push([cx + Math.cos(t) * r * k, cy + Math.sin(t) * r * k * 0.9]);
     }
+    return pts;
+}
+
+/** The topmost pixel of a blob's outline - where a head's name is anchored. */
+function blobTop(cx, cy, r, seed, amp) {
+    const pts = blobPoints(cx, cy, r, seed, amp);
+    let top = pts[0];
+    for (const p of pts) if (p[1] < top[1]) top = p;
+    return { x: top[0], y: top[1] };
+}
+
+function blob(cx, cy, r, seed, amp) {
+    const pts = blobPoints(cx, cy, r, seed, amp);
+    const count = pts.length;
     let d = `M${f1(pts[0][0])} ${f1(pts[0][1])}`;
     for (let i = 0; i < count; i += 1) {
         const p0 = pts[(i - 1 + count) % count];
@@ -1163,7 +1194,7 @@ function renderChart(mode) {
             const r = 15;
             const kids = node.children.filter(id => nodes[id].kind !== 'mobile' && nodes[id].kind !== 'transient').length;
             const isNow = !!nowAboard && nowAboard.id === node.id;
-            const glyph = `m-${travelMode(node.name).glyph}`;
+            const glyph = `m-${travelMode(node.medium).glyph}`;
             const spot = nodes[endId] || null;
             /* the map names no vehicles: the icon carries the PLACE it sits
                at (a scene in a car at Residential Street) - and only where
@@ -1281,22 +1312,52 @@ function renderChart(mode) {
     });
     parts.push(`<g class="mzc-lands">${terr.join('')}</g>`);
 
-    /* territory names: regions along an arc, like an atlas plate */
+    /* Names. The outermost land (the world/continent - USA, a future Japan)
+       names itself BIG and FADED on the sea OUTSIDE its blob, like a real
+       map's continent name (never hidden behind the land). A city/area head
+       names itself on the top pixel of its own blob outline - the blob is a
+       wobbled, 0.9-squashed ellipse, so its real top sits lower than the
+       bounding circle and a nested head's name stays off the blob above it.
+       Theme colour is for a PURE CONTAINER (no messages, not a lot, not inside
+       one). In Node mode lot/scene places keep the inner head style (same
+       class as a pure container) but their original case; Floorplan is
+       unchanged (lots/rooms return early and name themselves on their plan). */
     const names = [];
-    containers.forEach(item => {
-        // LAB-FLOORPLAN: a lot or an inner plate names itself above its
-        // block, and an attachment names itself on its pin (the lab seam)
-        if (item.lot || item.wing || item.attach) return;
-        const level = item.n.level;
-        if (level === 0) {
-            const ra = item.r * 0.74;
-            const arc = `mzc-arc-${item.n.id}`;
-            names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(item.n.name.toUpperCase())}</textPath></text>`);
-        } else if (level === 1) {
-            names.push(`<text class="mzc-name mzc-name-city" x="${f1(item.ax)}" y="${f1(item.ay - item.r * 0.72)}" text-anchor="middle">${esc(item.n.name.toUpperCase())}</text>`);
-        } else {
-            names.push(`<text class="mzc-name mzc-name-plot" x="${f1(item.ax)}" y="${f1(item.ay - item.r + 15)}" text-anchor="middle">${esc(trunc(item.n.name, 22))}</text>`);
+    const lotSet = labelLots ? labelLots.ids : null;
+    const isLotNode = node => !!lotSet && lotSet.has(node.id);
+    const inLotNode = node => {
+        for (let up = node.parentId ? nodes[node.parentId] : null; up; up = up.parentId ? nodes[up.parentId] : null) {
+            if (lotSet && lotSet.has(up.id)) return true;
         }
+        return false;
+    };
+    containers.forEach(item => {
+        // LAB-FLOORPLAN: a lot, an inner plate or a room names itself where
+        // its plan draws; an attachment names itself on its pin (the lab seam)
+        if (item.lot || item.wing || item.attach || item.room) return;
+        const node = item.n;
+        const text = node.name.toUpperCase();
+        const level = Number.isFinite(node.level) ? node.level : 3;
+        if (level === 0) {
+            // a continent / master head: big + faded, out on the sea (not over the land)
+            const ra = item.r + 26;
+            const arc = `mzc-arc-${item.n.id}`;
+            names.push(`<path id="${arc}" d="M${f1(item.ax - ra)} ${f1(item.ay + 6)} A${f1(ra)} ${f1(ra)} 0 0 1 ${f1(item.ax + ra)} ${f1(item.ay + 6)}" fill="none"/><text class="mzc-name mzc-name-region"><textPath href="#${arc}" startOffset="50%" text-anchor="middle">${esc(text)}</textPath></text>`);
+            return;
+        }
+        // Node-mode names use the SAME two styles as a Floorplan plate: a
+        // site lot is is-site (white/bigger, original case); an inner plate /
+        // wing inside a lot, and a pure container, are is-inner (theme colour,
+        // small caps). Floorplan lots/wings/rooms returned early above, so
+        // this only shapes Node - and both modes now read alike.
+        const pure = !node.stops && !isLotNode(node) && !inLotNode(node);
+        const wing = !isLotNode(node) && inLotNode(node);
+        const inner = pure || wing;
+        const size = inner ? 8.2 : 12.5;
+        const amp = level === 1 ? 0.09 : 0.07;
+        const top = blobTop(item.ax, item.ay, item.r, hashFold(node.fold), amp);
+        const label = inner ? text : node.name;
+        names.push(`<text class="mzc-lot-name ${inner ? 'is-inner' : 'is-site'}" x="${f1(top.x)}" y="${f1(top.y + size * 0.3)}" text-anchor="middle">${esc(label)}</text>`);
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
 
@@ -1384,7 +1445,7 @@ function renderChart(mode) {
         <circle class="mzc-pin-ring" r="${r}"/>
         ${hiddenKids && !mini ? `<g class="mzc-count" transform="translate(${f1(r * 0.78)} ${f1(r * 0.78)})"><circle r="7.5"/><text y="3" text-anchor="middle">${hiddenKids}</text></g>` : ''}
         ${flag && !mini ? `<g class="mzc-flagdot" transform="translate(${f1(-r * 0.78)} ${f1(-r * 0.78)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>` : ''}
-        ${parked && !mini ? `<g class="mzc-parked" transform="translate(${f1(r * 0.8)} ${f1(-r * 0.8)})"><circle r="8"/>${icon(`m-${travelMode(parked.name).glyph}`, 0, 0, 10)}</g>` : ''}
+        ${parked && !mini ? `<g class="mzc-parked" transform="translate(${f1(r * 0.8)} ${f1(-r * 0.8)})"><circle r="8"/>${icon(`m-${travelMode(parked.medium).glyph}`, 0, 0, 10)}</g>` : ''}
         ${label && !item.hub ? labelSvg(node.name, r + 14, mini ? 16 : 18) : ''}
         <title>${esc(node.name)}</title></g>`);
     });
@@ -1700,7 +1761,7 @@ function renderIndex() {
         const twist = kids.length
             ? `<button class="mz-map-twist${open ? ' is-open' : ''}" type="button" data-mz-map-twist="${esc(node.key)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(node.name)}">${svg('chevdown')}</button>`
             : '<span class="mz-map-twist"></span>';
-        const rowsFor = [`<div class="mz-map-row d0${selectedKey === node.key ? ' is-sel' : ''}${derived.nowId === node.id ? ' is-now' : ''}">${twist}<button class="mz-map-pick" type="button" data-mz-map-pick="${esc(node.key)}">${svg(`m-${travelMode(node.name).glyph}`)}<span>${esc(node.name)}</span></button></div>`];
+        const rowsFor = [`<div class="mz-map-row d0${selectedKey === node.key ? ' is-sel' : ''}${derived.nowId === node.id ? ' is-now' : ''}">${twist}<button class="mz-map-pick" type="button" data-mz-map-pick="${esc(node.key)}">${svg(`m-${travelMode(node.medium).glyph}`)}<span>${esc(node.name)}</span></button></div>`];
         if (open) kids.forEach(kid => walk(kid, 1, rowsFor));
         return rowsFor.join('');
     });
@@ -1772,7 +1833,12 @@ function renderDetail() {
     const mobile = node.kind === 'mobile';
     const path = pathOf(node);
     const stoppedHere = node.stops > 0;
-    const chips = [`<span class="mz-map-chip${mobile ? ' is-accent' : ''}">${mobile ? svg(`m-${travelMode(node.name).glyph}`) : ''}${mobile ? 'moves' : node.kind}</span>`];
+    // the pill speaks the tag's transportMedium ("On foot", "By train") -
+    // never a guess from the vehicle's name; old chats without the field
+    // keep the plain 'moves'
+    const mode = travelMode(node.medium);
+    const modeLabel = node.medium ? `${mode.label[0].toUpperCase()}${mode.label.slice(1)}` : 'moves';
+    const chips = [`<span class="mz-map-chip${mobile ? ' is-accent' : ''}">${mobile ? svg(`m-${mode.glyph}`) : ''}${mobile ? modeLabel : node.kind}</span>`];
     if (!mobile && !stoppedHere) chips.push('<span class="mz-map-chip">Passed through</span>');
     if (!mobile) {
         // the map's own indoor/outdoor verdicts (the classifier's majority),
@@ -2049,8 +2115,11 @@ function drawTerrain() {
     const on = terrainLayerOn() && !win.hidden && document.visibilityState !== 'hidden' && atlas && layout;
     terrainCanvas.hidden = !on;
     if (!on) return;
-    /* the story texture is baked per (chat, depth) - rare, and never stale */
-    const signature = `${lastSignature}|${layoutDepth}`;
+    /* the story texture is baked per (chat, depth, mode, lot hand) - rare,
+       and never stale. The mode and lot hand are part of it: a Node/Floorplan
+       switch re-lays the chart at new positions, so the land must re-bake to
+       follow it (it used to keep the old positions and drift). */
+    const signature = `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}`;
     if (terrainStory !== signature) {
         terrainStory = signature;
         const fresh = chartWalks && chartWalks.sig === signature ? chartWalks.walks : null;

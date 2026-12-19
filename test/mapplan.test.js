@@ -249,7 +249,7 @@ test('placeLotName: free anchor wins, collisions nudge, a lot name is never drop
 
     const below = { x: -60, y: 82, w: 220, h: 40 };    // together: both anchors covered
     const nudged = placeLotName(site, [above, below]);
-    assert.equal(nudged.baseline, block.y0 - 14 - 6, 'then the first anchor nudged outward in 6px steps');
+    assert.equal(nudged.baseline, block.y0 - 14 - site.size * 1.5, 'then the first anchor nudged outward in label-scaled steps');
 
     const inner = { name: 'CHOI APARTMENT', size: 8.2, ls: 1.3, cx: 50, block, inner: true };
     assert.equal(placeLotName(inner, []).baseline, block.y1 + 17, 'an inner plate names itself below its block first');

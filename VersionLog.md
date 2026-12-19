@@ -1,5 +1,45 @@
 # Meziverse — version log
 
+## 2.17.10 - 2026-12-19
+
+**The map's names land right** - one label language in both modes, and the continent named from the sea:
+
+- **Names hug their own blob.** A city/area head's name anchors to the TOP PIXEL of its own blob outline. The blob is a wobbled, 0.9-squashed ellipse, so its real top is lower than the bounding circle - a nested head (Harlem, West 138th Street) no longer prints on the blob above it. Verified with zero name overlaps in both Node and Floorplan.
+- **Theme colour means "pure container"** - no messages, not a lot, not inside one (Manhattan, Harlem, West 138th, NYC). A lot or a place with scenes keeps the plain site name in both modes - nothing is lost.
+- **One label language in both modes.** Node mode now uses the same two styles a Floorplan plate uses: a site lot is `is-site` (12.5px white, as the chain writes it - Maison 78, Westbrook High School, Mike's Apartment); an inner plate/wing and a pure container are `is-inner` (8.2px accent, small caps - Choi Apartment, Aquatics Center, Roof Access Stairwell). Earlier "Mike's Apartment reads like Harlem in Node" is superseded - Floorplan is the standard.
+- **The world name is big and out at sea.** USA (and a future Japan) is named on an arc OUTSIDE its blob, not over the land where nodes hid it - 50px, faded, so it reads when zoomed out.
+
+## 2.17.9 - 2026-12-18
+
+**The map reads like a map** - head-location names and the land itself both fixed:
+
+- **Head-location names hug their content.** USA (the world/continent) names itself OUTSIDE its blob - a map title over the sea, never mid-land. Inner head locations (cities/areas with no scenes of their own) hug their content near their lots, in the accent like an inner plate (Choi Apartment), and dodge every name around them - and each other. `placeLotName`'s collision box is inflated to the real glyph width (the estimate let names overlap) and its nudge step scales with the label (a 6px step could not separate stacked names).
+- **The land is organic and textured.** The places-hull (the land that expands to contain the story) is a noise-wobbled patch, not a perfect circle, and it reaches past the flattened town core so the expanded land shows real terrain - no more grey bump.
+- A place never moves once placed: a new test guards the append-only rule as the story grows.
+
+## 2.17.8 - 2026-12-18
+
+**The map grows around the story** - the placement is organic and the land hugs the places:
+
+- **Organic scatter.** The ring sweep is isotropic (the `x0.82` squash is gone) so places settle N/S/E/W with no horizontal banding, plus a subtle seeded wobble so it reads natural. Compact clusters kept. The root ring is seeded from the world's own first region (stable under chat rename + growth), so each world scatters uniquely and the same world reproduces exactly. Deterministic + append-only throughout.
+- **The land hugs the places.** A "places-hull" field in the terrain makes the sea-line yield around every leaf and lot: a place is never in the sea by construction, and more places just grow the land (uncapped locations are free). The outermost region (USA) still spans the whole landmass - it may sit over the sea, saying "the whole land is USA".
+- **Head-location names dodge the lots.** A region/city/plot name is nudged clear of a lot's plate (it used to land on one and read as "the region is inside the lot").
+- The frozen Node baseline is rebased to the new scatter (still byte-for-byte deterministic; it now guards the lab against the new classic).
+
+## 2.17.7 - 2026-12-18
+
+**The land follows the chart again.** The terrain's story-bake keyed only on `(chat, depth)`, so switching Node <-> Floorplan re-laid the chart at new positions but left the land at the old ones - the town/terrain drifted off the map until a Reseed (and again on the next switch). The bake now keys on the **mode and the lot hand** too, so the land re-bakes whenever the chart re-lays. Pre-existing (from the floor-plan lab's mode toggle, which re-lays without telling the land), surfaced while tuning the town - not from the recent map work.
+
+## 2.17.6 - 2026-12-17
+
+**Journeys speak `transportMedium`** - the map's mode comes from the tag, never from a name:
+
+- **The `transportMedium` field is parsed** (the scene tag's new conditional field, `En Route` scenes only): `transportMediumValue()` normalises to the tag contract's twelve values and folds near-misses in code (taxi->Car, subway->Train, ferry->Ship, dragon->Plane, ...), so a sloppy LLM still lands right. An unrecognised-but-present value reads `Other`; an absent one stays absent.
+- **Name guessing is deleted** (`emira` in the car regex is gone - the example never belonged in code). `travelMode` now maps the medium to the road grammar: walk/bike/car/truck/bus/train/plane/spaceship/carriage/ship/animal/other -> glyphs and labels. No medium, no claim: the generic route glyph, including old chats.
+- **Three new glyphs**: `walk` (on foot), `bike`, `animal` (mounted).
+- **The right rail's pill speaks the medium** ("On foot", "By train") instead of "moves"; the journey rows, the trail-head disc and the parked badge read the same table.
+- Per-medium trail styles (dashed road, dotted footpath) are the next journeys step.
+
 ## 2.17.5 - 2026-12-17
 
 **THE FLOOR-PLAN LAB IS APPROVED - it ships as the map's Floorplan mode.** Four test batches against real chats settled it (v2.17.0-v2.17.5): lots draw as content-hugging plates whose picture rooms tell two houses with the same rooms apart; the names are a hierarchy again (the site as written, the inner lot small-caps in the accent, fitted room labels that never spill their room); the ground and floors are vector stone in skin-aware tones; the plan draws whole at every zoom, the node map's rules; pictures rest muted and mark the story's room in full colour; and the map is a view - the rail shows "Part of: <lot>" and corrections belong to the scenes. The **Node | Floorplan** switch is the map's mode now (a diorama joins in the next upgrade). Wrapped to `main`: `mapPlan` off still draws the classic node map byte for byte (the frozen test stays), and the `LAB-FLOORPLAN` seams are marked approved - they document the feature's boundaries now.

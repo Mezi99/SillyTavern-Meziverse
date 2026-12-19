@@ -32,6 +32,10 @@ const obs = (...chains) => chains.map((chain, i) => ({
     present: [],
 }));
 
+// one observation carrying the tag's transportMedium - the only way a
+// journey earns a mode
+const ride = (chain, transportMedium) => ({ ...obs(chain)[0], transportMedium });
+
 const foldsOf = atlas => Object.values(atlas.nodes).map(node => node.fold);
 const byFold = (atlas, fold) => Object.values(atlas.nodes).filter(node => node.fold === fold);
 
@@ -486,11 +490,11 @@ test('a passed place promotes the moment a response ends there', () => {
 });
 
 test('legs: a trip by vehicle segments through the levels it crossed', () => {
-    const atlas = buildAtlas(obs(
-        ['USA', 'New York City', 'Local Cafe'],
-        ['USA', 'New York City', 'En Route', 'Jin\u2019s Lotus Emira'],
-        ['USA', 'New York City', 'Pier 9'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['USA', 'New York City', 'Local Cafe']),
+        ride(['USA', 'New York City', 'En Route', 'Jin\u2019s Lotus Emira'], 'car'),
+        ...obs(['USA', 'New York City', 'Pier 9']),
+    ]);
     const d = deriveLegs(atlas);
 
     assert.equal(d.legs.length, 2);
@@ -498,7 +502,7 @@ test('legs: a trip by vehicle segments through the levels it crossed', () => {
     assert.deepEqual(
         [atlas.nodes[out.dir[0]].name, atlas.nodes[out.dir[1]].name],
         ['Local Cafe', 'New York City']);
-    assert.equal(out.mode.glyph, 'car', 'the car made this segment');
+    assert.equal(out.mode.glyph, 'car', 'the tagged car made this segment');
     assert.deepEqual(
         [atlas.nodes[back.dir[0]].name, atlas.nodes[back.dir[1]].name],
         ['New York City', 'Pier 9']);
@@ -508,11 +512,11 @@ test('legs: a trip by vehicle segments through the levels it crossed', () => {
 });
 
 test('legs: a flight changing country segments through the levels it crossed', () => {
-    const atlas = buildAtlas(obs(
-        ['Japan', 'Kyoto', 'Temple'],
-        ['Japan', 'En Route', 'Sky Chariot'],
-        ['USA', 'New York City', 'Hotel'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['Japan', 'Kyoto', 'Temple']),
+        ride(['Japan', 'En Route', 'Sky Chariot'], 'plane'),
+        ...obs(['USA', 'New York City', 'Hotel']),
+    ]);
     const d = deriveLegs(atlas);
 
     assert.equal(d.legs.length, 2);
@@ -535,17 +539,17 @@ test('legs: a teleport with no vehicle gives a leg with no mode', () => {
 });
 
 test('legs: a story ending in transit draws an open stub from the last place', () => {
-    const atlas = buildAtlas(obs(
-        ['Local Cafe'],
-        ['En Route', 'Night Ferry'],
-        ['En Route'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['Local Cafe']),
+        ride(['En Route', 'Night Ferry'], 'ship'),
+        ...obs(['En Route']),
+    ]);
     const d = deriveLegs(atlas);
 
     assert.equal(d.inTransit, true);
     assert.equal(d.legs.length, 0);
     assert.equal(atlas.nodes[d.fromId].name, 'Local Cafe');
-    assert.equal(d.transitMode.glyph, 'boat');
+    assert.equal(d.transitMode.glyph, 'boat', 'the tag said Ship');
 });
 
 test('legs: repeated trips raise the count, never new legs', () => {
@@ -597,12 +601,60 @@ test('legs: who was where rides the located scenes', () => {
     assert.deepEqual(d.present[docks], { Jin: 1 });
 });
 
-test('travelMode reads the vehicle, and the unknown rides the generic route', () => {
-    assert.equal(travelMode('Jin\u2019s Lotus Emira').glyph, 'car');
-    assert.equal(travelMode('Night Ferry').glyph, 'boat');
-    assert.equal(travelMode('Sky Chariot').glyph, 'plane');
-    assert.equal(travelMode('The Nightjar').glyph, 'route');
+test('travelMode speaks the tag medium only - a name is never parsed', () => {
+    assert.equal(travelMode('walk').glyph, 'walk');
+    assert.equal(travelMode('walk').label, 'on foot');
+    assert.equal(travelMode('spaceship').glyph, 'rocket');
+    assert.equal(travelMode('ship').glyph, 'boat');
+    assert.equal(travelMode('animal').label, 'mounted');
+    // the classic example is a NAME, and names are display only: no medium,
+    // no claim - the generic route glyph
+    assert.equal(travelMode('Jin\u2019s Lotus Emira').glyph, 'route');
+    assert.equal(travelMode('').glyph, 'route');
     assert.equal(travelMode('').label, 'on the way');
+});
+
+test("a journey's mode is the tag's transportMedium - the name decides nothing", () => {
+    const ride = (chain, transportMedium) => ({ ...obs(chain)[0], transportMedium });
+    const atlas = buildAtlas([
+        ride(['Garage', 'En Route', 'Starship Nightjar'], 'walk'),
+        ride(['Docks', 'En Route', 'Starship Nightjar'], 'walk'),
+    ]);
+    const leg = deriveLegs(atlas).legs.find(item => item.mode);
+    assert.ok(leg, 'the ride closes a leg');
+    assert.equal(leg.mode.glyph, 'walk', 'the tag says Walk, so it is a walk - the ship-like name never speaks');
+    const ship = Object.values(atlas.nodes).find(node => node.fold === 'starship nightjar');
+    assert.equal(ship.medium, 'walk', 'the vehicle remembers its tag medium');
+});
+
+test('an untagged ride keeps the generic route (old chats, no name guessing)', () => {
+    const atlas = buildAtlas([
+        ...obs(['Garage', 'En Route', 'The Nightjar']),
+        ...obs(['Docks', 'En Route', 'The Nightjar']),
+    ]);
+    const leg = deriveLegs(atlas).legs.find(item => item.mode);
+    assert.ok(leg, 'the ride still closes a leg');
+    assert.equal(leg.mode.glyph, 'route', 'no medium, no claim');
+});
+
+test('a place never moves once placed: a growing story keeps every spot', () => {
+    const first = obs(
+        ['USA', 'NYC', 'Queens', 'House', 'Kitchen'],
+        ['USA', 'NYC', 'Queens', 'House', 'Bedroom'],
+        ['USA', 'NYC', 'Queens', 'Shop'],
+    );
+    const l1 = layoutAtlas(buildAtlas(first), { depth: 99, landings: new Set() });
+    // the story grows: a return to an old room and a brand-new place
+    const grown = [...first, ...obs(['USA', 'NYC', 'Queens', 'House', 'Kitchen'], ['USA', 'NYC', 'Queens', 'Park'])];
+    const l2 = layoutAtlas(buildAtlas(grown), { depth: 99, landings: new Set() });
+    const spots = l1.order.filter(item => item.pin || item.lot);
+    assert.ok(spots.length >= 3, 'the first story has places');
+    for (const item of spots) {
+        const after = l2.items[item.n.id];
+        assert.ok(after, `${item.n.name} is still on the map`);
+        assert.equal(after.ax, item.ax, `${item.n.name} never moves (x)`);
+        assert.equal(after.ay, item.ay, `${item.n.name} never moves (y)`);
+    }
 });
 
 test('stoodPlaces: a land node draws for its own tags - the road never stands', () => {
@@ -783,13 +835,13 @@ test('a saved same-place verdict silences its pair for good', () => {
 });
 
 test('the trail: the journey segments through every level the ship crossed', () => {
-    const atlas = buildAtlas(obs(
-        ['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'Transit Hub', 'Landing Pad'],
-        ['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'En Route', 'CV-7742 Shuttle'],
-        ['Corporate Space', 'En Route', 'CV-7742 Shuttle', 'Cockpit'],
-        ['Corporate Space', 'Kessel Drift', 'En Route', 'CV-7742 Shuttle', 'Bunk Room'],
-        ['Corporate Space', 'Kessel Drift', 'Kessel\u2019s Rest Station', 'Docking Bay 7'],
-    ));
+    const atlas = buildAtlas([
+        ...obs(['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'Transit Hub', 'Landing Pad']),
+        ride(['Corporate Space', 'Outer Rim', 'Mara\u2019s Rest', 'En Route', 'CV-7742 Shuttle'], 'spaceship'),
+        ride(['Corporate Space', 'En Route', 'CV-7742 Shuttle', 'Cockpit'], 'spaceship'),
+        ride(['Corporate Space', 'Kessel Drift', 'En Route', 'CV-7742 Shuttle', 'Bunk Room'], 'spaceship'),
+        ...obs(['Corporate Space', 'Kessel Drift', 'Kessel\u2019s Rest Station', 'Docking Bay 7']),
+    ]);
     const d = deriveLegs(atlas);
     const name = id => atlas.nodes[id].name;
 
@@ -974,10 +1026,13 @@ test('layoutAtlas hubs: only where the story stood, passed or journeyed', () => 
 
 /* ---------- the floor-plan lab (LAB-FLOORPLAN, src/mapplan.js) ---------- */
 
-/* The no-plans layout, frozen BEFORE the lab seam landed: items as
-   [id, hub, x, y, ax, ay, r, pin], bounds, and where every anchor lands.
-   Test 7 compares against this - the lab must never move the old code. */
-const PLAN_BASELINE = '{"items":[["n1",0,0,0,0,0,547.0586,0],["n2",0,0,0,0,0,397.0532,0],["n3",0,0,0,0,0,102.3855,0],["n4",0,0,0,0,0,17,1],["n5",0,47.1722,13.5928,47.1722,13.5928,17,1],["n6",0,-46.011,16.0475,-46.011,16.0475,17,1],["n10",0,32.1965,-36.5649,32.1965,-36.5649,17,1],["n13",0,-31.7053,-36.8523,-31.7053,-36.8523,17,1],["n3",1,7.4717,48.817,7.4717,48.817,17,1],["n7",0,230.0851,55.9816,230.0851,55.9816,102.2555,0],["n8",0,0,0,230.0851,55.9816,17,1],["n14",0,-46.4433,15.187,183.6418,71.1687,17,1],["n7",1,47.6912,12.3151,277.7763,68.2967,17,1],["n2",1,-152.0486,24.6851,-152.0486,24.6851,17,1],["n1",1,444.0472,59.8213,444.0472,59.8213,17,1],["n11",0,-842.9018,48.7985,-842.9018,48.7985,165.2335,0],["n12",0,0,0,-842.9018,48.7985,17,1],["n11",1,57.7382,-32.4527,-785.1636,16.3458,17,1]],"bounds":{"x0":-1008.1354,"x1":547.0586,"y0":-547.0586,"y1":547.0586},"anchors":[["n1","hub:n1"],["n2","hub:n2"],["n3","hub:n3"],["n4","n4"],["n5","n5"],["n6","n6"],["n7","hub:n7"],["n8","n8"],["n9",null],["n10","n10"],["n11","hub:n11"],["n12","n12"],["n13","n13"],["n14","n14"]]}';
+/* The no-plans (Node-mode) layout baseline: items as [id, hub, x, y, ax,
+   ay, r, pin], bounds, and where every anchor lands. It guards the lab seam
+   - with the plans option off the layout must match this exactly, so the
+   lab can never move the classic node map. Rebased to the organic scatter
+   (v2.17.8) when the base placement changed on purpose; still byte-for-byte
+   deterministic (same story in, same chart out). */
+const PLAN_BASELINE = '{"items":[["n1",0,0,0,0,0,559.2701,0],["n2",0,0,0,0,0,406.0931,0],["n3",0,0,0,0,0,106.359,0],["n4",0,0,0,0,0,17,1],["n5",0,-17.8794,50.2744,-17.8794,50.2744,17,1],["n6",0,-51.6912,10.4231,-51.6912,10.4231,17,1],["n10",0,-34.8835,-35.821,-34.8835,-35.821,17,1],["n13",0,32.4131,36.9093,32.4131,36.9093,17,1],["n3",1,47.143,-12.4178,47.143,-12.4178,17,1],["n7",0,21.9165,-244.3767,21.9165,-244.3767,102.7356,0],["n8",0,0,0,21.9165,-244.3767,17,1],["n14",0,-14.8458,47.4682,7.0707,-196.9085,17,1],["n7",1,-48.7173,7.9855,-26.8008,-236.3912,17,1],["n2",1,-98.094,-132.3614,-98.094,-132.3614,17,1],["n1",1,-306.6023,-343.2836,-306.6023,-343.2836,17,1],["n11",0,-140.2221,853.5589,-140.2221,853.5589,172.2196,0],["n12",0,0,0,-140.2221,853.5589,17,1],["n11",1,-67.7411,27.7894,-207.9633,881.3482,17,1]],"bounds":{"x0":-559.2701,"x1":559.2701,"y0":-559.2701,"y1":1025.7785},"anchors":[["n1","hub:n1"],["n2","hub:n2"],["n3","hub:n3"],["n4","n4"],["n5","n5"],["n6","n6"],["n7","hub:n7"],["n8","n8"],["n9",null],["n10","n10"],["n11","hub:n11"],["n12","n12"],["n13","n13"],["n14","n14"]]}';
 
 test('lab plans: without the plans option the layout is byte-identical to today', () => {
     const atlas = buildAtlas(obs(
@@ -1006,7 +1061,7 @@ test('lab plans: without the plans option the layout is byte-identical to today'
         anchors,
     };
     assert.equal(JSON.stringify(snap), PLAN_BASELINE,
-        'the lab never touches the no-plans code path - frozen before the seam landed');
+        'the lab never touches the no-plans code path - the classic node map stays byte-for-byte');
 });
 
 const lotObs = (...entries) => entries.map((entry, i) => ({

@@ -37,6 +37,7 @@ import {
     splitLocation,
     splitPresent,
     temperatureC,
+    transportMediumValue,
     weatherEffect,
     weatherIntensity,
     weatherPlan,
@@ -258,6 +259,32 @@ test('locationTagValue folds synonyms and forgets the rest', () => {
     assert.equal(locationTagValue('inside'), 'indoor');
     assert.equal(locationTagValue(''), '');
     assert.equal(locationTagValue('submarine'), '');
+});
+
+test('transportMediumValue keeps the twelve and folds the near-misses', () => {
+    for (const value of ['Walk', 'Bike', 'Car', 'Truck', 'Bus', 'Train', 'Plane', 'Spaceship', 'Carriage', 'Ship', 'Animal', 'Other']) {
+        assert.equal(transportMediumValue(value), value.toLowerCase(), `${value} reads itself`);
+    }
+    assert.equal(transportMediumValue('walking'), 'walk');
+    assert.equal(transportMediumValue('on foot'), 'walk');
+    assert.equal(transportMediumValue('taxi'), 'car');
+    assert.equal(transportMediumValue('cargo truck'), 'truck', 'the longest fit wins, never a prefix of a cousin');
+    assert.equal(transportMediumValue('subway'), 'train');
+    assert.equal(transportMediumValue('ferry'), 'ship');
+    assert.equal(transportMediumValue('dragon'), 'plane');
+    assert.equal(transportMediumValue('hoverbike'), 'bike');
+    assert.equal(transportMediumValue('buggy'), 'carriage');
+    assert.equal(transportMediumValue('teleporter'), 'other', 'a present value never comes back empty');
+    assert.equal(transportMediumValue(''), '', 'an absent value stays absent');
+});
+
+test('describeScene carries the transportMedium', () => {
+    const scene = describeScene(tag('<scene date="Day 1" location="Town | En Route | Sedan" transportMedium="Car" />'));
+    assert.equal(scene.transportMedium, 'car');
+    const spelled = describeScene(tag('<scene date="Day 1" location="Town | En Route" transport_medium="Walk" />'));
+    assert.equal(spelled.transportMedium, 'walk', 'the spelling drift still parses');
+    const bare = describeScene(tag('<scene date="Day 1" location="Town | Kitchen" />'));
+    assert.equal(bare.transportMedium, '', 'old tags declare nothing');
 });
 
 test('weatherEffect plays only outdoors, and clear plays too', () => {
