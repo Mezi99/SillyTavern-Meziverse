@@ -206,7 +206,7 @@ test('weatherFx: one overlay per sky, strongest word wins', () => {
 
 /* ---------- the towns and the fog's clearings ---------- */
 
-test('townSources: towns are places the story stood, never whole lands', () => {
+test('townSources: discovered pins get a fixed local paved glow (no territory wash)', () => {
     const layout = { items: {
         reg: { n: { id: 'reg' }, ax: 0, ay: 0, r: 300 },
         city: { n: { id: 'city' }, ax: 10, ay: 10, r: 120 },
@@ -224,30 +224,43 @@ test('townSources: towns are places the story stood, never whole lands', () => {
         now: { id: 'now', level: 3, kind: 'place', parentId: 'reg', stops: 0 },
     } };
     const { pins, ters } = townSources(layout, atlas, { nowId: 'now' });
-    assert.equal(pins.length, 3, 'every pin clears fog - it is the fog that is pin-shaped now');
+    assert.equal(pins.length, 3, 'every discovered pin is a source');
     const now = pins.find(p => p.ax === 100);
     const stopped = pins.find(p => p.ax === 15);
     const passed = pins.find(p => p.ax === 200);
+    // fog clearing keeps the now/stopped/passed distinction (visibility, not paving)
     assert.equal(now.r, 200, 'the now pin earns the widest clearing');
     assert.equal(stopped.r, 160, 'a stopped pin, the middle clearing');
     assert.equal(passed.r, 112, 'a passed pin keeps a small clearing');
-    assert.ok(now.size > 0 && stopped.size > 0, 'places the story stood in are towns');
-    assert.equal(passed.size, 0, 'a passed-through place glows no town');
-    assert.equal(stopped.size, 24, 'a plot pin is a small town');
-    assert.deepEqual(ters.map(t => t.ax).sort((a, b) => a - b), [10, 14],
-        'the visited chain lights its city and plot');
-    assert.ok(!ters.some(t => t.r === 300), 'regions never glow');
-    assert.equal(ters.find(t => t.ax === 10).w, 0.55, 'cities glow softer than plots');
+    // paving is uniform: discovered = paved, fixed by level/type, never by visit count
+    assert.equal(now.size, 24, 'a level-3 place gets a fixed local paved glow');
+    assert.equal(stopped.size, 24, 'stood-in is paved the same fixed size');
+    assert.equal(passed.size, 24, 'a passed-through narrated place is paved the same (discovered)');
+    // no territory blob wash - that was the huge-circle bug
+    assert.deepEqual(ters, [], 'no territory discs: never paint a whole blob');
 });
 
-test('townSources: nothing the story stood in, clearings but no towns', () => {
-    const layout = { items: { only: { n: { id: 'only' }, ax: 1, ay: 2, r: 12, pin: true } } };
-    const atlas = { nodes: { only: { id: 'only', level: 3, kind: 'place', stops: 0 } } };
+test('townSources: passed-through is paved, and size is constant by level (not visits)', () => {
+    const layout = { items: {
+        a: { n: { id: 'a' }, ax: 1, ay: 2, r: 12, pin: true },
+        b: { n: { id: 'b' }, ax: 3, ay: 4, r: 12, pin: true },
+        c: { n: { id: 'c' }, ax: 5, ay: 6, r: 12, pin: true },
+    } };
+    const atlas = { nodes: {
+        a: { id: 'a', level: 3, kind: 'place', stops: 0 },            // passed through
+        b: { id: 'b', level: 2, kind: 'site', stops: 7 },             // stood many times
+        c: { id: 'c', level: 1, kind: 'city', stops: 1 },             // stood once
+    } };
     const { pins, ters } = townSources(layout, atlas, { nowId: null });
-    assert.equal(pins.length, 1);
-    assert.equal(pins[0].size, 0, 'no towns');
-    assert.equal(pins[0].r, 112, 'but the trail stop still breathes');
-    assert.equal(ters.length, 0);
+    const by = Object.fromEntries(pins.map(p => [p.ax, p]));
+    assert.equal(by[1].size, 24, 'level-3 passed-through is paved (discovered)');
+    assert.equal(by[1].r, 112, 'passed-through clearing is still the small one');
+    assert.equal(by[3].size, 34, 'level-2 is a fixed larger local mark');
+    assert.equal(by[5].size, 46, 'level-1 is a fixed larger local mark');
+    // no activity scaling: stops do not grow the size
+    assert.equal(by[3].size, 34, 'many stops do not grow the paved size');
+    assert.equal(by[5].size, 46, 'one stop equals many - same fixed size');
+    assert.deepEqual(ters, [], 'no territory discs');
 });
 
 test('townSources: wears the real atlas without a stumble', () => {
