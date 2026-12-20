@@ -91,10 +91,26 @@ let lastSize = null;
    the land cannot draw (no WebGL, a lost context, the deck). */
 let terrain = null;
 let terrainCanvas = null;
+let terrainPending = false;
 let terrainStory = null;
 let terrainRaf = 0;
 let terrainQuality = -1;
 let chartWalks = null;
+/* The chart and the minimap are painted from a string; the last string each
+   was painted with. The drawing is deterministic, so when the story sits
+   still the next string comes out byte-identical - and the write (with its
+   parsing and its layout) is skipped whole. */
+const painted = new WeakMap();
+function paint(el, markup) {
+    if (!el || painted.get(el) === markup) return false;
+    painted.set(el, markup);
+    el.innerHTML = markup;
+    return true;
+}
+function say(el, text) {
+    if (!el || el.textContent === text) return;
+    el.textContent = text;
+}
 let terrainT0 = performance.now();
 let terrainDirty = true;
 let terrainLastDraw = 0;
@@ -131,6 +147,14 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 /* the alignment guard: ?mzmapdebug=1 draws red outlines over the land */
 const ALIGN_DEBUG = new URLSearchParams(location.search).has('mzmapdebug');
+/* perf probe: ?mzmapperf=1 logs timing to console (no behavior change) */
+const PERF_DEBUG = new URLSearchParams(location.search).has('mzmapperf');
+const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+const perfLog = (label, ms, extra = '') => {
+    if (!PERF_DEBUG) return;
+    const tail = extra ? ` ${extra}` : '';
+    console.debug(`[Meziverse map][perf] ${label}: ${ms.toFixed(1)}ms${tail}`);
+};
 const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const trunc = (value, max) => {
     const text = String(value ?? '');
@@ -360,8 +384,10 @@ export function mapUiClosed() {
 
 /** Re-reads the settings the map shows - called when a switch flips. */
 export function refreshMap() {
+    const t0 = perfNow();
     ensure();
     render();
+    if (PERF_DEBUG) perfLog('refreshMap.total', perfNow() - t0);
 }
 
 /** Whether the full map window is on screen. */
@@ -376,6 +402,7 @@ export function isMapWinOpen() {
  */
 export function openMapWin(nodeKey = null) {
     if (!win || !mapOn() || !uiIsOpen()) return;
+    const t0 = perfNow();
     ensure();
     if (nodeKey && findByKey(nodeKey)) selectedKey = nodeKey;
 
@@ -394,6 +421,7 @@ export function openMapWin(nodeKey = null) {
         }
     }
     els.find?.focus();
+    if (PERF_DEBUG) perfLog('openMapWin.total', perfNow() - t0, `(nodeKey=${nodeKey ? 'yes' : 'no'})`);
 }
 
 /** Closes the full map window and returns focus where it came from. */
@@ -408,16 +436,34 @@ export function closeMapWin() {
 
 /* ---------- the derived state ---------- */
 
+/* The per-message hash, kept on the message itself. The reuse's check reads
+   the very three fields the hash was made from (text, swipe, swipe count),
+   so an edit or a new swipe re-hashes at once - and every message is still
+   walked on every call: the map keeps faith with the whole history, even the
+   messages SillyTavern hides or folds into a summary. */
+const sigParts = new WeakMap();
+function sigPart(message) {
+    const swipes = Array.isArray(message.swipes) ? message.swipes.length : 0;
+    const swipeId = Number(message.swipe_id ?? 0);
+    const text = typeof message.mes === 'string' ? message.mes : '';
+    const keep = message && typeof message === 'object';
+    const cached = keep ? sigParts.get(message) : null;
+    if (cached && cached.text === text && cached.swipeId === swipeId && cached.swipes === swipes) return cached.part;
+    const part = `${swipes}:${swipeId}:${hashFold(text)}`;
+    if (keep) sigParts.set(message, { part, text, swipeId, swipes });
+    return part;
+}
+
 function chatSignature() {
+    const t0 = perfNow();
     const messages = chatMessages();
     let signature = `${currentChatId() || ''}|${messages.length}`;
     for (const message of messages) {
-        const swipes = Array.isArray(message.swipes) ? message.swipes.length : 0;
-        const text = typeof message.mes === 'string' ? message.mes : '';
-        signature += `|${swipes}:${Number(message.swipe_id ?? 0)}:${hashFold(text)}`;
+        signature += `|${sigPart(message)}`;
     }
     const verdicts = mapVerdicts();
     signature += `|u:${verdicts.unique.join(',')}|s:${verdicts.same.map(pair => pair.join('~')).join(',')}`;
+    if (PERF_DEBUG) perfLog('chatSignature', perfNow() - t0, `(messages=${messages.length} chars=${signature.length})`);
     return signature;
 }
 
@@ -434,6 +480,7 @@ function landingsFrom(derived) {
 }
 
 function ensure() {
+    const tEnsure = perfNow();
     const chatId = currentChatId();
     if (chatId !== lastChatId) {
         lastChatId = chatId;
@@ -445,21 +492,37 @@ function ensure() {
     }
 
     const signature = chatSignature();
+    let rebuilt = false;
+    let builtLayout = false;
+    let builtDeck = false;
     if (signature !== lastSignature || !atlas) {
+        rebuilt = true;
         lastSignature = signature;
 
         const messages = chatMessages();
+        let t0 = perfNow();
         let obs = extractObservations(messages, { persona: personaName() });
+        const tExtract = perfNow() - t0;
         // No tags in the story: the drawn backgrounds still name their places.
-        if (!obs.length) obs = extractStampObservations(messages, bgStore().records);
+        let tStamp = 0;
+        if (!obs.length) {
+            t0 = perfNow();
+            obs = extractStampObservations(messages, bgStore().records);
+            tStamp = perfNow() - t0;
+        }
+        t0 = perfNow();
         atlas = obs.length ? buildAtlas(obs, { verdicts: mapVerdicts() }) : null;
+        const tAtlas = perfNow() - t0;
+        t0 = perfNow();
         derived = atlas ? deriveLegs(atlas) : null;
+        const tLegs = perfNow() - t0;
         layout = null;
         layoutDepth = null;
         layoutPlans = null;
 
         if (selectedKey && !findByKey(selectedKey)) selectedKey = null;
         if (!atlas) console.debug(`${LOG} no places to map`);
+        if (PERF_DEBUG) perfLog('ensure.rebuild', tExtract + tStamp + tAtlas + tLegs, `(messages=${messages.length} obs=${obs.length} nodes=${atlas ? Object.keys(atlas.nodes).length : 0} extract=${tExtract.toFixed(1)}ms stamps=${tStamp.toFixed(1)}ms atlas=${tAtlas.toFixed(1)}ms legs=${tLegs.toFixed(1)}ms)`);
     }
 
     const depth = depthValue();
@@ -469,6 +532,7 @@ function ensure() {
     const overrides = lotOverrides();
     const overrideSig = [...overrides].map(([key, flag]) => `${key}=${flag}`).sort().join('|');
     if (atlas && (layoutDepth !== depth || layoutPlans !== planOn || layoutLots !== overrideSig || !layout)) {
+        builtLayout = true;
         layoutDepth = depth;
         layoutPlans = planOn;
         layoutLots = overrideSig;
@@ -476,10 +540,13 @@ function ensure() {
         // (a theme-color name is one that is not a lot and not inside one), so
         // they are computed always - but only Floorplan builds lot plates, so
         // `lotInfo`/`lotClasses` stay gated to planOn and Node renders as ever.
+        const t0 = perfNow();
         const allClasses = classifyPlaces(atlas);
         labelLots = resolveLots(atlas, allClasses, overrides);
         lotClasses = planOn ? allClasses : null;
         lotInfo = planOn ? labelLots : null;
+        const tLots = perfNow() - t0;
+        const t1 = perfNow();
         layout = layoutAtlas(atlas, {
             depth,
             landings: landingsFrom(derived),
@@ -487,11 +554,16 @@ function ensure() {
             lots: planOn && lotInfo ? lotInfo.ids : undefined,
             classes: planOn && lotClasses ? lotClasses : undefined,
         });
+        const tLayout = perfNow() - t1;
+        if (PERF_DEBUG) perfLog('ensure.layout', tLots + tLayout, `(lots=${tLots.toFixed(1)}ms layout=${tLayout.toFixed(1)}ms depth=${depth} plan=${planOn} nodes=${Object.keys(atlas.nodes).length})`);
     }
 
     if (atlas && insideKey) {
         const ship = findByKey(insideKey);
+        const t0 = perfNow();
         deckLayout = ship ? layoutAtlas(atlas, { depth: 99, inside: ship.id, landings: landingsFrom(derived) }) : null;
+        builtDeck = true;
+        if (PERF_DEBUG) perfLog('ensure.deckLayout', perfNow() - t0, `(inside=${insideKey})`);
         if (!deckLayout || !deckLayout.order.length) {
             insideKey = null;
             deckLayout = null;
@@ -499,6 +571,7 @@ function ensure() {
     } else {
         deckLayout = null;
     }
+    if (PERF_DEBUG) perfLog('ensure.total', perfNow() - tEnsure, `(rebuilt=${rebuilt} layout=${builtLayout} deck=${builtDeck})`);
 }
 
 function findByKey(key) {
@@ -1073,6 +1146,7 @@ function descend(node) {
 }
 
 function renderChart(mode) {
+    const t0 = perfNow();
     const mini = mode === 'mini';
     const deck = mode === 'deck';
     const lay = deck ? (deckLayout || layout) : layout;
@@ -1509,18 +1583,24 @@ function renderChart(mode) {
             if (orphan.length) parts.push(`<g class="mzc-orphan">${orphan.join('')}</g>`);
         }
     }
-    return { defs, body: parts.join('') };
+    const result = { defs, body: parts.join('') };
+    if (PERF_DEBUG) perfLog(`renderChart(${mode})`, perfNow() - t0, `(items=${layout?.order?.length || 0} walks=${(typeof walks !== 'undefined' && walks) ? walks.length : 0})`);
+    return result;
 }
 
 /* ---------- the two crops of one chart ---------- */
 
 function fullSvg(width, height, mode = 'full') {
+    const t0 = perfNow();
     const out = renderChart(mode);
     const tier = view.s < 0.5 ? 0 : view.s < 1.1 ? 1 : 2;
-    return `<svg class="mzc${terrainOn() ? ' has-terrain' : terrainLayerOn() ? ' has-veil' : ''}" data-style="contour" data-zoom="${tier}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}">${out.defs}<g class="mzc-world" style="transform-origin:0 0;transform:${worldMatrix(view)}"><rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</g></svg>`;
+    const svg = `<svg class="mzc${terrainOn() ? ' has-terrain' : terrainLayerOn() ? ' has-veil' : ''}" data-style="contour" data-zoom="${tier}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}">${out.defs}<g class="mzc-world" style="transform-origin:0 0;transform:${worldMatrix(view)}"><rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</g></svg>`;
+    if (PERF_DEBUG) perfLog(`fullSvg(${mode})`, perfNow() - t0, `(svg=${svg.length} chars)`);
+    return svg;
 }
 
 function miniSvg() {
+    const t0 = perfNow();
     const ratio = MINI_W / MINI_H;
     const out = renderChart('mini');
     const now = nowAnchor();
@@ -1570,7 +1650,9 @@ function miniSvg() {
         cy = clamp(cy, now.ay - height * 0.3, now.ay + height * 0.3);
     }
 
-    return `<svg class="mzc" data-style="contour" data-zoom="2" viewBox="${f1(cx - width / 2)} ${f1(cy - height / 2)} ${f1(width)} ${f1(height)}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map around the story's current place">${out.defs}<rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</svg>`;
+    const svg = `<svg class="mzc" data-style="contour" data-zoom="2" viewBox="${f1(cx - width / 2)} ${f1(cy - height / 2)} ${f1(width)} ${f1(height)}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map around the story's current place">${out.defs}<rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</svg>`;
+    if (PERF_DEBUG) perfLog('miniSvg', perfNow() - t0, `(svg=${svg.length} chars)`);
+    return svg;
 }
 
 /* ---------- render ---------- */
@@ -1585,35 +1667,47 @@ function render() {
         return;
     }
 
+    const t0 = perfNow();
     ensure();
     renderWidget();
     if (!win.hidden) renderWin();
+    if (PERF_DEBUG) perfLog('render.total', perfNow() - t0, `(winOpen=${!win.hidden})`);
+}
+
+/* The minimap's one door to the DOM: same trick as the chart - the drawing
+   is deterministic, so an identical string is never re-parsed (nor laid out
+   again behind it). A hidden minimap is left as it lies. */
+function paintMini() {
+    if (!els.miniSvg || els.mini.hidden) return;
+    paint(els.miniSvg, atlas ? miniSvg() : '');
 }
 
 function renderWidget() {
+    const t0 = perfNow();
     const now = nowNode();
     const inTransit = derived && derived.inTransit;
 
-    els.title.textContent = inTransit
+    say(els.title, inTransit
         ? (derived.transitMode && derived.transitMode.glyph !== 'route' ? 'On the road' : 'En route')
-        : (now ? now.name : 'Map');
+        : (now ? now.name : 'Map'));
 
     if (inTransit) {
         const from = derived.fromId ? atlas.nodes[derived.fromId] : null;
         const mode = derived.transitMode || travelMode('');
-        els.sub.textContent = `${mode.label}${from ? ` \u00b7 from ${from.name}` : ''}`;
+        say(els.sub, `${mode.label}${from ? ` \u00b7 from ${from.name}` : ''}`);
     } else if (now) {
-        els.sub.textContent = pathOf(now).slice(0, -1).reverse().join(' \u00b7 ');
+        say(els.sub, pathOf(now).slice(0, -1).reverse().join(' \u00b7 '));
     } else {
-        els.sub.textContent = currentChatId() ? 'No places yet' : 'No chat open';
+        say(els.sub, currentChatId() ? 'No places yet' : 'No chat open');
     }
 
     const narrow = window.innerWidth < NARROW;
     const compact = !mapMiniOn() || narrow;
     widget.classList.toggle('is-compact', compact);
     els.mini.hidden = compact;
-    if (!compact && atlas) els.miniSvg.innerHTML = miniSvg();
-    if (!compact && !atlas) els.miniSvg.innerHTML = '';
+    const tMini = perfNow();
+    paintMini();
+    const tMiniMs = perfNow() - tMini;
 
     /* The size the user chose for this window - not while their hand is on
        the grip, which would snap mid-resize. */
@@ -1628,13 +1722,15 @@ function renderWidget() {
        only where the minimap cannot show at all - and names what it does. */
     if (els.collapse) {
         els.collapse.hidden = narrow;
-        els.collapse.innerHTML = svg(mapMiniOn() ? 'collapse' : 'expand');
+        paint(els.collapse, svg(mapMiniOn() ? 'collapse' : 'expand'));
         const say = mapMiniOn() ? 'Hide minimap' : 'Show minimap';
         els.collapse.title = say;
         els.collapse.setAttribute('aria-label', say);
     }
 
+    const tPos = perfNow();
     positionWidget();
+    if (PERF_DEBUG) perfLog('renderWidget.total', perfNow() - t0, `(miniDom=${tMiniMs.toFixed(1)}ms position=${(perfNow() - tPos).toFixed(1)}ms compact=${compact})`);
 }
 
 /** The Land chips say what the settings hold. */
@@ -1663,39 +1759,48 @@ function syncLookChips() {
 function renderKey(hasFlags = false) {
     if (!els.key) return;
     const rows = `<div><i class="k-now"></i>Where the story is</div><div><i class="k-pin"></i>Stopped here, as last drawn</div><div><i class="k-pass"></i>Passed through</div><div><i class="k-ride"></i>The vehicle, where a scene was narrated</div><div><i class="k-road"></i>Passed through on the road</div><div><i></i>A journey, with how it went</div>${flagsShown && hasFlags ? '<div><i class="k-flag"></i>Needs a look</div>' : ''}`;
-    els.key.innerHTML = `<button type="button" class="mz-map-keyhead" data-mz-map-keytoggle aria-expanded="${keyOpen}">Legend<span class="k-caret" aria-hidden="true"></span></button>${keyOpen ? rows : ''}`;
+    paint(els.key, `<button type="button" class="mz-map-keyhead" data-mz-map-keytoggle aria-expanded="${keyOpen}">Legend<span class="k-caret" aria-hidden="true"></span></button>${keyOpen ? rows : ''}`);
 }
 
 function renderWin() {
     if (!win || win.hidden) return;
+    const t0 = perfNow();
 
     applyWinPlace();
     syncLookChips();
-    els.depthv.textContent = depthLabel();
+    say(els.depthv, depthLabel());
 
     if (!atlas) {
-        els.summary.textContent = currentChatId() ? '' : 'No chat open';
-        els.cartTitle.textContent = currentChatId() ? 'Map' : 'No chat open';
-        els.cartSub.textContent = '';
-        els.key.innerHTML = '';
-        els.index.innerHTML = '';
-        els.chart.innerHTML = '';
+        say(els.summary, currentChatId() ? '' : 'No chat open');
+        say(els.cartTitle, currentChatId() ? 'Map' : 'No chat open');
+        say(els.cartSub, '');
+        paint(els.key, '');
+        paint(els.index, '');
+        paint(els.chart, '');
         els.detail.hidden = true;
         els.body.classList.remove('has-card');
+        if (PERF_DEBUG) perfLog('renderWin.empty', perfNow() - t0);
         return;
     }
 
     const places = Object.values(atlas.nodes).filter(node => node.kind !== 'mobile' && node.kind !== 'transient').length;
-    els.summary.textContent = `${places} places \u00b7 ${atlas.observations.length} scenes \u00b7 ${derived.legs.length} journeys`;
-    els.cartTitle.textContent = storyName();
-    els.cartSub.textContent = `${places} places \u00b7 ${atlas.observations.length} scenes`;
+    say(els.summary, `${places} places \u00b7 ${atlas.observations.length} scenes \u00b7 ${derived.legs.length} journeys`);
+    say(els.cartTitle, storyName());
+    say(els.cartSub, `${places} places \u00b7 ${atlas.observations.length} scenes`);
 
     const hasFlags = atlas.flags.same.length || atlas.flags.ambiguous.length || atlas.flags.mobilePending.length;
     renderKey(hasFlags);
 
+    const t1 = perfNow();
     renderIndex();
+    const tIndex = perfNow() - t1;
+    const t2 = perfNow();
     renderDetail();
+    const tDetail = perfNow() - t2;
+    const t3 = perfNow();
     drawChart();
+    const tDraw = perfNow() - t3;
+    if (PERF_DEBUG) perfLog('renderWin.total', perfNow() - t0, `(index=${tIndex.toFixed(1)}ms detail=${tDetail.toFixed(1)}ms drawChart=${tDraw.toFixed(1)}ms places=${places})`);
 }
 
 /* The index tree: a long story's places stay folded until asked for. Only
@@ -1712,7 +1817,7 @@ function branchOf(key, out) {
 
 function renderIndex() {
     if (!atlas) {
-        els.index.innerHTML = '';
+        paint(els.index, '');
         return;
     }
     const query = (els.find?.value || '').trim().toLowerCase();
@@ -1765,7 +1870,7 @@ function renderIndex() {
         if (open) kids.forEach(kid => walk(kid, 1, rowsFor));
         return rowsFor.join('');
     });
-    els.index.innerHTML = `<h4>Places</h4>${rows.join('')}${vehicleRows.length ? `<h4>Vehicles</h4>${vehicleRows.join('')}` : ''}`;
+    paint(els.index, `<h4>Places</h4>${rows.join('')}${vehicleRows.length ? `<h4>Vehicles</h4>${vehicleRows.join('')}` : ''}`);
 }
 
 /* The Seen block: when the place sat on the story's timeline, and the visits
@@ -1870,7 +1975,7 @@ function renderDetail() {
         : lotWhy === 'structural' ? 'guessed from structure'
             : lotWhy === 'override' ? 'set by hand' : '';
 
-    els.detail.innerHTML = `
+    paint(els.detail, `
         ${thumb ? `<div class="mz-map-hero"><img alt="" src="${esc(thumb)}"></div>` : ''}
         <div class="mz-map-card">
             <div><h3>${esc(node.name)}</h3><p class="mz-map-crumb">${esc(path.slice(0, -1).join(' \u203a ') || 'Top level')}</p></div>
@@ -1881,7 +1986,7 @@ function renderDetail() {
             ${seenHtml(node)}
             ${whoHtml(node.id)}
             ${legsHtml(node)}
-        </div>`;
+        </div>`);
 }
 
 /* ---------- the chart on screen: pan and zoom ---------- */
@@ -1951,8 +2056,11 @@ function samplePicture(src) {
 /* A couple of pictures per region is plenty to read a palette from - and
    the watcher may have painted many. */
 async function terrainSamples() {
+    const t0 = perfNow();
     const samples = {};
     const jobs = [];
+    let requested = 0;
+    let cached = 0;
     for (const root of layout.roots) {
         const bucket = samples[root.n.fold] = [];
         let taken = 0;
@@ -1967,16 +2075,20 @@ async function terrainSamples() {
             }
             if (!src) continue;
             taken += 1;
+            requested += 1;
+            if (terrainPixels.has(src)) cached += 1;
             jobs.push(samplePicture(src).then(pixels => bucket.push(...pixels)));
         }
     }
     await Promise.all(jobs);
+    if (PERF_DEBUG) perfLog('terrainSamples', perfNow() - t0, `(regions=${layout.roots.length} images=${requested} cached=${cached})`);
     return samples;
 }
 
 /** The record this chat's land deserves, derived whole by code. */
 async function deriveRecordForChat() {
-    return {
+    const t0 = perfNow();
+    const record = {
         ...deriveTerrainRecord({
             regions: terrainRegions(),
             textsByRegion: terrainTexts(),
@@ -1985,6 +2097,8 @@ async function deriveRecordForChat() {
         }),
         auto: true,
     };
+    if (PERF_DEBUG) perfLog('deriveRecordForChat', perfNow() - t0, `(regions=${terrainRegions().length} obs=${(atlas.observations || []).length})`);
+    return record;
 }
 
 /* The record to draw with: the user's if they have taken the pen, the
@@ -1992,26 +2106,40 @@ async function deriveRecordForChat() {
    in the background the moment the story grows past its record. */
 function terrainRecordForDraw(signature) {
     const stored = terrainStore();
-    if (stored && stored.auto === false) return stored;
-    if (stored && terrainDerivedSig === signature) return stored;
+    if (stored && stored.auto === false) {
+        if (PERF_DEBUG) perfLog('terrainRecordForDraw', 0, '(manual record)');
+        return stored;
+    }
+    if (stored && terrainDerivedSig === signature) {
+        if (PERF_DEBUG) perfLog('terrainRecordForDraw', 0, '(reused derived sig)');
+        return stored;
+    }
     if (!terrainRecordPending) {
         terrainRecordPending = true;
         const chatSig = lastSignature;
+        if (PERF_DEBUG) perfLog('terrainRecordForDraw', 0, `(derive scheduled stored=${!!stored} derivedSig=${terrainDerivedSig ? 'set' : 'null'})`);
         deriveRecordForChat().then(record => {
             terrainRecordPending = false;
             if (!record || lastSignature !== chatSig) return;
             if (terrainStore()?.auto === false) return; // the user took the pen
+            const tCmp = perfNow();
             const same = terrainStore() && JSON.stringify(terrainStore()) === JSON.stringify(record);
+            const cmpMs = perfNow() - tCmp;
             terrainDerivedSig = signature;
             if (!same) {
                 saveTerrainRecord(record);
                 terrainStory = null; // the land re-reads the record next frame
                 scheduleTerrain();
+                if (PERF_DEBUG) perfLog('terrainRecordForDraw.saved', cmpMs, '(record changed -> saved+rescheduled)');
+            } else if (PERF_DEBUG) {
+                perfLog('terrainRecordForDraw.noop', cmpMs, '(record identical, no save)');
             }
         }).catch(error => {
             terrainRecordPending = false;
             console.warn('[Meziverse map] terrain record:', error);
         });
+    } else if (PERF_DEBUG) {
+        perfLog('terrainRecordForDraw', 0, '(derive already pending)');
     }
     return stored || null;
 }
@@ -2070,34 +2198,54 @@ export async function rederiveTerrainRecord() {
 /* ---------- the land under the chart ---------- */
 
 function ensureTerrain() {
-    if (terrain || terrainCanvas || !els.stage) return;
-    const canvas = document.createElement('canvas');
-    canvas.className = 'mz-terrain';
-    canvas.setAttribute('aria-hidden', 'true');
-    canvas.hidden = true;
-    els.stage.prepend(canvas);
-    const make = () => {
-        terrain = createTerrain(canvas, { quality: matchMedia('(pointer:coarse)').matches ? 1 : 2 });
-        if (terrain) terrainStory = null;
-    };
-    make();
-    if (!terrain) {
-        canvas.remove();
-        terrainCanvas = null;
-        return;
-    }
-    terrainCanvas = canvas;
-    /* a GPU reset is not the map's problem: the land goes away whole and
-       comes back when the browser is ready, and the chart never notices */
-    canvas.addEventListener('webglcontextlost', event => {
-        event.preventDefault();
-        terrain = null;
-        terrainStory = null;
-    });
-    canvas.addEventListener('webglcontextrestored', () => {
+    if (terrain || terrainCanvas || terrainPending || !els.stage) return;
+    /* Flat, and no fog veil over it: the canvas would never draw. No WebGL
+       at all then - and when a setting brings the land (or the veil) back,
+       the next draw makes it here. */
+    if (settings().mapTerrain === 'flat' && !settings().mapTerrainFog) return;
+    /* The land is the heaviest thing the map owns: a WebGL context and two
+       shaders, and on a cold driver that compile has taken seconds. So it
+       is made off the open's path - the chart appears at once and the land
+       joins it when the GPU is ready (as it already does after a context
+       restore). */
+    terrainPending = true;
+    const build = () => {
+        terrainPending = false;
+        if (terrain || terrainCanvas || !els.stage) return;
+        const canvas = document.createElement('canvas');
+        canvas.className = 'mz-terrain';
+        canvas.setAttribute('aria-hidden', 'true');
+        canvas.hidden = true;
+        els.stage.prepend(canvas);
+        const make = () => {
+            terrain = createTerrain(canvas, { quality: matchMedia('(pointer:coarse)').matches ? 1 : 2 });
+            if (terrain) terrainStory = null;
+        };
         make();
+        if (!terrain) {
+            canvas.remove();
+            return;
+        }
+        terrainCanvas = canvas;
+        /* a GPU reset is not the map's problem: the land goes away whole and
+           comes back when the browser is ready, and the chart never notices */
+        canvas.addEventListener('webglcontextlost', event => {
+            event.preventDefault();
+            terrain = null;
+            terrainStory = null;
+        });
+        canvas.addEventListener('webglcontextrestored', () => {
+            make();
+            renderWin();
+        });
+        /* The chart dresses for the land (has-terrain / has-veil) only once
+           the canvas exists - the same repaint the context-restore path
+           takes. */
         renderWin();
-    });
+        scheduleTerrain();
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(build, { timeout: 500 });
+    else setTimeout(build, 0);
 }
 
 function scheduleTerrain() {
@@ -2110,8 +2258,9 @@ function scheduleTerrain() {
 }
 
 function drawTerrain() {
+    const t0 = perfNow();
     ensureTerrain();
-    if (!terrainCanvas) return;
+    if (!terrain || !terrainCanvas) return;
     const on = terrainLayerOn() && !win.hidden && document.visibilityState !== 'hidden' && atlas && layout;
     terrainCanvas.hidden = !on;
     if (!on) return;
@@ -2120,10 +2269,14 @@ function drawTerrain() {
        switch re-lays the chart at new positions, so the land must re-bake to
        follow it (it used to keep the old positions and drift). */
     const signature = `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}`;
+    let tUpdate = 0;
     if (terrainStory !== signature) {
         terrainStory = signature;
         const fresh = chartWalks && chartWalks.sig === signature ? chartWalks.walks : null;
+        const t1 = perfNow();
         terrain.updateScene({ layout, atlas, derived, walks: fresh, record: terrainRecordForDraw(signature) });
+        tUpdate = perfNow() - t1;
+        if (PERF_DEBUG) perfLog('terrain.updateScene', tUpdate, `(signatureChanged=1)`);
     }
     /* quality: the settings row speaks, a slow frame steps down and is
        remembered - one land, whatever the GPU can carry */
@@ -2147,6 +2300,7 @@ function drawTerrain() {
        chart stays itself. */
     const scene = atlas.observations?.[atlas.observations.length - 1] || null;
     const skyOn = !!settings().mapTerrainSky && settings().mapTerrain !== 'flat';
+    const tDraw = perfNow();
     terrain.draw({
         width: els.stage.clientWidth,
         height: els.stage.clientHeight,
@@ -2161,18 +2315,22 @@ function drawTerrain() {
         sky: skyOn && scene ? skyFor(scene.hour) : null,
         acc: mapInk(terrainStore() || {}),
     });
+    const drawMs = perfNow() - tDraw;
     // how many frames the land has drawn - the quiet proof it is alive
     terrainCanvas.dataset.draws = String((Number(terrainCanvas.dataset.draws) || 0) + 1);
     if (ALIGN_DEBUG) {
         const badge = els.chart.querySelector('[data-mz-align-badge]');
         if (badge) badge.textContent = `${terrainCanvas.width}\u00d7${terrainCanvas.height} \u00b7 ${TERRAIN_QUALITY[terrain.quality].name}`;
     }
+    if (PERF_DEBUG) perfLog('drawTerrain.frame', perfNow() - t0, `(update=${tUpdate.toFixed(1)}ms draw=${drawMs.toFixed(1)}ms animate=${animate})`);
     if (animate) scheduleTerrain();
 }
 
 function drawChart() {
     if (win.hidden || !atlas) return;
+    const t0 = perfNow();
     ensureTerrain();
+    const tTerrainEnsure = perfNow() - t0;
     const width = els.stage.clientWidth;
     const height = els.stage.clientHeight;
     if (lastSize && (lastSize.w !== width || lastSize.h !== height)) {
@@ -2187,11 +2345,25 @@ function drawChart() {
         view.placed = true;
         if (insideKey) insideBaseS = view.s;
     }
-    els.chart.innerHTML = (ALIGN_DEBUG ? '<div class="mz-align-badge" data-mz-align-badge></div>' : '')
-        + (insideKey ? deckBar() : '') + fullSvg(width, height, insideKey ? 'deck' : 'full');
-    bindChart();
+    const t1 = perfNow();
+    const svg = fullSvg(width, height, insideKey ? 'deck' : 'full');
+    const tSvg = perfNow() - t1;
+    const markup = (ALIGN_DEBUG ? '<div class="mz-align-badge" data-mz-align-badge></div>' : '')
+        + (insideKey ? deckBar() : '') + svg;
+    const t2 = perfNow();
+    /* The chart is deterministic: while the story sits still (and no scene
+       nudges a pin's fade) the markup comes out byte-identical, and the
+       write - the parsing and the layout behind it - would change nothing
+       on screen. So the write happens only when the text really differs;
+       an untouched chart keeps its own, still-bound, elements. */
+    const repaint = paint(els.chart, markup);
+    const tDom = perfNow() - t2;
+    const t3 = perfNow();
+    if (repaint) bindChart();
+    const tBind = perfNow() - t3;
     terrainDirty = true;
     scheduleTerrain();
+    if (PERF_DEBUG) perfLog('drawChart.total', perfNow() - t0, `(ensureTerrain=${tTerrainEnsure.toFixed(1)}ms svg=${tSvg.toFixed(1)}ms dom=${tDom.toFixed(1)}ms bind=${tBind.toFixed(1)}ms wrote=${repaint ? 1 : 0} mode=${insideKey ? 'deck' : 'full'})`);
 }
 
 /** The deck's exit bar: the ship's name, and the way back to the world. */
@@ -2523,7 +2695,7 @@ function stepMiniZoom(direction) {
     const next = clamp((Number(settings().mapMiniZoom) || 1) * (direction > 0 ? 1.25 : 0.8), 0.6, 2.2);
     settings().mapMiniZoom = Math.round(next * 100) / 100;
     saveSettings();
-    if (els.miniSvg && !els.mini.hidden) els.miniSvg.innerHTML = miniSvg();
+    paintMini();
 }
 
 /* The minimap's corner grip: the window grows to whatever the user wants
