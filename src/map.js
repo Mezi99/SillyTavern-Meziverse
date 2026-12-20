@@ -32,7 +32,7 @@ import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
 import { faHtml } from './icons.js';
 import { locationTagValue, skyBody, skyStateOf } from './scene.js';
 import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
-import { mapGroundChoice, mapGroundSize, mapMiniOn, mapMode, mapOn, saveSettings, settings, skyBodiesOn } from './settings.js';
+import { MAP_GROUNDS, mapGroundChoice, mapGroundSize, mapMiniOn, mapMode, mapOn, saveSettings, settings, skyBodiesOn } from './settings.js';
 import { TERRAIN_QUALITY, climateTemp, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord } from './terrain.js';
 // LAB-DIORAMA: the pure camera / flattened-world / wall / sky core
 import {
@@ -343,6 +343,16 @@ const WIN_HTML = `
                     <button type="button" data-mz-dio-toggle="wallpaper">Wallpaper</button>
                     <button type="button" data-mz-dio-toggle="tags">Name tags</button>
                 </div>
+                <label class="mz-map-dio-slider mz-map-dio-ground">Ground
+                    <select class="mz-map-dio-select" data-mz-dio="ground" aria-label="Diorama ground">
+                        <option value="auto">Auto</option>
+                        <option value="grass">Grass</option>
+                        <option value="dirt">Dirt</option>
+                        <option value="sand">Sand</option>
+                        <option value="snow">Snow</option>
+                        <option value="dark">Dark</option>
+                    </select>
+                </label>
             </div>
         </div>
         <div class="mz-map-key" data-mz-map-key></div>
@@ -1863,6 +1873,18 @@ function syncLookChips() {
                 : settings().mapDioTags !== false;
             button.setAttribute('aria-pressed', String(on));
         });
+        // LAB-DIORAMA: the compact ground picker on the map row; Auto names
+        // the tile the climate resolved to (Auto (Snow), ...)
+        const groundSel = win.querySelector('[data-mz-dio="ground"]');
+        if (groundSel) {
+            const choice = mapGroundChoice();
+            const autoOpt = groundSel.querySelector('option[value="auto"]');
+            if (autoOpt) {
+                const resolved = dioAutoGroundKind();
+                autoOpt.textContent = `Auto (${resolved.charAt(0).toUpperCase()}${resolved.slice(1)})`;
+            }
+            if (groundSel.value !== choice) groundSel.value = choice;
+        }
         syncDioValues();
     }
 }
@@ -2466,6 +2488,27 @@ function dioTileUrl(kind) {
 
 const dioId = value => String(value ?? '').replace(/[^a-zA-Z0-9_-]/g, '_');
 
+/* The mock's own deterministic dice (FNV-1a string hash -> mulberry32), so
+   its seeded stars and mountain ridge reproduce exactly. */
+function dioHs(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i += 1) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+function dioMul(a) {
+    return function draw() {
+        a |= 0;
+        a = a + 0x6D2B79F5 | 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+}
+const dioRnd = (...key) => dioMul(dioHs(key.join('|')))();
+
 let dioMeasureCtx = null;
 /** Text width in screen pixels, measured with the same stack the labels draw in. */
 function dioTextWidth(text, size, weight, ls = 0) {
@@ -2617,10 +2660,14 @@ function dioTurnBy(delta) {
 
 /* ---------- ground, sky, scene assembly ---------- */
 
+/** What Auto would pick from the story's climate hint (independent of a manual pick). */
+function dioAutoGroundKind() {
+    return groundTileFor(climateTemp(atlas?.observations || []), 'auto');
+}
+
 function dioGroundKind() {
     const choice = mapGroundChoice();
-    if (choice !== 'auto') return groundTileFor(0, choice);
-    return groundTileFor(climateTemp(atlas?.observations || []), 'auto');
+    return choice === 'auto' ? dioAutoGroundKind() : groundTileFor(0, choice);
 }
 
 function dioMakeSceneKey(w, h) {
@@ -2703,11 +2750,12 @@ function dioBuildScene(w, h, key) {
     const rooms = flat.rooms.map((room, idx) => {
         const node = atlas.nodes[room.id] || null;
         const stopped = !!(node && node.stops > 0);
-        const pic = stopped ? thumbOf(node) : '';
+        // floors are always the Voronoi tone pattern (the mock's rule); the
+        // room's picture lives on the walls only
         const walls = stopped ? wallPictures(node) : DIO_EMPTY_WALLS;
         const geo = roomGeometry(room);
         const roomKey = room.key || (node && node.key) || `room-${idx}`;
-        return { ...room, idx, key: roomKey, node, stopped, pic, walls, height: geo.height, now: roomKey === nowKey };
+        return { ...room, idx, key: roomKey, node, stopped, walls, height: geo.height, now: roomKey === nowKey };
     });
 
     const pins = flat.pins.map((pin, idx) => {
@@ -2839,7 +2887,6 @@ function dioBuildScene(w, h, key) {
         roomByKey: new Map(rooms.map(r => [r.key, r])),
         pinByKey: new Map(pins.map(p => [p.key, p])),
         refs: null,
-        flatPics: new Map(),
     };
     const camState = ensureDioCam();
     scene.svg = dioSvgMarkup(scene, camState);
@@ -2851,12 +2898,7 @@ function dioDefsMarkup(scene) {
     const kind = scene.groundKind;
     const tileUrl = dioTileUrl(kind);
     const fallback = DIO_TILE_FALLBACK[kind] || DIO_TILE_FALLBACK.grass;
-    let out = `${LOT_TILES()}<pattern id="dio-gnd" width="${ts}" height="${ts}" patternUnits="userSpaceOnUse"><rect width="${ts}" height="${ts}" fill="${fallback}"/><image href="${esc(tileUrl)}" width="${ts}" height="${ts}" preserveAspectRatio="none"/></pattern><clipPath id="dio-gclip"><rect id="dio-gclip-rect" x="0" y="0" width="${scene.w}" height="${scene.h}"/></clipPath>`;
-    for (const room of scene.rooms) {
-        if (!room.pic) continue;
-        out += `<clipPath id="dio-rf-${room.idx}"><rect x="${f1(room.x)}" y="${f1(room.y)}" width="${f1(room.w)}" height="${f1(room.h)}"/></clipPath>`;
-    }
-    return out;
+    return `${LOT_TILES()}<pattern id="dio-gnd" width="${ts}" height="${ts}" patternUnits="userSpaceOnUse"><rect width="${ts}" height="${ts}" fill="${fallback}"/><image href="${esc(tileUrl)}" width="${ts}" height="${ts}" preserveAspectRatio="none"/></pattern><clipPath id="dio-gclip"><rect id="dio-gclip-rect" x="0" y="0" width="${scene.w}" height="${scene.h}"/></clipPath>`;
 }
 
 function dioFlatMarkup(scene) {
@@ -2889,7 +2931,6 @@ function dioFlatMarkup(scene) {
     }
 
     const underGroups = [];
-    const picGroups = [];
     const nightGroups = [];
     scene.lots.forEach(lot => {
         const plates = lot.plates.slice().sort((a, b) => (a.kind === 'site' ? 0 : 1) - (b.kind === 'site' ? 0 : 1));
@@ -2899,8 +2940,9 @@ function dioFlatMarkup(scene) {
             under += `<g transform="translate(${f1(p.ax)} ${f1(p.ay)})"><defs><mask id="dio-pm-${pi}" maskUnits="userSpaceOnUse" x="${f1(p.box.x - p.ax - 80)}" y="${f1(p.box.y - p.ay - 80)}" width="${f1(p.box.w + 160)}" height="${f1(p.box.h + 160)}"><path d="${p.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs><g class="mzc-lot-platewrap${p.kind === 'inner' ? ' is-inner' : ''}"><path class="mzc-lot-plate" d="${p.d}" fill="url(#${p.kind === 'inner' ? 'mz-g-bld' : 'mz-g-site'})" mask="url(#dio-pm-${pi})"/><path class="mzc-lot-edge" d="${p.d}"/></g></g>`;
         }
         for (const r of lot.rooms) {
-            under += `<rect class="mzc-roomfloor" x="${f1(r.x)}" y="${f1(r.y)}" width="${f1(r.w)}" height="${f1(r.h)}"/>`;
-            if (!r.pic) under += `<rect class="mzc-roomfloor is-plain tone-${esc(r.tone)}" x="${f1(r.x)}" y="${f1(r.y)}" width="${f1(r.w)}" height="${f1(r.h)}"/>`;
+            // every diorama floor is the tone's Voronoi tile (the mock's look) -
+            // dry ground under the walls, the picture lives on the wallpaper
+            under += `<rect class="mzc-roomfloor is-plain tone-${esc(r.tone)}" x="${f1(r.x)}" y="${f1(r.y)}" width="${f1(r.w)}" height="${f1(r.h)}"/>`;
         }
         for (const d of scene.doors) {
             if (d.lotId !== lot.id) continue;
@@ -2910,13 +2952,6 @@ function dioFlatMarkup(scene) {
         }
         for (const p of lot.pins) under += `<circle class="dio-pinring" cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(p.r + 9)}"/>`;
         underGroups.push(`<g data-dio-lotflat="${esc(lot.id)}">${under}</g>`);
-
-        let pics = '';
-        for (const r of lot.rooms) {
-            if (!r.pic) continue;
-            pics += `<image class="mzc-roomimg" data-room="${esc(r.key)}" href="${esc(r.pic)}" x="${f1(r.x)}" y="${f1(r.y)}" width="${f1(r.w)}" height="${f1(r.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#dio-rf-${r.idx})" draggable="false"/>`;
-        }
-        if (pics) picGroups.push(`<g data-dio-lotflat="${esc(lot.id)}">${pics}</g>`);
 
         let nightParts = '';
         if (night > 0.01) {
@@ -2940,13 +2975,12 @@ function dioFlatMarkup(scene) {
 <g class="dio-trails">${trailEls.join('')}</g>
 <g class="dio-under">${underGroups.join('')}${freeRings}</g>
 <rect class="dio-tint" x="0" y="0" width="10" height="10" fill="${tintColor}" style="mix-blend-mode:multiply"/>
-<g class="dio-pics">${picGroups.join('')}</g>
 <g class="dio-night">${nightGroups.join('')}</g>`;
 }
 
 function dioSvgMarkup(scene, camState) {
     const cam = cameraAt(camState, scene.w, scene.h);
-    return `<svg class="mzc mzc-dio" data-style="contour" viewBox="0 0 ${scene.w} ${scene.h}" width="${scene.w}" height="${scene.h}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}"><defs>${dioDefsMarkup(scene)}</defs><g class="dio-sky"></g><g class="dio-flatwrap" clip-path="url(#dio-gclip)"><g class="dio-flat" style="isolation:isolate" transform="${flatMatrix(cam)}">${dioFlatMarkup(scene)}</g></g><g class="dio-stack"></g><g class="dio-hit"></g><g class="dio-marks"></g></svg>`;
+    return `<svg class="mzc mzc-dio" data-style="contour" viewBox="0 0 ${scene.w} ${scene.h}" width="${scene.w}" height="${scene.h}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}"><defs>${dioDefsMarkup(scene)}</defs><g class="dio-sky"></g><g class="dio-flatwrap" clip-path="url(#dio-gclip)"><g class="dio-flat" style="isolation:isolate" transform="${flatMatrix(cam)}">${dioFlatMarkup(scene)}</g></g><g class="dio-haze"></g><g class="dio-stack"></g><g class="dio-hit"></g><g class="dio-marks"></g></svg>`;
 }
 
 function dioCollectRefs(scene, root) {
@@ -2957,6 +2991,7 @@ function dioCollectRefs(scene, root) {
         ground: root.querySelector('#dio-ground'),
         tint: root.querySelector('.dio-tint'),
         groundClip: root.querySelector('#dio-gclip-rect'),
+        haze: root.querySelector('.dio-haze'),
         stack: root.querySelector('.dio-stack'),
         hit: root.querySelector('.dio-hit'),
         marks: root.querySelector('.dio-marks'),
@@ -2970,12 +3005,6 @@ function dioCollectRefs(scene, root) {
     }
     for (const el of root.querySelectorAll('[data-dio-terr]')) refs.terrByKey.set(el.dataset.dioTerr, el);
     scene.refs = refs;
-    scene.flatPics = new Map();
-    for (const el of root.querySelectorAll('.dio-pics .mzc-roomimg[data-room]')) {
-        const k = el.dataset.room;
-        if (!scene.flatPics.has(k)) scene.flatPics.set(k, []);
-        scene.flatPics.get(k).push(el);
-    }
 }
 
 /* ---------- the per-frame sky, stack, labels and tags ---------- */
@@ -2990,14 +3019,16 @@ function dioSkySvg(cam, sky, hy0, w, h, ang) {
     o += `<rect width="${f1(w)}" height="${f1(h)}" fill="${hor}"/>`;
     if (hy > 8) {
         o += `<rect width="${f1(w)}" height="${f1(Math.min(h, hy))}" fill="url(#dio-skg)"/>`;
+        // The mock's own seeded stars and watcher's mountain ridge (same keys,
+        // same dice): stars and a ridge that scrolls with the angle.
         if (night > 0.04) {
             for (let i = 0; i < 110; i += 1) {
-                const x = tileRnd('dio-st', 'x', i) * w;
-                const y = tileRnd('dio-st', 'y', i) * hy * 0.92;
+                const x = dioRnd('st', 'x', i, 0) * w;
+                const y = dioRnd('st', 'y', i, 0) * hy * 0.92;
                 if (y < hy - 6) {
-                    const r = 0.5 + tileRnd('dio-st', 'r', i) * 0.9;
-                    const op = night * (0.25 + 0.65 * tileRnd('dio-st', 'o', i));
-                    o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r.toFixed(2)}" fill="#fff" opacity="${op.toFixed(2)}"/>`;
+                    const r = 0.5 + dioRnd('st', 'r', i, 0) * 0.9;
+                    const op = night * (0.25 + 0.65 * dioRnd('st', 'o', i, 0));
+                    o += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#fff" opacity="${op.toFixed(2)}"/>`;
                 }
             }
         }
@@ -3005,11 +3036,11 @@ function dioSkySvg(cam, sky, hy0, w, h, ang) {
         let pts = `0,${f1(hy + 2)}`;
         for (let x = 0; x <= w + 30; x += 30) {
             const shifted = x + (ang || 0) * 14;
-            const n = tileRnd('dio-ridge-a', Math.floor(shifted / 30));
-            const m = tileRnd('dio-ridge-b', Math.floor(shifted / 90));
-            pts += ` ${f1(x)},${f1(hy - 4 - (10 + 22 * m) * (0.4 + 0.6 * n))}`;
+            const n = dioRnd('ridge', 'a', Math.floor(shifted / 30), 0);
+            const m = dioRnd('ridge', 'b', Math.floor(shifted / 90), 0);
+            pts += ` ${x},${(hy - 4 - (10 + 22 * m) * (0.4 + 0.6 * n)).toFixed(1)}`;
         }
-        pts += ` ${f1(w)},${f1(hy + 2)}`;
+        pts += ` ${w},${hy + 2}`;
         o += `<polygon points="${pts}" fill="${cssRgb(rc)}"/>`;
     }
     const bd = sky.body;
@@ -3027,7 +3058,6 @@ function dioSkySvg(cam, sky, hy0, w, h, ang) {
             }
         }
     }
-    if (hy0 > -150) o += `<rect x="0" y="${f1(hy0)}" width="${f1(w)}" height="150" fill="url(#dio-fogv)"/>`;
     return o;
 }
 
@@ -3125,7 +3155,8 @@ function dioPinSvg(pin, ctx) {
     let o = `<g class="${cls}" data-node="${esc(pin.key)}" data-dio-pin="${esc(pin.key)}">`;
     o += `<ellipse cx="${f1(q[0])}" cy="${f1(q[1] + 2)}" rx="${f1(rad * 0.9)}" ry="${f1(rad * 0.35)}" fill="#000" opacity=".35"/>`;
     if (pin.img) {
-        const cid = `dio-pc-${dioId(pin.id)}`;
+        // unique per rendered pin, never per node id: two entries can share a node
+        const cid = `dio-pc-${pin.idx}`;
         o += `<clipPath id="${cid}"><circle cx="${f1(q[0])}" cy="${f1(cy)}" r="${f1(rad)}"/></clipPath><image href="${esc(pin.img)}" x="${f1(q[0] - rad)}" y="${f1(cy - rad)}" width="${f1(rad * 2)}" height="${f1(rad * 2)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})" draggable="false"/>`;
     } else {
         o += `<circle cx="${f1(q[0])}" cy="${f1(cy)}" r="${f1(rad)}" fill="var(--mz-surface-2)"/>${icon('map', q[0], cy, rad * 0.9)}`;
@@ -3136,20 +3167,6 @@ function dioPinSvg(pin, ctx) {
     }
     o += '</g>';
     return o;
-}
-
-/** The selected / flagged / story-room classes on the static flat pictures. */
-function dioSyncFlatPictures(scene, selKey) {
-    for (const r of scene.rooms) {
-        const els = scene.flatPics.get(r.key);
-        if (!els) continue;
-        const full = r.now || r.key === selKey;
-        const hot = r.key === dioHotKey;
-        for (const el of els) {
-            el.classList.toggle('is-full', full);
-            el.classList.toggle('is-hot', hot);
-        }
-    }
 }
 
 function dioFlaggedKeys() {
@@ -3219,6 +3236,12 @@ function dioFrame() {
         refs.groundClip.setAttribute('y', f1(hy0));
         refs.groundClip.setAttribute('height', f1(h - hy0 + 200));
     }
+    // the mock's horizon fog: drawn over the flat layer's seam, under the stack
+    if (refs.haze) {
+        paint(refs.haze, hy0 > -150
+            ? `<rect x="0" y="${f1(hy0)}" width="${f1(w)}" height="150" fill="url(#dio-fogv)"/>`
+            : '');
+    }
 
     // 3. culling: a lot draws when its projected box (with walls) touches the screen
     const lotVis = new Map();
@@ -3246,8 +3269,7 @@ function dioFrame() {
         }
     }
 
-    // 4. selection / hover on the static flat pictures, territories
-    dioSyncFlatPictures(scene, selKey);
+    // 4. selected territory outlines
     for (const t of scene.territories) {
         const el = refs.terrByKey.get(t.key);
         if (el) el.classList.toggle('is-sel', selKey === t.key);
@@ -4558,6 +4580,16 @@ function wireWin() {
             cam.elev = clampNum(Number(input.value), TILT_MIN, TILT_MAX);
         }
         dioRequestFrame();
+    });
+
+    // LAB-DIORAMA: the map row's ground picker (same setting as the Map card)
+    els.dio?.addEventListener('change', event => {
+        const sel = event.target.closest('[data-mz-dio="ground"]');
+        if (!sel) return;
+        if (!MAP_GROUNDS.includes(sel.value)) return;
+        settings().mapGround = sel.value;
+        saveSettings();
+        renderWin();
     });
 
     // LAB-DIORAMA: Q / E turn 15 degrees while the map is open and not typing

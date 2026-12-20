@@ -385,6 +385,35 @@ test('mapiso: flattenWorld gives a roomless park-style plate a tag anchored over
     assert.deepEqual(tag.rooms, []);
 });
 
+test('mapiso: flattenWorld skips a lot/wing/attach hub child (the owner already draws a pin)', () => {
+    const outline = { d: 'M0 0L1 0L1 1Z', box: { x: 0, y: 0, w: 10, h: 10 } };
+    const lot = { n: { id: 'lot', key: 'k-lot', name: 'Lot' }, x: 0, y: 0, ax: 0, ay: 0, r: 40, pin: false, lot: true, outline, plan: null, kids: [] };
+    const lotHub = { n: { id: 'lot', key: 'k-lot', name: 'Lot' }, ax: 0, ay: -20, r: 17, pin: true, hub: true, kids: [] };
+    const armory = { n: { id: 'armory', key: 'k-armory', name: 'Armory' }, x: 50, y: 50, ax: 50, ay: 50, r: 17, pin: false, attach: true, kids: [] };
+    const armoryHub = { n: { id: 'armory', key: 'k-armory', name: 'Armory' }, ax: 62, ay: 40, r: 17, pin: true, hub: true, kids: [] };
+    const region = { n: { id: 'region', key: 'k-region', name: 'Region' }, x: 0, y: 0, ax: 0, ay: 0, r: 400, pin: false, kids: [] };
+    const regionHub = { n: { id: 'region', key: 'k-region', name: 'Region' }, ax: 0, ay: -60, r: 17, pin: true, hub: true, kids: [] };
+    lot.kids.push(lotHub, armory);
+    armory.kids.push(armoryHub);
+    region.kids.push(regionHub, lot);
+    const lay = {
+        roots: [region],
+        order: [region, regionHub, lot, lotHub, armory, armoryHub],
+        items: {
+            region, 'hub:region': regionHub,
+            lot, 'hub:lot': lotHub,
+            armory, 'hub:armory': armoryHub,
+        },
+    };
+    const flat = flattenWorld(lay);
+    // only the ordinary container's own hub pin and the attachment's own pin
+    // survive; the lot and attach hub children (which already draw themselves)
+    // are skipped
+    assert.deepEqual(flat.pins.map(p => [p.id, p.kind]), [['region', 'hub'], ['armory', 'attach']]);
+    assert.equal(flat.pins[0].showLabel, false);
+    assert.equal(flat.pins.length, 2, 'no duplicate ghost pin for the lot or the attachment');
+});
+
 test('mapiso: roomGeometry reads name and class only, never visits', () => {
     assert.equal(roomGeometry({ name: 'Lobby', cls: 'small' }).height, 3.6 * 8 * 1.25);
     assert.equal(roomGeometry({ name: 'Great Hall', cls: 'med' }).height, 3.6 * 8 * 1.25);

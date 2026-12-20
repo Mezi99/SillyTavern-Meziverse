@@ -405,12 +405,22 @@ export function flattenWorld(lay) {
             });
         }
 
-        // pins: every place that is not a room rectangle
+        // pins: every place that is not a room rectangle. A hub child is the
+        // owner's own pin marker: a lot, wing or attachment already draws its
+        // own pin (or room), so its hub child is skipped - the same rule the
+        // 2D chart applies in renderChart. An ordinary container's hub child
+        // stays: it is that container's pin. Skipping the duplicates keeps
+        // Armory / Outer courtyard from drawing twice (an unlabeled ghost).
         if (!item.room && (item.attach || item.hub || item.pin)) {
+            let skip = false;
+            if (item.hub && lay.items) {
+                const primary = lay.items[node.id];
+                if (primary && (primary.lot || primary.wing || primary.attach)) skip = true;
+            }
             const plate = ancestorPlate(item);
             const lot = ancestorLot(item);
             const kind = item.attach ? 'attach' : item.hub ? 'hub' : 'free';
-            if (!(kind === 'free' && !item.pin)) {
+            if (!skip && !(kind === 'free' && !item.pin)) {
                 out.pins.push({
                     id: node.id || '',
                     key: node.key || '',

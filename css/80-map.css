@@ -558,3 +558,8 @@
    territory blobs, which keep their click-to-select like the 2D chart */
 .dio-flatwrap * { pointer-events: none; }
 .mzc-dio .dio-flatwrap .mzc-terr { pointer-events: visiblePainted; cursor: pointer; }
+
+/* LAB-DIORAMA: the ground picker on the diorama control row */
+.mz-map-dio-ground { gap: 5px; }
+.mz-map-dio-select { height: 22px; padding: 0 4px; border: 1px solid var(--mz-line); border-radius: var(--mz-r-pill); background: var(--mz-surface-solid); color: var(--mz-text); font: 500 var(--mz-text-2xs) var(--mz-font-ui); }
+.mzc-dio .dio-haze { pointer-events: none; }
