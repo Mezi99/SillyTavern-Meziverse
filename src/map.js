@@ -2471,6 +2471,7 @@ function drawTerrain() {
    The whole lab is tagged LAB-DIORAMA so it can be removed or approved
    whole. Node / Floorplan / the vehicle deck never enter this path. */
 
+const DIO_TILE_EXT = '.jpg';   // the 1024px ground textures ship as JPG (grass/dirt/sand/snow/dark)
 const DIO_TILE_FALLBACK = {
     grass: '#344c2e',
     dirt: '#604c36',
@@ -2484,7 +2485,7 @@ const DIO_EMPTY_WALLS = { N: '', E: '', S: '', W: '' };
 
 function dioTileUrl(kind) {
     if (!dioTilesBase) dioTilesBase = new URL('../assets/diorama/tiles/', import.meta.url).href;
-    return `${dioTilesBase}${kind}.png`;
+    return `${dioTilesBase}${kind}${DIO_TILE_EXT}`;
 }
 
 const dioId = value => String(value ?? '').replace(/[^a-zA-Z0-9_-]/g, '_');
