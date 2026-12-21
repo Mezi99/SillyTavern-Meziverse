@@ -11,7 +11,7 @@ import {
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
 } from '../src/prompts.js';
-import { castFramedOn, castVisibleOn, dialogueFaceMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
+import { castFramedOn, castVisibleOn, dialogueFaceMode, mapGroundChoice, mapGroundSize, mapMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
 import { DEFAULT_PORTRAIT_FRAME } from '../src/prompts.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
@@ -165,5 +165,48 @@ test('the top bar version matches the manifest', () => {
 test('the frame words default to the interim crop and are the users to tune', () => {
     assert.equal(settings().portraitFrame, DEFAULT_PORTRAIT_FRAME);
     assert.match(settings().portraitFrame, /bottom edge/, 'bottom-anchored is the interim default');
+});
+
+test('LAB-DIORAMA: the old Floorplan switch migrates to the map mode and goes away', () => {
+    withStore({ mapPlan: true }, meziverse => {
+        assert.equal(mapMode(), 'floorplan');
+        assert.equal(settings().mapMode, 'floorplan');
+        assert.equal('mapPlan' in meziverse, false, 'the old key is dropped');
+    });
+    withStore({ mapPlan: false }, meziverse => {
+        assert.equal(mapMode(), 'node');
+        assert.equal(settings().mapMode, 'node');
+        assert.equal('mapPlan' in meziverse, false);
+    });
+    withStore({}, () => {
+        assert.equal(mapMode(), 'node', 'a fresh store starts on Node');
+        assert.equal(settings().mapMode, 'node');
+    });
+    withStore({ mapMode: 'diorama' }, () => {
+        assert.equal(mapMode(), 'diorama');
+        assert.equal(settings().mapMode, 'diorama');
+    });
+    withStore({ mapMode: 'nonsense' }, meziverse => {
+        assert.equal(mapMode(), 'node');
+        assert.equal(meziverse.mapMode, 'node', 'an unknown mode falls back to Node');
+    });
+});
+
+test('LAB-DIORAMA: the diorama look and ground defaults are tame', () => {
+    withStore({}, () => {
+        assert.equal(settings().mapDioWalls, 'cutaway');
+        assert.equal(settings().mapDioWallpaper, true);
+        assert.equal(settings().mapDioTags, true);
+        assert.equal(mapGroundChoice(), 'auto');
+        assert.equal(mapGroundSize(), 256);
+    });
+    withStore({ mapGround: 'sand', mapGroundSize: 384 }, () => {
+        assert.equal(mapGroundChoice(), 'sand');
+        assert.equal(mapGroundSize(), 384);
+    });
+    withStore({ mapGround: 'custom', mapGroundSize: 999 }, () => {
+        assert.equal(mapGroundChoice(), 'auto', 'an unknown ground reads as Auto');
+        assert.equal(mapGroundSize(), 256, 'an unknown size reads as 256');
+    });
 });
 

@@ -506,3 +506,60 @@
 .mzc-alignlots rect, .mzc-alignlots circle { fill: none; stroke: #e33; stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .mzc-alignlots text { fill: #e33; font-size: 10px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; }
 
+
+/* ---------- LAB-DIORAMA (APPROVED v2.18.0 - the map's Diorama mode): the diorama's own controls and canvas ---------- */
+
+.mz-map-dio { position: absolute; z-index: 3; top: 64px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: calc(100% - 44px); pointer-events: none; }
+.mz-map-dio[hidden] { display: none; }
+.mz-map-dio-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.mz-map-dio-slider { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--mz-line-strong); border-radius: var(--mz-r-pill); background: color-mix(in srgb, var(--mz-surface-solid) 86%, transparent); backdrop-filter: blur(6px); color: var(--mz-text-muted); font: 500 var(--mz-text-2xs) var(--mz-font-ui); pointer-events: auto; }
+.mz-map-dio-slider input[type="range"] { width: 86px; height: 14px; accent-color: var(--mz-accent); }
+.mz-map-dio .mz-map-seg { pointer-events: auto; }
+.mz-map-dio-turn button { font-size: 15px; line-height: 1; }
+
+.mzc-dio { cursor: grab; background: transparent; }
+.mzc-dio.is-panning { cursor: grabbing; }
+.mzc-dio text { font-family: var(--mz-font-ui); paint-order: stroke; stroke-linejoin: round; pointer-events: none; }
+.mzc-dio .dio-sky, .mzc-dio .dio-stack, .mzc-dio .dio-hit, .mzc-dio .dio-marks, .dio-flatwrap, .dio-tint { pointer-events: none; }
+.mzc-dio .mzc-pin-label { font-size: 10px; font-weight: 500; }
+.dio-doorstrip { fill: color-mix(in srgb, var(--mz-text) 55%, transparent); opacity: .42; pointer-events: none; }
+.dio-pinring { fill: color-mix(in srgb, var(--mz-accent) 8%, transparent); stroke: color-mix(in srgb, var(--mz-text) 55%, transparent); stroke-opacity: .55; stroke-width: 1px; stroke-dasharray: 1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dio-lotglow { pointer-events: none; }
+.dio-pin { opacity: 1; }
+.dio-pin.is-passed { opacity: .9; }
+.dio-tag { fill: var(--mz-text); font-weight: 650; stroke: rgba(8, 10, 12, .92); pointer-events: none; }
+.dio-tag.is-site { letter-spacing: .05em; stroke-width: 4px; }
+.dio-tag.is-inner { fill: var(--mz-accent); letter-spacing: .16em; stroke-width: 3px; }
+.dio-leader-line { fill: none; stroke-width: 1; stroke-opacity: .6; }
+.dio-leader-ring { fill: none; stroke-width: 1; stroke-opacity: .7; }
+.dio-leader-line.is-site, .dio-leader-ring.is-site { stroke: var(--mz-text); }
+.dio-leader-line.is-inner, .dio-leader-ring.is-inner { stroke: var(--mz-accent); }
+.dio-leader-dot.is-site { fill: var(--mz-text); }
+.dio-leader-dot.is-inner { fill: var(--mz-accent); }
+.dio-region-name { font-size: 28px; font-weight: 600; letter-spacing: .32em; opacity: .5; }
+.mzc-dio .mzc-lot-name { opacity: 1; }
+
+@media (max-width: 760px) {
+    .mz-map-dio { top: 58px; right: 14px; }
+    .mz-map-dio-slider input[type="range"] { width: 60px; }
+}
+
+/* LAB-DIORAMA: container blobs become quiet washes over the tile ground and
+   their names scale with the zoom like the 2D chart's (upright, screen space) */
+.mzc-dio .mzc-terr { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 14%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 45%, transparent); stroke-opacity: .85; stroke-width: 1.2px; stroke-dasharray: 4 4; }
+.mzc-dio .mzc-terr.is-dirt { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 10%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 40%, transparent); }
+.dio-terr-name { pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-linejoin: round; stroke-opacity: .7; }
+.dio-terr-name.is-region { fill: var(--mzc-name); font-weight: 600; letter-spacing: .3em; opacity: .55; }
+.dio-terr-name.is-site { fill: color-mix(in srgb, var(--mz-text) 94%, transparent); font-weight: 650; letter-spacing: .05em; }
+.dio-terr-name.is-inner { fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); font-weight: 650; letter-spacing: .16em; }
+.dio-region-name { display: none; }
+
+/* LAB-DIORAMA: the flat layer stays out of the pointer's way except the
+   territory blobs, which keep their click-to-select like the 2D chart */
+.dio-flatwrap * { pointer-events: none; }
+.mzc-dio .dio-flatwrap .mzc-terr { pointer-events: visiblePainted; cursor: pointer; }
+
+/* LAB-DIORAMA: the ground picker on the diorama control row */
+.mz-map-dio-ground { gap: 5px; }
+.mz-map-dio-select { height: 22px; padding: 0 4px; border: 1px solid var(--mz-line); border-radius: var(--mz-r-pill); background: var(--mz-surface-solid); color: var(--mz-text); font: 500 var(--mz-text-2xs) var(--mz-font-ui); }
+.mzc-dio .dio-haze { pointer-events: none; }

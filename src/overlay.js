@@ -7,7 +7,7 @@
  */
 
 import { chatMessages, currentChatId, errorText, imageGenerationStatus, on, sendUserMessage, stopGeneration, clickComposerControl, clickOptionsMenu, hasParentChat, stComposer, stDefaultBackground } from './st.js';
-import { settings, saveSettings, avatarsOn, cutoutOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, DEV_EXTRAS } from './settings.js';
+import { settings, saveSettings, avatarsOn, cutoutOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, mapMode, mapGroundChoice, mapGroundSize, MAP_GROUNDS, MAP_GROUND_SIZES, DEV_EXTRAS } from './settings.js';
 import { getLastDjRequest } from './musicdj.js';
 import {
     forceBackground,
@@ -47,7 +47,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-export const VERSION = '2.17.14';
+export const VERSION = '2.18.0';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -552,9 +552,33 @@ const FRAME_HTML = `
                         <button type="button" data-mz-step="map-depth" data-dir="1" aria-label="Show more levels">+</button>
                     </div>
                 </div>
+                <!-- LAB-DIORAMA: the map mode - Node, Floorplan or Diorama -->
                 <div class="mz-set-row">
-                    <span class="mz-set-label"><b>Floorplan mode</b><button type="button" class="mz-hint" data-tip="MAP MODE: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws the classic node map." aria-label="MAP MODE: indoor places draw as floor plans - rooms on a grid, doors where the story walked. Off draws the classic node map.">i</button></span>
-                    <button class="mz-switch" type="button" role="switch" aria-checked="false" aria-label="Floorplan mode" data-mz-action="map-plan"><i></i></button>
+                    <span class="mz-set-label"><b>Map mode</b><button type="button" class="mz-hint" data-tip="MAP MODE: Node is the classic pin map. Floorplan draws indoor places as rooms on a grid. Diorama tilts the Floorplan world into a rotatable tabletop model." aria-label="MAP MODE: Node is the classic pin map. Floorplan draws indoor places as rooms on a grid. Diorama tilts the Floorplan world into a rotatable tabletop model.">i</button></span>
+                    <div class="mz-seg" role="group" aria-label="Map mode">
+                        <button type="button" data-mz-pick-mapmode="node">Node</button>
+                        <button type="button" data-mz-pick-mapmode="floorplan">Floorplan</button>
+                        <button type="button" data-mz-pick-mapmode="diorama">Diorama</button>
+                    </div>
+                </div>
+                <div class="mz-set-row" data-mz-dio-row hidden>
+                    <span class="mz-set-label"><b>Diorama ground</b><button type="button" class="mz-hint" data-tip="The tile under the diorama. Auto follows the story's weather clues." aria-label="The tile under the diorama. Auto follows the story's weather clues.">i</button></span>
+                    <select class="mz-select" data-mz="map-ground" aria-label="Diorama ground">
+                        <option value="auto">Auto</option>
+                        <option value="grass">Grass</option>
+                        <option value="dirt">Dirt</option>
+                        <option value="sand">Sand</option>
+                        <option value="snow">Snow</option>
+                        <option value="dark">Dark</option>
+                    </select>
+                </div>
+                <div class="mz-set-row" data-mz-dio-row hidden>
+                    <span class="mz-set-label"><b>Tile size</b><button type="button" class="mz-hint" data-tip="World pixels per repeating ground tile." aria-label="World pixels per repeating ground tile.">i</button></span>
+                    <div class="mz-step">
+                        <button type="button" data-mz-step="map-ground-size" data-dir="-1" aria-label="Smaller ground tiles">\u2212</button>
+                        <span data-mz="map-ground-size-value">256 px</span>
+                        <button type="button" data-mz-step="map-ground-size" data-dir="1" aria-label="Larger ground tiles">+</button>
+                    </div>
                 </div>
                 <div class="mz-set-row">
                     <span class="mz-set-label"><b>Land</b><button type="button" class="mz-hint" data-tip="Terrain paints the story's land under the map; Flat is the plain chart." aria-label="Terrain paints the story's land under the map; Flat is the plain chart.">i</button></span>
@@ -781,6 +805,7 @@ export function mount() {
         uiValue: root.querySelector('[data-mz="ui-value"]'),
         narrValue: root.querySelector('[data-mz="narr-value"]'),
         fontSelect: root.querySelector('[data-mz="font"]'),
+        mapGround: root.querySelector('[data-mz="map-ground"]'),
         paneOpacity: root.querySelector('[data-mz="pane-opacity"]'),
         paneOpacityValue: root.querySelector('[data-mz="pane-opacity-value"]'),
         paneBlur: root.querySelector('[data-mz="pane-blur"]'),
@@ -1642,12 +1667,17 @@ function applyMap() {
         button.classList.toggle('is-on', isOn);
         button.setAttribute('aria-checked', String(isOn));
     }
-    // LAB-FLOORPLAN: the mode toggle (Node / Floorplan; approved v2.17.5)
-    for (const button of root.querySelectorAll('[data-mz-action="map-plan"]')) {
-        const isOn = !!settings().mapPlan;
+    // LAB-DIORAMA: the map mode chips and the diorama-only ground rows
+    const mode = mapMode();
+    for (const button of root.querySelectorAll('[data-mz-pick-mapmode]')) {
+        const isOn = button.dataset.mzPickMapmode === mode;
         button.classList.toggle('is-on', isOn);
-        button.setAttribute('aria-checked', String(isOn));
+        button.setAttribute('aria-pressed', String(isOn));
     }
+    for (const row of root.querySelectorAll('[data-mz-dio-row]')) row.hidden = mode !== 'diorama';
+    if (els.mapGround) els.mapGround.value = mapGroundChoice();
+    const groundSizeValue = root.querySelector('[data-mz="map-ground-size-value"]');
+    if (groundSizeValue) groundSizeValue.textContent = `${mapGroundSize()} px`;
     const recordEl = root.querySelector('[data-mz="terrain-record"]');
     if (recordEl && document.activeElement !== recordEl) {
         const record = terrainRecordView();
@@ -3000,6 +3030,15 @@ function wireActions() {
             return;
         }
 
+        // LAB-DIORAMA: the map mode chips (Node / Floorplan / Diorama)
+        const modePick = event.target.closest('[data-mz-pick-mapmode]');
+        if (modePick && ['node', 'floorplan', 'diorama'].includes(modePick.dataset.mzPickMapmode)) {
+            settings().mapMode = modePick.dataset.mzPickMapmode;
+            saveSettings();
+            applyMap();
+            return;
+        }
+
         const qualityPick = event.target.closest('[data-mz-pick-mapq]');
         if (qualityPick) {
             settings().mapTerrainQ = Number(qualityPick.dataset.mzPickMapq);
@@ -3093,6 +3132,10 @@ function wireActions() {
                 applyMusic();
             } else if (which === 'map-depth') {
                 settings().mapDepth = stepValue([2, 3, 4, 99], Number(settings().mapDepth) || 4, dir);
+                applyMap();
+            } else if (which === 'map-ground-size') {
+                // LAB-DIORAMA: the tile ground's world size
+                settings().mapGroundSize = stepValue(MAP_GROUND_SIZES, mapGroundSize(), dir);
                 applyMap();
             } else {
                 settings().narrSize = stepValue(NARR_STEPS, Number(settings().narrSize) || 18.5, dir);
@@ -3317,11 +3360,7 @@ function wireActions() {
                 saveSettings();
                 break;
             case 'map-plan':
-                // LAB-FLOORPLAN: the mode toggle - applyMap re-lays the
-                // chart (the layout cache key reads the flag).
-                settings().mapPlan = !settings().mapPlan;
-                applyMap();
-                saveSettings();
+                // LAB-DIORAMA: superseded by the three map mode chips.
                 break;
             case 'map-terrain-sky':
                 settings().mapTerrainSky = settings().mapTerrainSky === false;
@@ -3420,6 +3459,13 @@ function wireActions() {
     els.fontSelect?.addEventListener('change', () => {
         settings().narrFont = els.fontSelect.value;
         applyNarrationFont();
+        saveSettings();
+    });
+
+    // LAB-DIORAMA: the diorama's tile ground choice
+    els.mapGround?.addEventListener('change', () => {
+        settings().mapGround = MAP_GROUNDS.includes(els.mapGround.value) ? els.mapGround.value : 'auto';
+        applyMap();
         saveSettings();
     });
 

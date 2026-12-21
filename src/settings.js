@@ -162,10 +162,23 @@ const DEFAULTS = {
     // Sky / day-night: the land follows the scene's own hour - dawn light,
     // day, dusk, night tint. The Ink land only; the flat chart stays itself.
     mapTerrainSky: true,
-    // LAB-FLOORPLAN (APPROVED v2.17.5 - the map's Floorplan mode): indoor
-    // places draw as floor plans instead of pins in a blob. The mode toggle
-    // (Node / Floorplan); off draws the classic node map byte for byte.
-    mapPlan: false,
+    // LAB-DIORAMA (APPROVED v2.18.0): the map's mode - 'node' (classic),
+    // 'floorplan' (the approved v2.17.5 room plans) or 'diorama' (the
+    // Floorplan world seen as a tilted, rotatable tabletop model). Replaces
+    // the old boolean mapPlan; settings() migrates it on load.
+    mapMode: 'node',
+    // LAB-DIORAMA: the diorama's own look chips. Walls: 'cutaway' drops the
+    // walls facing the viewer to a low lip, 'up' raises every wall, 'down'
+    // leaves every wall at the lip. Wallpaper puts the room's picture on
+    // its walls; name tags float the lot names above the plates.
+    mapDioWalls: 'cutaway',
+    mapDioWallpaper: true,
+    mapDioTags: true,
+    // LAB-DIORAMA: the tile ground under the diorama - 'auto' follows the
+    // story's climate hint, or one of grass/dirt/sand/snow/dark. Tile size
+    // is world pixels per repeating tile.
+    mapGround: 'auto',
+    mapGroundSize: 256,
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,
@@ -266,7 +279,43 @@ export function settings() {
     delete store.meziverse.mapPlanStyle;
     delete store.meziverse.mapPlanLook;
 
+    // LAB-DIORAMA: the old boolean Floorplan switch became the map mode.
+    // true was Floorplan, anything else Node; the old key goes.
+    if (Object.prototype.hasOwnProperty.call(store.meziverse, 'mapPlan')) {
+        store.meziverse.mapMode = store.meziverse.mapPlan === true ? 'floorplan' : 'node';
+        delete store.meziverse.mapPlan;
+    }
+    if (!['node', 'floorplan', 'diorama'].includes(store.meziverse.mapMode)) {
+        store.meziverse.mapMode = 'node';
+    }
+
     return store.meziverse;
+}
+
+/**
+ * The map's mode: 'node', 'floorplan' or 'diorama' (LAB-DIORAMA). Unknown
+ * values read as Node, the classic map.
+ */
+export function mapMode() {
+    const value = settings().mapMode;
+    return value === 'floorplan' || value === 'diorama' ? value : 'node';
+}
+
+/** LAB-DIORAMA: the tile ground choices; 'auto' follows the climate hint. */
+export const MAP_GROUNDS = ['auto', 'grass', 'dirt', 'sand', 'snow', 'dark'];
+
+/** The chosen diorama ground: a tile name, or 'auto'. */
+export function mapGroundChoice() {
+    const value = settings().mapGround;
+    return MAP_GROUNDS.includes(value) ? value : 'auto';
+}
+
+/** The diorama's tile size in world pixels (the repeating tile's width). */
+export const MAP_GROUND_SIZES = [128, 192, 256, 384, 512];
+
+export function mapGroundSize() {
+    const value = Number(settings().mapGroundSize);
+    return MAP_GROUND_SIZES.includes(value) ? value : 256;
 }
 
 /**
