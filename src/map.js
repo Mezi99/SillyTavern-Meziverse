@@ -45,6 +45,7 @@ import {
     ZOOM_MAX,
     cameraAt,
     clamp as clampNum,
+    clampFocus,
     cssRgb,
     facing,
     facingFactor,
@@ -2596,12 +2597,14 @@ function dioGlideTo(target = {}, ms = 420) {
     const to = { fx: target.fx ?? from.fx, fy: target.fy ?? from.fy, s: target.s ?? from.s };
     const snap = settings().reducedMotion;
     if (snap || ms <= 0) {
+        const prev = { fx: cam.fx, fy: cam.fy };
         cam.fx = to.fx;
         cam.fy = to.fy;
         cam.s = to.s;
         if (target.ang !== undefined) cam.ang = ((target.ang % 360) + 360) % 360;
         if (target.elev !== undefined) cam.elev = clampNum(target.elev, TILT_MIN, TILT_MAX);
         cam.placed = true;
+        clampFocus(cam, viewBounds(), prev);
         syncDioValues();
         dioRequestFrame();
         return;
@@ -2615,10 +2618,12 @@ function dioGlideTo(target = {}, ms = 420) {
         }
         const k = Math.min(1, (now - t0) / ms);
         const e = 1 - (1 - k) ** 3;
+        const prev = { fx: cam.fx, fy: cam.fy };
         cam.fx = from.fx + (to.fx - from.fx) * e;
         cam.fy = from.fy + (to.fy - from.fy) * e;
         cam.s = from.s * (to.s / from.s) ** e;
         cam.placed = true;
+        clampFocus(cam, viewBounds(), prev);
         syncDioValues();
         dioFrame();
         if (k < 1) dioGlideRaf = requestAnimationFrame(step);
@@ -2980,7 +2985,10 @@ function dioFlatMarkup(scene) {
 
 function dioSvgMarkup(scene, camState) {
     const cam = cameraAt(camState, scene.w, scene.h);
-    return `<svg class="mzc mzc-dio" data-style="contour" viewBox="0 0 ${scene.w} ${scene.h}" width="${scene.w}" height="${scene.h}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}"><defs>${dioDefsMarkup(scene)}</defs><g class="dio-sky"></g><g class="dio-flatwrap" clip-path="url(#dio-gclip)"><g class="dio-flat" style="isolation:isolate" transform="${flatMatrix(cam)}">${dioFlatMarkup(scene)}</g></g><g class="dio-haze"></g><g class="dio-stack"></g><g class="dio-hit"></g><g class="dio-marks"></g></svg>`;
+    // Every world layer is clipped at the horizon (gclip) and the horizon fog
+    // sits over all of it: nothing on the map can fly into the sky, and walls,
+    // pins and labels fade out as they reach the seam.
+    return `<svg class="mzc mzc-dio" data-style="contour" viewBox="0 0 ${scene.w} ${scene.h}" width="${scene.w}" height="${scene.h}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}"><defs>${dioDefsMarkup(scene)}</defs><g class="dio-sky"></g><g class="dio-flatwrap" clip-path="url(#dio-gclip)"><g class="dio-flat" style="isolation:isolate" transform="${flatMatrix(cam)}">${dioFlatMarkup(scene)}</g></g><g class="dio-stack" clip-path="url(#dio-gclip)"></g><g class="dio-hit" clip-path="url(#dio-gclip)"></g><g class="dio-marks" clip-path="url(#dio-gclip)"></g><g class="dio-haze"></g></svg>`;
 }
 
 function dioCollectRefs(scene, root) {
@@ -3459,6 +3467,7 @@ function dioEventPoint(event) {
 
 function dioPanBy(dx, dy) {
     const cam = ensureDioCam();
+    const prev = { fx: cam.fx, fy: cam.fy };
     const dims = dioScene ? { w: dioScene.w, h: dioScene.h } : dioStageSize();
     const c = cameraAt(cam, dims.w, dims.h);
     const a = dioUnproject(c, 0, 0);
@@ -3466,10 +3475,12 @@ function dioPanBy(dx, dy) {
     cam.fx += b[0] - a[0];
     cam.fy += b[1] - a[1];
     cam.placed = true;
+    clampFocus(cam, viewBounds(), prev);
 }
 
 function dioZoomAt(cx, cy, factor) {
     const cam = ensureDioCam();
+    const prev = { fx: cam.fx, fy: cam.fy };
     const dims = dioScene ? { w: dioScene.w, h: dioScene.h } : dioStageSize();
     const fitS = fitCamera(viewBounds(), cam, dims.w, dims.h).s;
     const next = clampNum(cam.s * factor, zoomFloor(fitS), ZOOM_MAX);
@@ -3482,6 +3493,7 @@ function dioZoomAt(cx, cy, factor) {
     cam.fx += g[0] - h[0];
     cam.fy += g[1] - h[1];
     cam.placed = true;
+    clampFocus(cam, viewBounds(), prev);
 }
 
 /** What is under a screen point: a pin (upright disc or its shadow), a room floor, or a territory. */
@@ -3575,6 +3587,7 @@ function dioPinchMove() {
     const angDeg = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
     const mid = { x: (ax + bx) / 2, y: (ay + by) / 2 };
     const cam = ensureDioCam();
+    const prevFocus = { fx: cam.fx, fy: cam.fy };
     const camBefore = cameraAt(cam, w, h);
     const fitS = fitCamera(viewBounds(), cam, w, h).s;
     const g0 = dioUnproject(camBefore, g.prevMid.x, g.prevMid.y, cam.s);
@@ -3597,6 +3610,7 @@ function dioPinchMove() {
         cam.fy += p1[1] - p0[1];
     }
     cam.placed = true;
+    clampFocus(cam, viewBounds(), prevFocus);
     g.prevDist = dist;
     g.prevAngle = angDeg;
     g.prevMid = mid;

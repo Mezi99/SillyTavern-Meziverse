@@ -7,6 +7,7 @@ import {
     TILT_DEFAULT,
     cameraAt,
     clamp,
+    clampFocus,
     cssRgb,
     facing,
     facingFactor,
@@ -479,4 +480,41 @@ test('mapiso: constants and clamp keep their documented values', () => {
     assert.equal(TILT_DEFAULT, 32);
     assert.equal(ANG_DEFAULT, 32);
     assert.equal(clamp(5, 0, 3), 3);
+});
+
+test('mapiso: clampFocus keeps the focus in the world and stops the far edge at the horizon', () => {
+    // 1. the focus can never leave the world bounds
+    const bounds = { x0: -100, x1: 100, y0: -100, y1: 100 };
+    const cam = { ang: 0, fx: 500, fy: -500 };
+    clampFocus(cam, bounds, { fx: 0, fy: 0 });
+    assert.equal(cam.fx, 100);
+    assert.equal(cam.fy, -100);
+
+    // 2. a medium world: looking north (ang 0, depth = y) the far edge is
+    // y0 = -100, so the horizon limit is -100 + 1900 - 40 = 1760. A drag south
+    // from 0 to 2000 is stopped with the far edge 40px below the horizon.
+    const medium = { x0: -50, x1: 50, y0: -100, y1: 4000 };
+    const c2 = { ang: 0, fx: 0, fy: 2000 };
+    clampFocus(c2, medium, { fx: 0, fy: 0 });
+    assert.equal(c2.fy, 1760);
+    assert.equal(-100 - c2.fy, -1900 + 40, 'the far edge stays the margin short of the horizon');
+
+    // 3. a huge world whose far edge was already past the horizon at Fit is
+    // not snapped: only the world-bounds clamp applies.
+    const huge = { x0: -50, x1: 50, y0: -100, y1: 8000 };
+    const c3 = { ang: 0, fx: 0, fy: 3000 };
+    clampFocus(c3, huge, { fx: 0, fy: 3000 });
+    assert.equal(c3.fy, 3000, 'a focus already beyond the horizon stays put');
+    const c3b = { ang: 0, fx: 0, fy: 4200 };
+    clampFocus(c3b, huge, { fx: 0, fy: 3000 });
+    assert.equal(c3b.fy, 4200, 'no horizon snap when the world already extends past it');
+    const c4 = { ang: 0, fx: 0, fy: 9000 };
+    clampFocus(c4, huge, { fx: 0, fy: 3000 });
+    assert.equal(c4.fy, 8000, 'still clamped to the world bounds');
+
+    // 4. depth follows the view direction after a quarter turn (ang 90 ->
+    // depth = x): pushing east stops at x1 = 50 before any horizon issue
+    const c5 = { ang: 90, fx: 500, fy: 0 };
+    clampFocus(c5, { x0: -50, x1: 50, y0: -100, y1: 100 }, { fx: 0, fy: 0 });
+    assert.equal(c5.fx, 50);
 });

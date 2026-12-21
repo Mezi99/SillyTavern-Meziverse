@@ -142,6 +142,60 @@ export function zoomFloor(fitS) {
     return Math.min(0.3, fitS * 0.85);
 }
 
+/**
+ * Keeps a camera focus on the map and makes the horizon a boundary for
+ * dragging:
+ *  - the focus point (the ground point under screen centre) is clamped to
+ *    the world bounds, so the map can never be dragged off into empty land;
+ *  - when the world's far edge is currently at or below the horizon, a move
+ *    that would push that edge above the horizon is stopped at the horizon
+ *    (a small ground margin short of it) along the view direction u. A world
+ *    whose bounds already extend past the horizon at this camera (huge
+ *    worlds at Fit) is left to the horizon clip + fog instead of snapping its
+ *    focus: the previous depth decides whether the horizon stop is armed.
+ *
+ * Mutates `state.fx` / `state.fy`; returns it.
+ *
+ * @param {{ang?:number, fx:number, fy:number}} state camera state
+ * @param {{x0:number, x1:number, y0:number, y1:number}} bounds world bounds (ground px)
+ * @param {{fx:number, fy:number}} prev focus before this camera change
+ * @param {{far?:number, margin?:number}} [opts]
+ */
+export function clampFocus(state, bounds, prev, { far = FAR, margin = 40 } = {}) {
+    if (!state || !bounds) return state;
+    const { x0, x1, y0, y1 } = bounds;
+    if (![x0, x1, y0, y1].every(Number.isFinite)) return state;
+    const clampToBounds = () => {
+        state.fx = clamp(state.fx, x0, x1);
+        state.fy = clamp(state.fy, y0, y1);
+    };
+    const a = (state.ang || 0) * Math.PI / 180;
+    const sa = Math.sin(a);
+    const ca = Math.cos(a);
+    const minWorld = Math.min(
+        x0 * sa + y0 * ca,
+        x1 * sa + y0 * ca,
+        x1 * sa + y1 * ca,
+        x0 * sa + y1 * ca,
+    );
+    const limit = minWorld + far - margin;
+    const prevFocus = prev && Number.isFinite(prev.fx) && Number.isFinite(prev.fy)
+        ? prev
+        : { fx: state.fx, fy: state.fy };
+    const horizonArmed = prevFocus.fx * sa + prevFocus.fy * ca <= limit;
+    clampToBounds();
+    if (horizonArmed) {
+        const depth = state.fx * sa + state.fy * ca;
+        if (depth > limit) {
+            const excess = depth - limit;
+            state.fx -= excess * sa;
+            state.fy -= excess * ca;
+            clampToBounds();
+        }
+    }
+    return state;
+}
+
 /* ---------- the flattened Floorplan world ---------- */
 
 /**
