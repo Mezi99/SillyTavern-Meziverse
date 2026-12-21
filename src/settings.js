@@ -6,6 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
+import { GROUND_KINDS } from './mapiso.js';
 import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
@@ -177,8 +178,8 @@ const DEFAULTS = {
     // How many times the diorama gesture hint has shown (first three entries).
     mapDioHints: 0,
     // LAB-DIORAMA: the tile ground under the diorama - 'auto' follows the
-    // story's climate hint, or one of grass/dirt/sand/snow/dark. Tile size
-    // is world pixels per repeating tile.
+    // latest scene's weatherTag, or one of the weatherTag ground kinds.
+    // Tile size is world pixels per repeating tile.
     mapGround: 'auto',
     mapGroundSize: 256,
     // Story requests: a `<music>` tag in a reply starts playback when the
@@ -303,10 +304,10 @@ export function mapMode() {
     return value === 'floorplan' || value === 'diorama' ? value : 'node';
 }
 
-/** LAB-DIORAMA: the tile ground choices; 'auto' follows the climate hint. */
-export const MAP_GROUNDS = ['auto', 'grass', 'dirt', 'sand', 'snow', 'dark'];
+/** LAB-DIORAMA: the tile ground choices; 'auto' follows the scene's weatherTag. */
+export const MAP_GROUNDS = ['auto', ...GROUND_KINDS];
 
-/** The chosen diorama ground: a tile name, or 'auto'. */
+/** The chosen diorama ground: a weatherTag tile name, or 'auto'. */
 export function mapGroundChoice() {
     const value = settings().mapGround;
     return MAP_GROUNDS.includes(value) ? value : 'auto';

@@ -378,12 +378,6 @@
 .mz-map-card[aria-pressed="true"] { color: var(--mz-accent); border-color: var(--mz-accent); background: var(--mz-accent-wash); }
 .mz-map-wallsico { flex: none; width: 34px; height: 28px; }
 .mz-map-swatch { display: block; width: 100%; aspect-ratio: 1.5; border: 1px solid color-mix(in srgb, var(--mz-text) 12%, transparent); border-radius: 7px; background-color: var(--mz-surface-2); background-size: cover; background-position: center; }
-.mz-map-swatch.is-auto { background-image: linear-gradient(135deg, color-mix(in srgb, var(--mz-accent) 45%, var(--mz-surface-2)), var(--mz-surface-2)); }
-.mz-map-swatch.tone-grass { background-image: url("../assets/diorama/tiles/grass.jpg"); }
-.mz-map-swatch.tone-dirt { background-image: url("../assets/diorama/tiles/dirt.jpg"); }
-.mz-map-swatch.tone-sand { background-image: url("../assets/diorama/tiles/sand.jpg"); }
-.mz-map-swatch.tone-snow { background-image: url("../assets/diorama/tiles/snow.jpg"); }
-.mz-map-swatch.tone-dark { background-image: url("../assets/diorama/tiles/dark.jpg"); }
 .mz-map-lseg { display: flex; padding: 2px; border: 1px solid var(--mz-line-strong); border-radius: var(--mz-r-pill); }
 .mz-map-lseg button { flex: 1; height: 26px; border: 0; border-radius: var(--mz-r-pill); background: none; color: var(--mz-text-dim); font: 500 var(--mz-text-xs) var(--mz-font-ui); cursor: pointer; }
 .mz-map-lseg button:hover { color: var(--mz-text); }

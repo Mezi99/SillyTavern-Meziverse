@@ -200,13 +200,16 @@ test('LAB-DIORAMA: the diorama look and ground defaults are tame', () => {
         assert.equal(mapGroundChoice(), 'auto');
         assert.equal(mapGroundSize(), 256);
     });
-    withStore({ mapGround: 'sand', mapGroundSize: 384 }, () => {
-        assert.equal(mapGroundChoice(), 'sand');
+    withStore({ mapGround: 'rain', mapGroundSize: 384 }, () => {
+        assert.equal(mapGroundChoice(), 'rain');
         assert.equal(mapGroundSize(), 384);
     });
-    withStore({ mapGround: 'custom', mapGroundSize: 999 }, () => {
-        assert.equal(mapGroundChoice(), 'auto', 'an unknown ground reads as Auto');
+    withStore({ mapGround: 'sand', mapGroundSize: 999 }, () => {
+        assert.equal(mapGroundChoice(), 'auto', 'an old ground name is rejected');
         assert.equal(mapGroundSize(), 256, 'an unknown size reads as 256');
+    });
+    withStore({ mapGround: 'custom' }, () => {
+        assert.equal(mapGroundChoice(), 'auto', 'an unknown ground reads as Auto');
     });
 });
 
