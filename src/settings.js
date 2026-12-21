@@ -174,6 +174,8 @@ const DEFAULTS = {
     mapDioWalls: 'cutaway',
     mapDioWallpaper: true,
     mapDioTags: true,
+    // How many times the diorama gesture hint has shown (first three entries).
+    mapDioHints: 0,
     // LAB-DIORAMA: the tile ground under the diorama - 'auto' follows the
     // story's climate hint, or one of grass/dirt/sand/snow/dark. Tile size
     // is world pixels per repeating tile.
@@ -316,6 +318,18 @@ export const MAP_GROUND_SIZES = [128, 192, 256, 384, 512];
 export function mapGroundSize() {
     const value = Number(settings().mapGroundSize);
     return MAP_GROUND_SIZES.includes(value) ? value : 256;
+}
+
+/** How many times the diorama hint toast has shown (first three entries only). */
+export function mapDioHintsSeen() {
+    const n = Number(settings().mapDioHints);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/** One more diorama entry saw the hint toast. */
+export function addMapDioHint() {
+    settings().mapDioHints = mapDioHintsSeen() + 1;
+    saveSettings();
 }
 
 /**
