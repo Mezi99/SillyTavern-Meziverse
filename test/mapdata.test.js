@@ -85,7 +85,7 @@ test('extractObservations reads every scene tag in story order, mid-reply hops i
     const messages = [
         {
             mes: 'Before.\n'
-                + '<scene date="Day 1, Tuesday" time="9:00 AM" location="USA | New York City | St. Vincent\u2019s High School | Water Polo Locker Room" locationTag="Indoor" present="Jin, Mara" />\n'
+                + '<scene date="Day 1, Tuesday" time="9:00 AM" location="USA | New York City | St. Vincent\u2019s High School | Water Polo Locker Room" weatherTag="Rain" weather="Light rain" locationTag="Indoor" present="Jin, Mara" />\n'
                 + 'At the lockers.\n'
                 + '<scene location="USA | New York City | St. Vincent\u2019s High School | Main Hallway" />\n'
                 + 'Walking out.',
@@ -101,7 +101,11 @@ test('extractObservations reads every scene tag in story order, mid-reply hops i
     assert.deepEqual(out[1].chain.slice(0, 3), ['USA', 'New York City', 'St. Vincent\u2019s High School']);
     assert.equal(out[0].date, 'Day 1, Tuesday');
     assert.equal(out[0].time, '9:00 AM');
+    assert.equal(out[0].weatherTag, 'rain');
+    assert.equal(out[1].weatherTag, '');
     assert.deepEqual(out[0].present, ['Jin', 'Mara']);
+    const atlas = buildAtlas(out);
+    assert.equal(atlas.observations[0].weatherTag, 'rain', 'the atlas keeps the scene weatherTag');
 });
 
 test('shape 1: a fixed container with varying spots builds one containment tree', () => {

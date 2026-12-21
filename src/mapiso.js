@@ -11,6 +11,7 @@
  */
 
 import { UNIT } from './mapplan.js';
+import { weatherTagValue } from './scene.js';
 
 /** Tilt limits in degrees: low enough to show the horizon, high enough to read rooms. */
 export const TILT_MIN = 10;
@@ -561,20 +562,24 @@ export function flattenWorld(lay) {
 
 /* ---------- ground and sky ---------- */
 
-/** The built-in ground tile kinds, in picker order. */
-export const GROUND_KINDS = ['grass', 'dirt', 'sand', 'snow', 'dark'];
+/** The built-in ground tile kinds, one per weatherTag, in picker order. */
+export const GROUND_KINDS = ['sunny', 'rain', 'storm', 'snow', 'fog', 'overcast', 'wind', 'hot', 'scorching', 'freezing', 'frigid'];
+const GROUND_ALIASES = { clear: 'sunny', blizzard: 'snow' };
+
+/** A ground kind's display name. */
+export function groundLabel(kind) {
+    const text = String(kind ?? '');
+    return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : '';
+}
 
 /**
  * Which tile the ground shows: a manual pick wins; 'auto' reads the
- * story's climate hint (-1 cold .. 1 hot) - cold snow, hot sand, else grass.
+ * scene's weatherTag. Clear (or no weatherTag) uses the Sunny tile.
  */
-export function groundTileFor(climate, choice = 'auto') {
+export function groundTileFor(weatherTag, choice = 'auto') {
     if (GROUND_KINDS.includes(choice)) return choice;
-    if (Number.isFinite(climate)) {
-        if (climate <= -0.25) return 'snow';
-        if (climate >= 0.25) return 'sand';
-    }
-    return 'grass';
+    const tag = weatherTagValue(weatherTag);
+    return GROUND_ALIASES[tag] || (GROUND_KINDS.includes(tag) ? tag : 'sunny');
 }
 
 const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));

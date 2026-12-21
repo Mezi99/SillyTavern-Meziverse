@@ -27,6 +27,7 @@ import { createTranscript } from './transcript.js';
 import { getLastPortraitRequest, mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
 import { resolveLedger } from './ledger.js';
 import { parseMessage } from './tags.js';
+import { groundLabel } from './mapiso.js';
 import { weatherPlan, indoorPlan, describeSpeeches, climatePlan, daypart, locationTagValue, moonShape, skyBody, skyStateOf, windowWeather } from './scene.js';
 import { placeHtml } from './prose.js';
 import { mountCues, closeMemory } from './cues.js';
@@ -47,7 +48,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-export const VERSION = '2.18.1';
+export const VERSION = '2.18.2';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -562,14 +563,9 @@ const FRAME_HTML = `
                     </div>
                 </div>
                 <div class="mz-set-row" data-mz-dio-row hidden>
-                    <span class="mz-set-label"><b>Diorama ground</b><button type="button" class="mz-hint" data-tip="The tile under the diorama. Auto follows the story's weather clues." aria-label="The tile under the diorama. Auto follows the story's weather clues.">i</button></span>
+                    <span class="mz-set-label"><b>Diorama ground</b><button type="button" class="mz-hint" data-tip="The tile under the diorama. Auto follows the scene's weatherTag." aria-label="The tile under the diorama. Auto follows the scene's weatherTag.">i</button></span>
                     <select class="mz-select" data-mz="map-ground" aria-label="Diorama ground">
-                        <option value="auto">Auto</option>
-                        <option value="grass">Grass</option>
-                        <option value="dirt">Dirt</option>
-                        <option value="sand">Sand</option>
-                        <option value="snow">Snow</option>
-                        <option value="dark">Dark</option>
+                        ${MAP_GROUNDS.map(value => `<option value="${value}">${groundLabel(value)}</option>`).join('')}
                     </select>
                 </div>
                 <div class="mz-set-row" data-mz-dio-row hidden>

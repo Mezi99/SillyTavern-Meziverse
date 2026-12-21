@@ -221,7 +221,7 @@ export function sourceOf(message) {
  *
  * @param {object[]} messages SillyTavern's chat array
  * @param {{persona?: string}} [options]
- * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, locationTag:string, lot:string, transportMedium:string, present:string[], last:boolean}>}
+ * @returns {Array<{at:{msgIndex:number, tagIndex:number}, placeFull:string, chain:string[], date:string, time:string, hour:number|null, weather:string, weatherTag:string, locationTag:string, lot:string, transportMedium:string, present:string[], last:boolean}>}
  */
 export function extractObservations(messages, { persona = '' } = {}) {
     const list = Array.isArray(messages) ? messages : [];
@@ -241,6 +241,7 @@ export function extractObservations(messages, { persona = '' } = {}) {
                 time: scene.time || '',
                 hour: Number.isFinite(scene.hour) ? scene.hour : null,
                 weather: scene.weather || '',
+                weatherTag: scene.weatherTag || '',
                 locationTag: scene.locationTag || '',
                 lot: scene.lot || '',
                 transportMedium: scene.transportMedium || '',
@@ -292,6 +293,7 @@ export function extractStampObservations(messages, records = {}) {
             time: '',
             hour: null,
             weather: '',
+            weatherTag: '',
             locationTag: '',
             lot: '',
             transportMedium: '',
@@ -352,7 +354,7 @@ export function isTransientFold(fold) {
  * the bg watcher draws for), and each node counts `stops`, the responses
  * that ended at it - the places pictures belong to.
  *
- * @param {Array<{chain:string[], at?:object, date?:string, time?:string, hour?:number|null, weather?:string, locationTag?:string, lot?:string, transportMedium?:string, present?:string[]}>} observations
+ * @param {Array<{chain:string[], at?:object, date?:string, time?:string, hour?:number|null, weather?:string, weatherTag?:string, locationTag?:string, lot?:string, transportMedium?:string, present?:string[]}>} observations
  * @param {{equivalences?: Array<[string, string]>, verdicts?:object}} [options]
  *   `equivalences` are known-same name pairs ("NYC" = "New York City") -
  *   the bg store's alias map and the curator's merges feed this. Raw names or
@@ -664,6 +666,7 @@ function processObservation(entry) {
         time: entry.time || '',
         hour: Number.isFinite(entry.hour) ? entry.hour : null,
         weather: entry.weather || '',
+        weatherTag: entry.weatherTag || '',
         locationTag: entry.locationTag || '',
         lot: typeof entry.lot === 'string' ? entry.lot.trim() : '',
         transportMedium: typeof entry.transportMedium === 'string' ? entry.transportMedium : '',

@@ -45,11 +45,12 @@ import {
 } from './maphud.js';
 import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
 import { MAP_GROUNDS, addMapDioHint, mapDioHintsSeen, mapGroundChoice, mapGroundSize, mapMiniOn, mapMode, mapOn, saveSettings, settings, skyBodiesOn } from './settings.js';
-import { TERRAIN_QUALITY, climateTemp, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord } from './terrain.js';
+import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord } from './terrain.js';
 // LAB-DIORAMA: the pure camera / flattened-world / wall / sky core
 import {
     ANG_DEFAULT,
     EDGE_NORMALS,
+    GROUND_KINDS,
     LIP,
     TILT_DEFAULT,
     TILT_MAX,
@@ -64,6 +65,7 @@ import {
     fitCamera,
     flatMatrix,
     flattenWorld,
+    groundLabel,
     groundTileFor,
     horizonY,
     order as dioOrder,
@@ -374,24 +376,12 @@ const WIN_HTML = `
                         <section data-mz-style-sec="ground">
                             <h4>Ground</h4>
                             <div class="mz-map-grid3" role="group" aria-label="Diorama ground" data-mz-dio="ground">
-                                <button type="button" class="mz-map-card" data-mz-ground="auto" aria-pressed="false" title="Auto follows the story's climate">
-                                    <span class="mz-map-swatch is-auto" data-mz-ground-swatch="auto"></span><span data-mz-ground-label>Auto</span>
-                                </button>
-                                <button type="button" class="mz-map-card" data-mz-ground="grass" aria-pressed="false">
-                                    <span class="mz-map-swatch tone-grass"></span>Grass
-                                </button>
-                                <button type="button" class="mz-map-card" data-mz-ground="dirt" aria-pressed="false">
-                                    <span class="mz-map-swatch tone-dirt"></span>Dirt
-                                </button>
-                                <button type="button" class="mz-map-card" data-mz-ground="sand" aria-pressed="false">
-                                    <span class="mz-map-swatch tone-sand"></span>Sand
-                                </button>
-                                <button type="button" class="mz-map-card" data-mz-ground="snow" aria-pressed="false">
-                                    <span class="mz-map-swatch tone-snow"></span>Snow
-                                </button>
-                                <button type="button" class="mz-map-card" data-mz-ground="dark" aria-pressed="false">
-                                    <span class="mz-map-swatch tone-dark"></span>Dark
-                                </button>
+                                <button type="button" class="mz-map-card" data-mz-ground="auto" aria-pressed="false" title="Auto follows the scene's weatherTag">
+                                    <span class="mz-map-swatch" data-mz-ground-swatch="auto"></span><span data-mz-ground-label>Auto</span>
+                                </button>${GROUND_KINDS.map(kind => `
+                                <button type="button" class="mz-map-card" data-mz-ground="${kind}" aria-pressed="false">
+                                    <span class="mz-map-swatch"></span>${groundLabel(kind)}
+                                </button>`).join('')}
                             </div>
                         </section>
                         <section data-mz-style-sec="walls">
@@ -2012,17 +2002,17 @@ function syncLookChips() {
                 : settings().mapDioTags !== false;
             button.setAttribute('aria-pressed', String(on));
         });
-        // the ground swatches; Auto names the tile the climate resolved to
+        // the ground swatches; Auto names the tile the scene's weatherTag resolved to
         const choice = mapGroundChoice();
         const resolved = dioAutoGroundKind();
         win.querySelectorAll('[data-mz-ground]').forEach(card => {
             const kind = card.dataset.mzGround;
             card.setAttribute('aria-pressed', String(kind === choice));
+            const swatch = card.querySelector('.mz-map-swatch');
+            if (swatch) swatch.style.backgroundImage = `url("${dioTileUrl(kind === 'auto' ? resolved : kind)}")`;
             if (kind === 'auto') {
-                const swatch = card.querySelector('.mz-map-swatch');
-                if (swatch) swatch.style.backgroundImage = `url("${dioTileUrl(resolved)}")`;
                 const label = card.querySelector('[data-mz-ground-label]');
-                if (label) label.textContent = `Auto (${resolved.charAt(0).toUpperCase()}${resolved.slice(1)})`;
+                if (label) label.textContent = `Auto (${groundLabel(resolved)})`;
             }
         });
         syncDioValues();
@@ -2625,13 +2615,19 @@ function drawTerrain() {
    The whole feature stays tagged LAB-DIORAMA so its boundary remains visible
    (Node, Floorplan and the vehicle deck never enter this path). */
 
-const DIO_TILE_EXT = '.jpg';   // the 1024px ground textures ship as JPG (grass/dirt/sand/snow/dark)
+const DIO_TILE_EXT = { wind: '.jpeg' };   // the 1024px ground textures ship as JPG, except wind
 const DIO_TILE_FALLBACK = {
-    grass: '#344c2e',
-    dirt: '#604c36',
-    sand: '#a89066',
+    sunny: '#6b7448',
+    rain: '#4a5a60',
+    storm: '#333b46',
     snow: '#cdd4de',
-    dark: '#141e1c',
+    fog: '#8c9494',
+    overcast: '#6b7274',
+    wind: '#7c806b',
+    hot: '#a08053',
+    scorching: '#b88a53',
+    freezing: '#a8b8c4',
+    frigid: '#d0d9e2',
 };
 const DIO_WALL_RGB = { cool: [44, 57, 60], stone: [53, 51, 46], warm: [58, 48, 41] };
 const DIO_EDGE_NAMES = ['N', 'E', 'S', 'W'];
@@ -2639,7 +2635,7 @@ const DIO_EMPTY_WALLS = { N: '', E: '', S: '', W: '' };
 
 function dioTileUrl(kind) {
     if (!dioTilesBase) dioTilesBase = new URL('../assets/diorama/tiles/', import.meta.url).href;
-    return `${dioTilesBase}${kind}${DIO_TILE_EXT}`;
+    return `${dioTilesBase}${kind}${DIO_TILE_EXT[kind] || '.jpg'}`;
 }
 
 const dioId = value => String(value ?? '').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -2827,14 +2823,19 @@ function dioTurnBy(delta) {
 
 /* ---------- ground, sky, scene assembly ---------- */
 
-/** What Auto would pick from the story's climate hint (independent of a manual pick). */
+/** The latest observation's weatherTag; missing reads as clear/sunny. */
+function dioWeatherTag() {
+    const observations = atlas?.observations || [];
+    return observations[observations.length - 1]?.weatherTag || '';
+}
+
+/** What Auto would pick from the scene's weatherTag (independent of a manual pick). */
 function dioAutoGroundKind() {
-    return groundTileFor(climateTemp(atlas?.observations || []), 'auto');
+    return groundTileFor(dioWeatherTag(), 'auto');
 }
 
 function dioGroundKind() {
-    const choice = mapGroundChoice();
-    return choice === 'auto' ? dioAutoGroundKind() : groundTileFor(0, choice);
+    return groundTileFor(dioWeatherTag(), mapGroundChoice());
 }
 
 function dioMakeSceneKey(w, h) {
@@ -3064,7 +3065,7 @@ function dioDefsMarkup(scene) {
     const ts = scene.groundSize;
     const kind = scene.groundKind;
     const tileUrl = dioTileUrl(kind);
-    const fallback = DIO_TILE_FALLBACK[kind] || DIO_TILE_FALLBACK.grass;
+    const fallback = DIO_TILE_FALLBACK[kind] || DIO_TILE_FALLBACK.sunny;
     return `${LOT_TILES()}<pattern id="dio-gnd" width="${ts}" height="${ts}" patternUnits="userSpaceOnUse"><rect width="${ts}" height="${ts}" fill="${fallback}"/><image href="${esc(tileUrl)}" width="${ts}" height="${ts}" preserveAspectRatio="none"/></pattern><clipPath id="dio-gclip"><rect id="dio-gclip-rect" x="0" y="0" width="${scene.w}" height="${scene.h}"/></clipPath>`;
 }
 
