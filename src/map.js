@@ -31,8 +31,20 @@ import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
 import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
 import { faHtml } from './icons.js';
 import { locationTagValue, skyBody, skyStateOf } from './scene.js';
+import {
+    DIAL_RESET,
+    HINT_MAX,
+    angleStep,
+    cartCountLine,
+    dialTurn,
+    hintShouldShow,
+    hudClock,
+    layerCount,
+    normAngle,
+    pointerAngle,
+} from './maphud.js';
 import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
-import { MAP_GROUNDS, mapGroundChoice, mapGroundSize, mapMiniOn, mapMode, mapOn, saveSettings, settings, skyBodiesOn } from './settings.js';
+import { MAP_GROUNDS, addMapDioHint, mapDioHintsSeen, mapGroundChoice, mapGroundSize, mapMiniOn, mapMode, mapOn, saveSettings, settings, skyBodiesOn } from './settings.js';
 import { TERRAIN_QUALITY, climateTemp, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord } from './terrain.js';
 // LAB-DIORAMA: the pure camera / flattened-world / wall / sky core
 import {
@@ -110,6 +122,13 @@ let flagsShown = false;
 let keyOpen = false;    // the legend's fold - closed until asked for
 let view = { tx: 0, ty: 0, s: 1, placed: false };
 let lastFocus = null;
+
+/* The menu (v2.18.1): the open popover, the dial drag in flight and the
+   diorama hint's state - all session-only. */
+let openPopover = null;     // the Layers / Style button whose popover is open
+let dialDrag = null;        // { pointerId, x, y, last, ang } while dragging the dial
+let hintTimer = 0;          // hide timer for the gesture hint
+let hintShownThisOpen = false; // one hint per map-window opening
 
 /* The deck: one vehicle's rooms, seen from inside. The world map shows the
    ship's icon and trail instead; entering the ship swaps the chart. */
@@ -280,6 +299,23 @@ const WIDGET_HTML = `
     <div class="mz-map-mini-grip" data-mz-map-grip aria-hidden="true"></div>
 </div>`;
 
+/** The dial's compass ring: ticks every 5 degrees, letters at the quarters. */
+function dialRingSvg() {
+    let ticks = '';
+    for (let i = 0; i < 72; i += 1) {
+        const a = (i * 5 * Math.PI) / 180;
+        const big = i % 6 === 0;
+        const r1 = big ? 39 : 42;
+        const r2 = 46;
+        ticks += `<line class="mz-map-dial-tick${big ? ' is-big' : ''}" x1="${f1(49 + Math.sin(a) * r1)}" y1="${f1(49 - Math.cos(a) * r1)}" x2="${f1(49 + Math.sin(a) * r2)}" y2="${f1(49 - Math.cos(a) * r2)}"/>`;
+    }
+    const dirs = ['N', 'E', 'S', 'W'].map((letter, i) => {
+        const a = (i * Math.PI) / 2;
+        return `<text class="mz-map-dial-dir${i === 0 ? ' is-n' : ''}" x="${f1(49 + Math.sin(a) * 30)}" y="${f1(49 - Math.cos(a) * 30 + 3.5)}" text-anchor="middle">${letter}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 98 98" aria-hidden="true">${ticks}${dirs}</svg>`;
+}
+
 const WIN_HTML = `
 <header class="mz-mapwin-head">
     <span class="mz-mapwin-mark">${svg('map')}</span>
@@ -300,61 +336,134 @@ const WIN_HTML = `
     <nav class="mz-map-index" data-mz-map-index aria-label="Places"></nav>
     <div class="mz-map-stage" data-mz-map-stage>
         <div data-mz-map-chart style="position:absolute;inset:0"></div>
-        <div class="mz-map-cart"><b data-mz-map-ctitle></b><small data-mz-map-csub></small></div>
-        <div class="mz-map-tools">
-            <div class="mz-map-seg" role="group" aria-label="Map look" data-mz-map-lookseg>
-                <button type="button" aria-pressed="true" data-mz-map-look="ink">Terrain</button>
-                <button type="button" aria-pressed="false" data-mz-map-look="flat">Flat</button>
+        <div class="mz-map-cart" data-mz-map-cart hidden>
+            <div class="mz-map-cart-line" data-mz-map-ctitle></div>
+            <small data-mz-map-csub></small>
+        </div>
+        <!-- the menu (v2.18.1): Layers and Style popovers beside the mode tabs -->
+        <div class="mz-map-top">
+            <div class="mz-map-tools">
+                <div class="mz-map-tool">
+                    <button type="button" class="mz-map-tbtn" data-mz-map-pop="layers" aria-expanded="false" aria-controls="mz-map-pop-layers" aria-label="Layers" title="Layers: what is shown on the map">
+                        ${svg('layers')}<span>Layers</span><span class="mz-map-badge" data-mz-map-lcount hidden>0</span>
+                    </button>
+                    <div class="mz-map-pop" id="mz-map-pop-layers" data-mz-map-pop-panel="layers" role="group" aria-label="Layers" hidden>
+                        <h4>On the map</h4>
+                        <button type="button" class="mz-map-row" data-mz-map-layer="trails" aria-pressed="true">
+                            <span class="mz-map-keyico is-trails" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18c4-1 3-7 8-8s5-4 8-5"/></svg></span>
+                            <span class="mz-map-rowtext">Journeys<small>Where the story has travelled</small></span>
+                            <span class="mz-map-switch" aria-hidden="true"></span>
+                        </button>
+                        <button type="button" class="mz-map-row" data-mz-map-layer="flags" aria-pressed="false">
+                            <span class="mz-map-keyico" aria-hidden="true"><span class="mz-map-keydot"></span></span>
+                            <span class="mz-map-rowtext">Flags<small>Places you marked</small></span>
+                            <span class="mz-map-switch" aria-hidden="true"></span>
+                        </button>
+                        <button type="button" class="mz-map-row" data-mz-map-layer="fog" aria-pressed="false">
+                            <span class="mz-map-keyico" aria-hidden="true">${svg('cloud')}</span>
+                            <span class="mz-map-rowtext">Fog of war<small>Hides places not yet visited</small></span>
+                            <span class="mz-map-switch" aria-hidden="true"></span>
+                        </button>
+                    </div>
+                </div>
+                <div class="mz-map-tool">
+                    <button type="button" class="mz-map-tbtn" data-mz-map-pop="style" aria-expanded="false" aria-controls="mz-map-pop-style" aria-label="Style" title="Style: ground, walls and look">
+                        ${svg('palette')}<span>Style</span>
+                    </button>
+                    <div class="mz-map-pop" id="mz-map-pop-style" data-mz-map-pop-panel="style" role="group" aria-label="Style" hidden>
+                        <section data-mz-style-sec="ground">
+                            <h4>Ground</h4>
+                            <div class="mz-map-grid3" role="group" aria-label="Diorama ground" data-mz-dio="ground">
+                                <button type="button" class="mz-map-card" data-mz-ground="auto" aria-pressed="false" title="Auto follows the story's climate">
+                                    <span class="mz-map-swatch is-auto" data-mz-ground-swatch="auto"></span><span data-mz-ground-label>Auto</span>
+                                </button>
+                                <button type="button" class="mz-map-card" data-mz-ground="grass" aria-pressed="false">
+                                    <span class="mz-map-swatch tone-grass"></span>Grass
+                                </button>
+                                <button type="button" class="mz-map-card" data-mz-ground="dirt" aria-pressed="false">
+                                    <span class="mz-map-swatch tone-dirt"></span>Dirt
+                                </button>
+                                <button type="button" class="mz-map-card" data-mz-ground="sand" aria-pressed="false">
+                                    <span class="mz-map-swatch tone-sand"></span>Sand
+                                </button>
+                                <button type="button" class="mz-map-card" data-mz-ground="snow" aria-pressed="false">
+                                    <span class="mz-map-swatch tone-snow"></span>Snow
+                                </button>
+                                <button type="button" class="mz-map-card" data-mz-ground="dark" aria-pressed="false">
+                                    <span class="mz-map-swatch tone-dark"></span>Dark
+                                </button>
+                            </div>
+                        </section>
+                        <section data-mz-style-sec="walls">
+                            <h4>Walls</h4>
+                            <div class="mz-map-grid3" role="group" aria-label="Walls">
+                                <button type="button" class="mz-map-card" data-mz-dio-walls="up" aria-pressed="false">
+                                    <svg class="mz-map-wallsico" viewBox="0 0 34 28" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M5 12 17 6l12 6v10l-12 5-12-5z"/><path d="M5 12l12 6 12-6M17 18v9"/></svg>Up
+                                </button>
+                                <button type="button" class="mz-map-card" data-mz-dio-walls="cutaway" aria-pressed="false">
+                                    <svg class="mz-map-wallsico" viewBox="0 0 34 28" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M5 12 17 6l12 6v6l-12 5-12-5z"/><path d="M5 18l12 5 12-5M5 12l12 6 12-6" opacity=".55"/><path d="M5 18v4l12 5 12-5v-4"/></svg>Cutaway
+                                </button>
+                                <button type="button" class="mz-map-card" data-mz-dio-walls="down" aria-pressed="false">
+                                    <svg class="mz-map-wallsico" viewBox="0 0 34 28" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l13-6 13 6-13 6z"/><path d="M4 17v2l13 6 13-6v-2"/></svg>Down
+                                </button>
+                            </div>
+                        </section>
+                        <section data-mz-style-sec="look">
+                            <h4>Look</h4>
+                            <button type="button" class="mz-map-row" data-mz-dio-toggle="wallpaper" aria-pressed="true">
+                                <span class="mz-map-rowtext">Wallpaper<small>Room pictures on the walls</small></span>
+                                <span class="mz-map-switch" aria-hidden="true"></span>
+                            </button>
+                            <button type="button" class="mz-map-row" data-mz-dio-toggle="tags" aria-pressed="true">
+                                <span class="mz-map-rowtext">Name tags<small>Floating place names</small></span>
+                                <span class="mz-map-switch" aria-hidden="true"></span>
+                            </button>
+                        </section>
+                        <section data-mz-style-sec="land">
+                            <h4>Land</h4>
+                            <div class="mz-map-lseg" role="group" aria-label="Map look" data-mz-map-lookseg>
+                                <button type="button" aria-pressed="true" data-mz-map-look="ink">Terrain</button>
+                                <button type="button" aria-pressed="false" data-mz-map-look="flat">Flat</button>
+                            </div>
+                            <p class="mz-map-note">The diorama draws its own ground. Terrain and Flat apply to Node and Floorplan.</p>
+                        </section>
+                    </div>
+                </div>
             </div>
-            <!-- LAB-DIORAMA: the map mode - Node, Floorplan or Diorama;
+            <!-- LAB-DIORAMA: the map mode tabs - Node, Floorplan or Diorama;
                  same setting as the Map mode chips in the settings window -->
-            <div class="mz-map-seg" role="group" aria-label="Map mode">
-                <button type="button" aria-pressed="false" data-mz-map-mode="node">Node</button>
-                <button type="button" aria-pressed="false" data-mz-map-mode="floorplan">Floorplan</button>
-                <button type="button" aria-pressed="false" data-mz-map-mode="diorama">Diorama</button>
-            </div>
-            <div class="mz-map-seg">
-                <button type="button" aria-pressed="true" data-mz-map-layer="trails">${svg('m-route')}Journeys</button>
-                <button type="button" aria-pressed="false" data-mz-map-layer="flags">Flags</button>
-                <button type="button" aria-pressed="false" data-mz-map-layer="fog">Fog</button>
-            </div>
-            <div class="mz-map-seg is-round">
-                <button type="button" title="Zoom out" aria-label="Zoom out" data-mz-map-zoom="-1">\u2212</button>
-                <button type="button" title="Zoom in" aria-label="Zoom in" data-mz-map-zoom="1">+</button>
-                <button type="button" title="Fit everything" aria-label="Fit everything" data-mz-map-fit>${svg('expand')}</button>
-                <button type="button" title="Where the story is" aria-label="Go to where the story is" data-mz-map-now>${svg('m-target')}</button>
+            <div class="mz-map-tabs" role="tablist" aria-label="Map mode" data-mz-map-tabs>
+                <span class="mz-map-tabthumb" aria-hidden="true"></span>
+                <button type="button" role="tab" data-mz-map-mode="node" aria-selected="false" tabindex="0" title="Node: the classic map" aria-label="Node: the classic map">${svg('nodes')}<span>Node</span></button>
+                <button type="button" role="tab" data-mz-map-mode="floorplan" aria-selected="false" tabindex="-1" title="Floorplan: places as rooms" aria-label="Floorplan: places as rooms">${svg('plan')}<span>Floorplan</span></button>
+                <button type="button" role="tab" data-mz-map-mode="diorama" aria-selected="false" tabindex="-1" title="Diorama: a tabletop you can turn" aria-label="Diorama: a tabletop you can turn">${svg('cube')}<span>Diorama</span></button>
             </div>
         </div>
-        <!-- LAB-DIORAMA: the diorama's own row of camera and look controls -->
-        <div class="mz-map-dio" data-mz-map-dio hidden>
-            <div class="mz-map-dio-row">
-                <label class="mz-map-dio-slider">Rotate<input type="range" min="0" max="359" step="1" value="32" data-mz-dio="ang" aria-label="Rotate the diorama"></label>
-                <div class="mz-map-seg is-round mz-map-dio-turn" role="group" aria-label="Turn the diorama">
-                    <button type="button" data-mz-dio-turn="-45" title="Turn 45 degrees left" aria-label="Turn 45 degrees left">\u21ba</button>
-                    <button type="button" data-mz-dio-turn="45" title="Turn 45 degrees right" aria-label="Turn 45 degrees right">\u21bb</button>
+        <div class="mz-map-hint" data-mz-map-hint hidden>
+            <span class="mz-map-hint-mouse"><span><b>Drag</b> to move</span><span><b>Right-drag</b> to turn</span><span><b>Scroll</b> to zoom</span><span><kbd>Q</kbd> <kbd>E</kbd> turn</span></span>
+            <span class="mz-map-hint-touch"><b>Drag</b> to move, two fingers to turn and zoom</span>
+        </div>
+        <!-- the camera dock: zoom always, tilt + dial in Diorama only -->
+        <div class="mz-map-dock">
+            <div class="mz-map-camera" data-mz-map-dio hidden>
+                <div class="mz-map-tilt" title="Tilt: slide up to look straight down, down to look at the horizon">
+                    ${svg('plane-top')}<input type="range" min="10" max="70" step="1" value="32" data-mz-dio="elev" aria-label="Tilt the diorama">${svg('horizon')}
                 </div>
-                <label class="mz-map-dio-slider">Tilt<input type="range" min="10" max="70" step="1" value="32" data-mz-dio="elev" aria-label="Tilt the diorama"></label>
+                <div class="mz-map-dialwrap">
+                    <button type="button" class="mz-map-rbtn" data-mz-dio-turn="-45" title="Turn 45 degrees left (Q turns 15)" aria-label="Turn 45 degrees left">${svg('turn-left')}</button>
+                    <div class="mz-map-dial" role="slider" tabindex="0" aria-label="Rotate the diorama" aria-valuemin="0" aria-valuemax="359" aria-valuenow="32" aria-valuetext="32 degrees" title="Drag to turn the world. Double-click to reset the angle." data-mz-dio="ang">
+                        <div class="mz-map-dial-ring" data-mz-dio-ring aria-hidden="true">${dialRingSvg()}</div>
+                        <div class="mz-map-dial-deg" aria-hidden="true"><span><span data-mz-dio-deg>32</span>&deg;<small>Turn</small></span></div>
+                    </div>
+                    <button type="button" class="mz-map-rbtn" data-mz-dio-turn="45" title="Turn 45 degrees right (E turns 15)" aria-label="Turn 45 degrees right">${svg('turn-right')}</button>
+                </div>
             </div>
-            <div class="mz-map-dio-row">
-                <div class="mz-map-seg" role="group" aria-label="Walls">
-                    <button type="button" data-mz-dio-walls="up">Up</button>
-                    <button type="button" data-mz-dio-walls="cutaway">Cutaway</button>
-                    <button type="button" data-mz-dio-walls="down">Down</button>
-                </div>
-                <div class="mz-map-seg" role="group" aria-label="Diorama look">
-                    <button type="button" data-mz-dio-toggle="wallpaper">Wallpaper</button>
-                    <button type="button" data-mz-dio-toggle="tags">Name tags</button>
-                </div>
-                <label class="mz-map-dio-slider mz-map-dio-ground">Ground
-                    <select class="mz-map-dio-select" data-mz-dio="ground" aria-label="Diorama ground">
-                        <option value="auto">Auto</option>
-                        <option value="grass">Grass</option>
-                        <option value="dirt">Dirt</option>
-                        <option value="sand">Sand</option>
-                        <option value="snow">Snow</option>
-                        <option value="dark">Dark</option>
-                    </select>
-                </label>
+            <div class="mz-map-zoomcol">
+                <button type="button" class="mz-map-zbtn" title="Zoom in" aria-label="Zoom in" data-mz-map-zoom="1">${svg('plus')}</button>
+                <button type="button" class="mz-map-zbtn" title="Zoom out" aria-label="Zoom out" data-mz-map-zoom="-1">${svg('minus')}</button>
+                <span class="mz-map-zsep" aria-hidden="true"></span>
+                <button type="button" class="mz-map-zbtn" title="Fit everything" aria-label="Fit everything" data-mz-map-fit>${svg('expand')}</button>
+                <button type="button" class="mz-map-zbtn" title="Where the story is" aria-label="Go to where the story is" data-mz-map-now>${svg('m-target')}</button>
             </div>
         </div>
         <div class="mz-map-key" data-mz-map-key></div>
@@ -446,9 +555,17 @@ export function mountMap({ frame, goto = null } = {}) {
         stage: win.querySelector('[data-mz-map-stage]'),
         chart: win.querySelector('[data-mz-map-chart]'),
         dio: win.querySelector('[data-mz-map-dio]'),
+        compass: win.querySelector('.mz-map-compass'),
         compassNeedle: win.querySelector('[data-mz-map-needle]'),
+        cart: win.querySelector('[data-mz-map-cart]'),
         cartTitle: win.querySelector('[data-mz-map-ctitle]'),
         cartSub: win.querySelector('[data-mz-map-csub]'),
+        tabs: win.querySelector('[data-mz-map-tabs]'),
+        lcount: win.querySelector('[data-mz-map-lcount]'),
+        hint: win.querySelector('[data-mz-map-hint]'),
+        dial: win.querySelector('.mz-map-dial'),
+        dialRing: win.querySelector('[data-mz-dio-ring]'),
+        dialDeg: win.querySelector('[data-mz-dio-deg]'),
         key: win.querySelector('[data-mz-map-key]'),
         detail: win.querySelector('[data-mz-map-detail]'),
         winHead: win.querySelector('.mz-mapwin-head'),
@@ -457,6 +574,7 @@ export function mountMap({ frame, goto = null } = {}) {
 
     wireWidget();
     wireWin();
+    wireHud();
     wireMiniResize();
     wireWinDrag();
     render();
@@ -503,6 +621,7 @@ export function openMapWin(nodeKey = null) {
     frameEl?.classList.add('is-mapwin-open');
     terrainT0 = performance.now();
     view.placed = false;
+    hintShownThisOpen = false;
     renderWin();
     if (selectedKey) {
         const item = anchorOf(selectedKey);
@@ -529,6 +648,11 @@ export function openMapWin(nodeKey = null) {
 /** Closes the full map window and returns focus where it came from. */
 export function closeMapWin() {
     if (!win || win.hidden) return;
+    closePopover(false);
+    hideHint();
+    dialDrag = null;
+    els?.dial?.classList.remove('is-drag');
+    hintShownThisOpen = false;
     win.hidden = true;
     win.setAttribute('aria-hidden', 'true');
     frameEl?.classList.remove('is-mapwin-open');
@@ -714,16 +838,6 @@ function pathOf(node) {
         if (at.kind !== 'transient') names.unshift(at.name);
     }
     return names;
-}
-
-/** The cartouche's story name: the chat, presented as a title. */
-function storyName() {
-    const id = String(currentChatId() || '');
-    if (!id) return 'No chat open';
-    return id
-        .replace(/\.[^.]+$/, '')
-        .replace(/[-_]+/g, ' ')
-        .trim() || 'Map';
 }
 
 /* ---------- pictures from the background store ---------- */
@@ -1838,31 +1952,54 @@ function renderWidget() {
     if (PERF_DEBUG) perfLog('renderWidget.total', perfNow() - t0, `(miniDom=${tMiniMs.toFixed(1)}ms position=${(perfNow() - tPos).toFixed(1)}ms compact=${compact})`);
 }
 
-/** The Land chips say what the settings hold. */
+/** The menu controls say what the settings, layers and camera hold. */
 function syncLookChips() {
     if (!win) return;
     const look = settings().mapTerrain === 'flat' ? 'flat' : 'ink';
+    const flat = look === 'flat';
     const mode = mapMode();
     const isDio = mode === 'diorama';
     win.querySelectorAll('[data-mz-map-look]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.mzMapLook === look));
     });
-    // LAB-DIORAMA: the three mode chips; the terrain look chips step aside
+    // LAB-DIORAMA: the three mode tabs; the highlight slides and focus roves
+    const modeIds = ['node', 'floorplan', 'diorama'];
     win.querySelectorAll('[data-mz-map-mode]').forEach(button => {
-        button.setAttribute('aria-pressed', String(button.dataset.mzMapMode === mode));
+        const on = button.dataset.mzMapMode === mode;
+        button.setAttribute('aria-selected', String(on));
+        button.tabIndex = on ? 0 : -1;
     });
+    if (els.tabs) els.tabs.style.setProperty('--tab-i', String(Math.max(0, modeIds.indexOf(mode))));
+    // the Land control belongs to Node / Floorplan; Diorama has its own ground
     const lookSeg = win.querySelector('[data-mz-map-lookseg]');
     if (lookSeg) lookSeg.hidden = isDio;
+    win.querySelectorAll('[data-mz-style-sec]').forEach(section => {
+        section.hidden = section.dataset.mzStyleSec === 'land' ? isDio : !isDio;
+    });
+    // the dial is the compass in Diorama; the rose stays for the other modes
+    if (els.compass) els.compass.hidden = isDio;
     if (els.compassNeedle && !isDio) els.compassNeedle.setAttribute('transform', 'rotate(0 24 24)');
-    /* there is no fog in Flat - the veil needs the land to ride over */
-    const flat = look === 'flat';
+    /* there is no fog in Flat - the veil needs the land to ride over - and
+       Fog steps aside in Diorama's tile ground, as before */
     win.querySelectorAll('[data-mz-map-layer="fog"]').forEach(button => {
-        button.setAttribute('aria-pressed', String(!flat && !!settings().mapTerrainFog));
+        const on = !flat && !isDio && !!settings().mapTerrainFog;
+        button.setAttribute('aria-pressed', String(on));
         button.disabled = flat || isDio;
         button.setAttribute('aria-disabled', String(flat || isDio));
         button.hidden = isDio;
     });
-    // LAB-DIORAMA: the diorama row and its pressed chips
+    win.querySelectorAll('[data-mz-map-layer]').forEach(button => {
+        const layer = button.dataset.mzMapLayer;
+        if (layer === 'trails') button.setAttribute('aria-pressed', String(!!trails));
+        else if (layer === 'flags') button.setAttribute('aria-pressed', String(!!flagsShown));
+    });
+    const fogOn = !flat && !isDio && !!settings().mapTerrainFog;
+    if (els.lcount) {
+        const count = layerCount({ trails: !!trails, flags: !!flagsShown, fog: fogOn });
+        els.lcount.textContent = String(count);
+        els.lcount.hidden = count === 0;
+    }
+    // LAB-DIORAMA: the camera cluster and its pressed cards
     if (els.dio) {
         els.dio.hidden = !isDio || !!insideKey;
         const walls = ['up', 'cutaway', 'down'].includes(settings().mapDioWalls) ? settings().mapDioWalls : 'cutaway';
@@ -1875,18 +2012,19 @@ function syncLookChips() {
                 : settings().mapDioTags !== false;
             button.setAttribute('aria-pressed', String(on));
         });
-        // LAB-DIORAMA: the compact ground picker on the map row; Auto names
-        // the tile the climate resolved to (Auto (Snow), ...)
-        const groundSel = win.querySelector('[data-mz-dio="ground"]');
-        if (groundSel) {
-            const choice = mapGroundChoice();
-            const autoOpt = groundSel.querySelector('option[value="auto"]');
-            if (autoOpt) {
-                const resolved = dioAutoGroundKind();
-                autoOpt.textContent = `Auto (${resolved.charAt(0).toUpperCase()}${resolved.slice(1)})`;
+        // the ground swatches; Auto names the tile the climate resolved to
+        const choice = mapGroundChoice();
+        const resolved = dioAutoGroundKind();
+        win.querySelectorAll('[data-mz-ground]').forEach(card => {
+            const kind = card.dataset.mzGround;
+            card.setAttribute('aria-pressed', String(kind === choice));
+            if (kind === 'auto') {
+                const swatch = card.querySelector('.mz-map-swatch');
+                if (swatch) swatch.style.backgroundImage = `url("${dioTileUrl(resolved)}")`;
+                const label = card.querySelector('[data-mz-ground-label]');
+                if (label) label.textContent = `Auto (${resolved.charAt(0).toUpperCase()}${resolved.slice(1)})`;
             }
-            if (groundSel.value !== choice) groundSel.value = choice;
-        }
+        });
         syncDioValues();
     }
 }
@@ -1905,12 +2043,14 @@ function renderWin() {
 
     applyWinPlace();
     syncLookChips();
+    updateHintToast();
     say(els.depthv, depthLabel());
 
     if (!atlas) {
         say(els.summary, currentChatId() ? '' : 'No chat open');
-        say(els.cartTitle, currentChatId() ? 'Map' : 'No chat open');
+        paint(els.cartTitle, '');
         say(els.cartSub, '');
+        if (els.cart) els.cart.hidden = true;
         paint(els.key, '');
         paint(els.index, '');
         paint(els.chart, '');
@@ -1921,9 +2061,22 @@ function renderWin() {
     }
 
     const places = Object.values(atlas.nodes).filter(node => node.kind !== 'mobile' && node.kind !== 'transient').length;
-    say(els.summary, `${places} places \u00b7 ${atlas.observations.length} scenes \u00b7 ${derived.legs.length} journeys`);
-    say(els.cartTitle, storyName());
-    say(els.cartSub, `${places} places \u00b7 ${atlas.observations.length} scenes`);
+    const scenes = atlas.observations.length;
+    say(els.summary, `${places} places \u00b7 ${scenes} scenes \u00b7 ${derived.legs.length} journeys`);
+    // the cartouche: the scene's date and clock on the first line (whatever
+    // is missing hides), the place/scene count under it; the whole box hides
+    // when neither line has anything to say
+    const clock = hudClock(scenes ? atlas.observations[scenes - 1] : null);
+    const clockLine = [
+        clock.date ? `<span class="mz-map-cart-date">${esc(clock.date)}</span>` : '',
+        clock.time
+            ? `<span class="mz-map-cart-clock${clock.night ? ' is-night' : ''}">${svg(clock.night ? 'moon' : 'sun')}<span class="mz-map-cart-time">${esc(clock.time)}</span>${clock.phase ? `<span class="mz-map-cart-phase">${esc(clock.phase)}</span>` : ''}</span>`
+            : '',
+    ].filter(Boolean).join('<span class="mz-map-cart-dot" aria-hidden="true">\u00b7</span>');
+    const countLine = cartCountLine(places, scenes);
+    paint(els.cartTitle, clockLine);
+    say(els.cartSub, countLine);
+    if (els.cart) els.cart.hidden = !clockLine && !countLine;
 
     const hasFlags = atlas.flags.same.length || atlas.flags.ambiguous.length || atlas.flags.mobilePending.length;
     renderKey(hasFlags);
@@ -2568,6 +2721,8 @@ function dioReset() {
     dioPointers.clear();
     dioGesture = null;
     dioWall.clear();
+    dialDrag = null;
+    els?.dial?.classList.remove('is-drag');
 }
 
 function dioRequestFrame() {
@@ -2578,14 +2733,19 @@ function dioRequestFrame() {
     });
 }
 
-/** Keeps the rotate / tilt sliders and the compass in step with the camera. */
+/** Keeps the tilt slider, the turn dial and the compass in step with the camera. */
 function syncDioValues() {
     if (!win) return;
     const cam = dioCam || { ang: ANG_DEFAULT, elev: TILT_DEFAULT };
-    const angIn = win.querySelector('[data-mz-dio="ang"]');
     const elevIn = win.querySelector('[data-mz-dio="elev"]');
-    if (angIn && document.activeElement !== angIn && angIn.value !== String(Math.round(cam.ang))) angIn.value = String(Math.round(cam.ang));
     if (elevIn && document.activeElement !== elevIn && elevIn.value !== String(Math.round(cam.elev))) elevIn.value = String(Math.round(cam.elev));
+    if (els.dial) {
+        const deg = Math.round(cam.ang) % 360;
+        if (els.dialRing) els.dialRing.style.transform = `rotate(${(-(cam.ang || 0)).toFixed(1)}deg)`;
+        if (els.dialDeg) els.dialDeg.textContent = String(deg);
+        els.dial.setAttribute('aria-valuenow', String(deg));
+        els.dial.setAttribute('aria-valuetext', `${deg} degrees`);
+    }
     if (els.compassNeedle) els.compassNeedle.setAttribute('transform', `rotate(${(-(cam.ang || 0)).toFixed(1)} 24 24)`);
 }
 
@@ -4449,12 +4609,190 @@ function wireWinDrag() {
     });
 }
 
+/* ---------- the map menu (v2.18.1): popovers, the turn dial, the hint ---------- */
+
+/** The popover panel a Layers / Style button controls. */
+function popoverPanel(button) {
+    if (!win || !button) return null;
+    const name = button.dataset.mzMapPop;
+    return win.querySelector(`[data-mz-map-pop-panel="${name}"]`);
+}
+
+/** Closes the open popover; with returnFocus, focus goes back to its button. */
+function closePopover(returnFocus = false) {
+    if (!openPopover) return false;
+    const button = openPopover;
+    openPopover = null;
+    const panel = popoverPanel(button);
+    if (panel) panel.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    if (returnFocus) button.focus?.();
+    return true;
+}
+
+/** Opens one popover (closing the other); a second press closes it again. */
+function togglePopover(button) {
+    const opening = openPopover !== button;
+    closePopover(false);
+    if (!opening) return;
+    const panel = popoverPanel(button);
+    if (!panel) return;
+    panel.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    openPopover = button;
+    const first = [...panel.querySelectorAll('button')].find(item => !item.disabled && !item.hidden && !item.closest('[hidden]'));
+    first?.focus?.();
+}
+
+function hideHint() {
+    if (hintTimer) clearTimeout(hintTimer);
+    hintTimer = 0;
+    if (els?.hint) {
+        els.hint.hidden = true;
+        els.hint.classList.remove('is-off');
+    }
+}
+
+/** The gesture hint: the first three diorama entries only, fading after 9 s. */
+function updateHintToast() {
+    if (!els?.hint) return;
+    const showable = mapMode() === 'diorama' && !insideKey && !!win && !win.hidden;
+    if (!showable) {
+        hideHint();
+        return;
+    }
+    if (hintShownThisOpen) return;
+    if (!hintShouldShow(mapDioHintsSeen(), HINT_MAX)) return;
+    hintShownThisOpen = true;
+    addMapDioHint();
+    els.hint.hidden = false;
+    els.hint.classList.remove('is-off');
+    if (hintTimer) clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => {
+        hintTimer = 0;
+        els?.hint?.classList.add('is-off');
+    }, 9000);
+}
+
+/** Wires the popovers, the mode tabs' keyboard moves and the turn dial. */
+function wireHud() {
+    if (!win) return;
+
+    // The overlay's Escape handler runs in the document capture phase (it
+    // closes floats, the map window, the scene...): catch Escape one level
+    // up so an open popover closes first and the window stays.
+    window.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !win || win.hidden || !openPopover) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closePopover(true);
+    }, true);
+
+    // a click outside either tool closes the open popover
+    document.addEventListener('click', event => {
+        if (!openPopover || !win || win.hidden) return;
+        const target = event.target;
+        if (target && target.closest && target.closest('.mz-map-tool') && win.contains(target)) return;
+        closePopover(false);
+    });
+
+    // tabs: arrows move focus (roving tabindex); Enter / Space select natively
+    els.tabs?.addEventListener('keydown', event => {
+        const items = [...els.tabs.querySelectorAll('[role="tab"]')];
+        const at = items.indexOf(document.activeElement);
+        if (at < 0) return;
+        let next = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (at + 1) % items.length;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (at - 1 + items.length) % items.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = items.length - 1;
+        else return;
+        event.preventDefault();
+        items.forEach((tab, i) => { tab.tabIndex = i === next ? 0 : -1; });
+        items[next].focus();
+    });
+
+    wireDial();
+}
+
+/** The turn dial: drag anywhere on it to turn, double-click resets, arrows step. */
+function wireDial() {
+    const dial = els.dial;
+    if (!dial) return;
+
+    const applyAngle = angle => {
+        const cam = ensureDioCam();
+        cam.ang = normAngle(angle);
+        syncDioValues();
+        dioRequestFrame();
+    };
+
+    dial.addEventListener('pointerdown', event => {
+        if (event.button > 0 || !dioramaActive()) return;
+        event.stopPropagation();
+        dioCancelTurn();
+        const rect = dial.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        dialDrag = {
+            pointerId: event.pointerId,
+            x: cx,
+            y: cy,
+            last: pointerAngle(cx, cy, event.clientX, event.clientY),
+            ang: (dioCam || ensureDioCam()).ang,
+        };
+        dial.classList.add('is-drag');
+        try { dial.setPointerCapture(event.pointerId); } catch { /* the pointer went away */ }
+    });
+
+    dial.addEventListener('pointermove', event => {
+        if (!dialDrag || event.pointerId !== dialDrag.pointerId) return;
+        const angle = pointerAngle(dialDrag.x, dialDrag.y, event.clientX, event.clientY);
+        dialDrag.ang = dialTurn(dialDrag.ang, angleStep(dialDrag.last, angle));
+        dialDrag.last = angle;
+        applyAngle(dialDrag.ang);
+    });
+
+    const endDrag = event => {
+        if (!dialDrag || event.pointerId !== dialDrag.pointerId) return;
+        dialDrag = null;
+        dial.classList.remove('is-drag');
+        try { dial.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+    };
+    dial.addEventListener('pointerup', endDrag);
+    dial.addEventListener('pointercancel', endDrag);
+    dial.addEventListener('lostpointercapture', endDrag);
+
+    dial.addEventListener('dblclick', event => {
+        if (!dioramaActive()) return;
+        event.preventDefault();
+        dioCancelTurn();
+        applyAngle(DIAL_RESET);
+    });
+
+    dial.addEventListener('keydown', event => {
+        if (!dioramaActive()) return;
+        let step = 0;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowUp') step = 5;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') step = -5;
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.shiftKey) step *= 3;
+        dioCancelTurn();
+        const cam = ensureDioCam();
+        applyAngle(cam.ang + step);
+    });
+}
+
 function wireWin() {
     win.addEventListener('click', event => {
         const button = event.target.closest('button');
         if (!button) return;
 
-        if (button.hasAttribute('data-mz-map-close')) {
+        if (button.dataset.mzMapPop !== undefined) {
+            togglePopover(button);
+        } else if (button.hasAttribute('data-mz-map-close')) {
             closeMapWin();
         } else if (button.hasAttribute('data-mz-map-deckexit')) {
             exitInside();
@@ -4477,10 +4815,11 @@ function wireWin() {
             view.placed = false;
             renderWin();
         } else if (button.dataset.mzMapMode !== undefined) {
-            // LAB-DIORAMA: the three mode chips; Floorplan and Diorama share
+            // LAB-DIORAMA: the three mode tabs; Floorplan and Diorama share
             // one layout (the cache key stays plan-on), so ensure() keeps it.
             const next = button.dataset.mzMapMode;
             if (['node', 'floorplan', 'diorama'].includes(next)) {
+                closePopover(false);
                 if (next !== 'diorama') dioCancelAnim();
                 settings().mapMode = next;
                 saveSettings();
@@ -4526,6 +4865,13 @@ function wireWin() {
         } else if (button.dataset.mzDioTurn !== undefined) {
             // LAB-DIORAMA: the eased 45 degree turn
             dioTurnBy(Number(button.dataset.mzDioTurn) || 0);
+        } else if (button.dataset.mzGround !== undefined) {
+            // the Style popover's ground swatches: same values as the select
+            if (MAP_GROUNDS.includes(button.dataset.mzGround)) {
+                settings().mapGround = button.dataset.mzGround;
+                saveSettings();
+                renderWin();
+            }
         } else if (button.dataset.mzDioWalls !== undefined) {
             if (['up', 'cutaway', 'down'].includes(button.dataset.mzDioWalls)) {
                 settings().mapDioWalls = button.dataset.mzDioWalls;
@@ -4580,32 +4926,22 @@ function wireWin() {
 
     win.addEventListener('keydown', event => {
         if (event.key !== 'Escape') return;
+        if (closePopover(true)) {
+            event.stopPropagation();
+            return;
+        }
         if (insideKey) exitInside();
         else closeMapWin();
     });
 
-    // LAB-DIORAMA: the diorama row's sliders drive the camera live
+    // LAB-DIORAMA: the camera dock's tilt slider drives the camera live
     els.dio?.addEventListener('input', event => {
-        const input = event.target.closest('[data-mz-dio]');
+        const input = event.target.closest('[data-mz-dio="elev"]');
         if (!input) return;
         const cam = ensureDioCam();
         dioCancelAnim();
-        if (input.dataset.mzDio === 'ang') {
-            cam.ang = ((Number(input.value) % 360) + 360) % 360;
-        } else if (input.dataset.mzDio === 'elev') {
-            cam.elev = clampNum(Number(input.value), TILT_MIN, TILT_MAX);
-        }
+        cam.elev = clampNum(Number(input.value), TILT_MIN, TILT_MAX);
         dioRequestFrame();
-    });
-
-    // LAB-DIORAMA: the map row's ground picker (same setting as the Map card)
-    els.dio?.addEventListener('change', event => {
-        const sel = event.target.closest('[data-mz-dio="ground"]');
-        if (!sel) return;
-        if (!MAP_GROUNDS.includes(sel.value)) return;
-        settings().mapGround = sel.value;
-        saveSettings();
-        renderWin();
     });
 
     // LAB-DIORAMA: Q / E turn 15 degrees while the map is open and not typing

@@ -11,7 +11,7 @@ import {
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
 } from '../src/prompts.js';
-import { castFramedOn, castVisibleOn, dialogueFaceMode, mapGroundChoice, mapGroundSize, mapMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
+import { addMapDioHint, castFramedOn, castVisibleOn, dialogueFaceMode, mapDioHintsSeen, mapGroundChoice, mapGroundSize, mapMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
 import { DEFAULT_PORTRAIT_FRAME } from '../src/prompts.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
@@ -207,6 +207,20 @@ test('LAB-DIORAMA: the diorama look and ground defaults are tame', () => {
     withStore({ mapGround: 'custom', mapGroundSize: 999 }, () => {
         assert.equal(mapGroundChoice(), 'auto', 'an unknown ground reads as Auto');
         assert.equal(mapGroundSize(), 256, 'an unknown size reads as 256');
+    });
+});
+
+test('maphud: the diorama hint counter starts at zero and only grows', () => {
+    withStore({}, meziverse => {
+        assert.equal(mapDioHintsSeen(), 0);
+        addMapDioHint();
+        assert.equal(mapDioHintsSeen(), 1);
+        assert.equal(meziverse.mapDioHints, 1, 'the counter is kept in the extension settings');
+        addMapDioHint();
+        assert.equal(mapDioHintsSeen(), 2);
+    });
+    withStore({ mapDioHints: 'nonsense' }, () => {
+        assert.equal(mapDioHintsSeen(), 0, 'a broken counter reads as zero');
     });
 });
 
