@@ -118,9 +118,10 @@ let deckLayout = null;
 let insideBaseS = 1;
 let lastSize = null;
 
-/* LAB-DIORAMA: begin the diorama lab's state - camera, static scene cache,
-   wall tween state, animation loops. All session-only: view state resets on
-   chat change; the look chips / ground live in settings. */
+/* LAB-DIORAMA (APPROVED v2.18.0 - the map's Diorama mode): begin the
+   diorama's state - camera, static scene cache, wall tween state, animation
+   loops. All session-only: view state resets on chat change; the look chips /
+   ground live in settings. */
 let dioCam = null;              // { ang, elev, s, fx, fy, placed }
 let dioScene = null;            // the current flattened world + DOM refs + sky
 let dioSceneKey = null;         // identity of the static layer on screen
@@ -2464,12 +2465,12 @@ function drawTerrain() {
     if (animate) scheduleTerrain();
 }
 
-/* LAB-DIORAMA: begin - the diorama lab.
+/* LAB-DIORAMA: begin - the Diorama mode (APPROVED v2.18.0).
    The Floorplan world seen as a tilted, rotatable tabletop model: a pure
    core (src/mapiso.js) plus this stage - static flat/sky markup built once
    per scene, and the per-frame stand-up stack, labels and floating tags.
-   The whole lab is tagged LAB-DIORAMA so it can be removed or approved
-   whole. Node / Floorplan / the vehicle deck never enter this path. */
+   The whole feature stays tagged LAB-DIORAMA so its boundary remains visible
+   (Node, Floorplan and the vehicle deck never enter this path). */
 
 const DIO_TILE_EXT = '.jpg';   // the 1024px ground textures ship as JPG (grass/dirt/sand/snow/dark)
 const DIO_TILE_FALLBACK = {
@@ -3790,7 +3791,7 @@ function drawDioramaChart() {
     if (PERF_DEBUG) perfLog('drawDiorama.total', perfNow() - t0, `(size=${width}x${height})`);
 }
 
-/* LAB-DIORAMA: end lab block */
+/* LAB-DIORAMA: end diorama block */
 
 function drawChart() {
     if (win.hidden || !atlas) return;

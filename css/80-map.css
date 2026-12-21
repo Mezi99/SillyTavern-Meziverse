@@ -507,7 +507,7 @@
 .mzc-alignlots text { fill: #e33; font-size: 10px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; }
 
 
-/* ---------- LAB-DIORAMA: the diorama lab's own controls and canvas ---------- */
+/* ---------- LAB-DIORAMA (APPROVED v2.18.0 - the map's Diorama mode): the diorama's own controls and canvas ---------- */
 
 .mz-map-dio { position: absolute; z-index: 3; top: 64px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: calc(100% - 44px); pointer-events: none; }
 .mz-map-dio[hidden] { display: none; }

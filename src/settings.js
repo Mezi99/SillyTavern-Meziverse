@@ -162,10 +162,10 @@ const DEFAULTS = {
     // Sky / day-night: the land follows the scene's own hour - dawn light,
     // day, dusk, night tint. The Ink land only; the flat chart stays itself.
     mapTerrainSky: true,
-    // LAB-DIORAMA: the map's mode - 'node' (classic), 'floorplan' (the
-    // approved v2.17.5 room plans) or 'diorama' (the Floorplan world seen as
-    // a tilted, rotatable tabletop model). Replaces the old boolean mapPlan;
-    // settings() migrates it on load.
+    // LAB-DIORAMA (APPROVED v2.18.0): the map's mode - 'node' (classic),
+    // 'floorplan' (the approved v2.17.5 room plans) or 'diorama' (the
+    // Floorplan world seen as a tilted, rotatable tabletop model). Replaces
+    // the old boolean mapPlan; settings() migrates it on load.
     mapMode: 'node',
     // LAB-DIORAMA: the diorama's own look chips. Walls: 'cutaway' drops the
     // walls facing the viewer to a low lip, 'up' raises every wall, 'down'
