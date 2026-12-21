@@ -1,5 +1,13 @@
 # Meziverse — version log
 
+## 2.18.2 - 2026-12-21
+
+**THE GROUND FOLLOWS THE WEATHER** - Diorama's Auto ground now reads the latest scene's `weatherTag` instead of averaging weather words across the whole chat. The current scene's tag picks the tile directly, and the old climate-temperature ground path and old five-tile set are gone.
+
+- **WeatherTag ground.** `extractObservations` and the atlas now carry the scene's `weatherTag`; `groundTileFor` maps it straight to one of eleven tiles. `clear` and a missing weatherTag resolve to **Sunny**; `blizzard` resolves to **Snow**; manual picks use the same eleven kinds. No numeric temperature parsing and no whole-chat keyword averaging.
+- **The new tile set.** `assets/diorama/tiles/` ships `sunny/rain/storm/snow/fog/overcast/wind/hot/scorching/freezing/frigid` (JPG, with `wind.jpeg` resolved explicitly); the old `grass/dirt/sand/dark` tiles and their swatch CSS are removed. Style popover and Settings > Map show Auto plus all eleven; Auto names the resolved tile (e.g. `Auto (Sunny)`). Old saved ground names fall back to Auto (no legacy mapping).
+- **Tests and verification.** `test/mapiso.test.js` covers tag resolution, aliases and rejection of old picks; `test/mapdata.test.js` covers `weatherTag` through extraction + atlas; `test/settings.test.js` covers the new list and old-name fallback. `npm test`: 537 pass. Verified live in **Secret Hearts in the 1950s** (`Clear, 57°F`, `weatherTag: clear`): Auto shows `Auto (Sunny)`, the Diorama ground pattern loads `sunny.jpg`, all 11 tile URLs return 200, and Wind loads `wind.jpeg`. Deliberately untouched: the terrain palette's `climateTemp`, other map modes, saved layouts and Diorama camera/settings.
+
 ## 2.18.1 - 2026-12-21
 
 **THE MAP MENU SPEAKS ONE JOB PER CORNER** - the four stacked pill rows of the map stage become four clear places in all three modes: the mode tabs, the Layers and Style popover buttons, a bottom-right camera dock and the top-left cartouche. The chat name leaves the cartouche and the scene's own date and clock move in. Presentation and structure only: every control keeps its old `data-mz-*` hook, its settings key and its behavior - no map logic, layout, terrain or saved data changed.
