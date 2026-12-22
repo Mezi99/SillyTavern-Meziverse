@@ -95,6 +95,12 @@
 .mzc.has-terrain .mzc-ring { stroke: color-mix(in srgb, var(--mzc-tint, #8fb89a) 16%, transparent); }
 .mzc.has-terrain { --mzc-trail: color-mix(in srgb, var(--mzc-tint, #8fb89a) 70%, white); }
 .mz-terrain { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+/* the shader compile blocks the main thread: this state paints first so the
+   visible chart never reads as stuck */
+.mz-map-terrain-status { position: absolute; z-index: 5; top: 50%; left: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; border: 1px solid var(--mz-line-strong); border-radius: var(--mz-r-pill); background: color-mix(in srgb, var(--mz-surface-solid) 88%, transparent); backdrop-filter: blur(8px); box-shadow: var(--mz-shadow-sm); color: var(--mz-text-muted); font: 500 var(--mz-text-xs) var(--mz-font-ui); white-space: nowrap; pointer-events: none; }
+.mz-map-terrain-status[hidden] { display: none; }
+.mz-map-terrain-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--mz-accent); animation: mz-map-terrain-pulse 1.1s ease-in-out infinite; }
+@keyframes mz-map-terrain-pulse { 50% { opacity: .3; } }
 
 /* the ship: an entity on the world map - its icon, and the interior count */
 .mzc-ship { cursor: pointer; }
@@ -684,7 +690,9 @@
 #mz-root[data-mz-motion="reduced"] .mz-map-switch::after,
 #mz-root[data-mz-motion="reduced"] .mz-map-hint { transition: none; }
 #mz-root[data-mz-motion="reduced"] .mz-map-pop:not([hidden]) { animation: none; }
+#mz-root[data-mz-motion="reduced"] .mz-map-terrain-dot { animation: none; }
 @media (prefers-reduced-motion: reduce) {
     .mz-map-tabthumb, .mz-map-switch, .mz-map-switch::after, .mz-map-hint { transition: none; }
     .mz-map-pop:not([hidden]) { animation: none; }
+    .mz-map-terrain-dot { animation: none; }
 }

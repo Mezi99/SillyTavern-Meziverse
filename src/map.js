@@ -166,6 +166,9 @@ let dioTilesBase = null;        // the tile image folder URL (import.meta.url)
 let terrain = null;
 let terrainCanvas = null;
 let terrainPending = false;
+let terrainIdle = 0;
+let terrainIdleKind = '';
+let terrainQueuedAt = 0;
 let terrainStory = null;
 let terrainRaf = 0;
 let terrainQuality = -1;
@@ -338,6 +341,7 @@ const WIN_HTML = `
     <nav class="mz-map-index" data-mz-map-index aria-label="Places"></nav>
     <div class="mz-map-stage" data-mz-map-stage>
         <div data-mz-map-chart style="position:absolute;inset:0"></div>
+        <div class="mz-map-terrain-status" data-mz-map-terrain-status role="status" aria-live="polite" hidden><span class="mz-map-terrain-dot" aria-hidden="true"></span><span>Drawing terrain…</span></div>
         <div class="mz-map-cart" data-mz-map-cart hidden>
             <div class="mz-map-cart-line" data-mz-map-ctitle></div>
             <small data-mz-map-csub></small>
@@ -415,7 +419,11 @@ const WIN_HTML = `
                                 <button type="button" aria-pressed="true" data-mz-map-look="ink">Terrain</button>
                                 <button type="button" aria-pressed="false" data-mz-map-look="flat">Flat</button>
                             </div>
-                            <p class="mz-map-note">The diorama draws its own ground. Terrain and Flat apply to Node and Floorplan.</p>
+                            <button type="button" class="mz-map-row" data-mz-map-anim aria-pressed="true">
+                                <span class="mz-map-rowtext">Water &amp; fog motion<small>Shimmer and drifting clouds</small></span>
+                                <span class="mz-map-switch" aria-hidden="true"></span>
+                            </button>
+                            <p class="mz-map-note">The diorama draws its own ground. Terrain, Flat and motion apply to Node and Floorplan.</p>
                         </section>
                     </div>
                 </div>
@@ -498,6 +506,18 @@ export function initMap({ isOpen } = {}) {
     window.addEventListener('resize', () => {
         if (uiIsOpen()) render();
     });
+    /* a background tab keeps no map loop alive; coming back paints once */
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            stopMapWork();
+            return;
+        }
+        if (win && !win.hidden) {
+            terrainDirty = true;
+            scheduleTerrain();
+            if (dioramaActive()) dioRequestFrame();
+        }
+    });
 }
 
 /**
@@ -544,6 +564,7 @@ export function mountMap({ frame, goto = null } = {}) {
         index: win.querySelector('[data-mz-map-index]'),
         stage: win.querySelector('[data-mz-map-stage]'),
         chart: win.querySelector('[data-mz-map-chart]'),
+        terrainStatus: win.querySelector('[data-mz-map-terrain-status]'),
         dio: win.querySelector('[data-mz-map-dio]'),
         compass: win.querySelector('.mz-map-compass'),
         compassNeedle: win.querySelector('[data-mz-map-needle]'),
@@ -637,7 +658,9 @@ export function openMapWin(nodeKey = null) {
 
 /** Closes the full map window and returns focus where it came from. */
 export function closeMapWin() {
-    if (!win || win.hidden) return;
+    if (!win) return;
+    stopMapWork();
+    if (win.hidden) return;
     closePopover(false);
     hideHint();
     dialDrag = null;
@@ -1952,6 +1975,9 @@ function syncLookChips() {
     win.querySelectorAll('[data-mz-map-look]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.mzMapLook === look));
     });
+    win.querySelectorAll('[data-mz-map-anim]').forEach(button => {
+        button.setAttribute('aria-pressed', String(!!settings().mapTerrainAnim));
+    });
     // LAB-DIORAMA: the three mode tabs; the highlight slides and focus roves
     const modeIds = ['node', 'floorplan', 'diorama'];
     win.querySelectorAll('[data-mz-map-mode]').forEach(button => {
@@ -2029,6 +2055,7 @@ function renderKey(hasFlags = false) {
 
 function renderWin() {
     if (!win || win.hidden) return;
+    if (!terrainWanted()) stopTerrainWork();
     const t0 = perfNow();
 
     applyWinPlace();
@@ -2477,35 +2504,88 @@ export async function rederiveTerrainRecord() {
 
 /* ---------- the land under the chart ---------- */
 
-function ensureTerrain() {
-    // LAB-DIORAMA: the diorama draws its own tile ground - no shader while it is shown
-    if (mapMode() === 'diorama') return;
-    if (terrain || terrainCanvas || terrainPending || !els.stage) return;
+function cancelTerrainBuild() {
+    if (terrainIdle) {
+        if (terrainIdleKind === 'idle') {
+            if (typeof cancelIdleCallback === 'function') cancelIdleCallback(terrainIdle);
+        } else if (terrainIdleKind === 'raf') cancelAnimationFrame(terrainIdle);
+        else clearTimeout(terrainIdle);
+    }
+    terrainIdle = 0;
+    terrainIdleKind = '';
+    terrainPending = false;
+    if (els?.terrainStatus) els.terrainStatus.hidden = true;
+}
+
+/** No terrain frames, sharpening timer or queued build may outlive the open map. */
+function stopTerrainWork() {
+    if (terrainRaf) cancelAnimationFrame(terrainRaf);
+    terrainRaf = 0;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = 0;
+    cancelTerrainBuild();
+    if (terrainCanvas) terrainCanvas.hidden = true;
+}
+
+/** Close, hide, or a background tab: every map render loop goes quiet. */
+function stopMapWork() {
+    stopTerrainWork();
+    if (dioRaf) cancelAnimationFrame(dioRaf);
+    dioRaf = 0;
+    dioCancelAnim();
+    glideCancel();
+    pan = null;
+}
+
+/** Whether the current mode/look has any use for the shader canvas. */
+function terrainWanted() {
+    if (mapMode() === 'diorama' || insideKey) return false;
     /* Flat, and no fog veil over it: the canvas would never draw. No WebGL
        at all then - and when a setting brings the land (or the veil) back,
        the next draw makes it here. */
-    if (settings().mapTerrain === 'flat' && !settings().mapTerrainFog) return;
+    return settings().mapTerrain !== 'flat' || !!settings().mapTerrainFog;
+}
+
+function ensureTerrain() {
+    // LAB-DIORAMA: the diorama draws its own tile ground - no shader while it is shown
+    if (!terrainWanted()) return;
+    if (terrain || terrainCanvas || terrainPending || !els.stage) return;
     /* The land is the heaviest thing the map owns: a WebGL context and two
        shaders, and on a cold driver that compile has taken seconds. So it
        is made off the open's path - the chart appears at once and the land
        joins it when the GPU is ready (as it already does after a context
        restore). */
     terrainPending = true;
-    const build = () => {
+    terrainQueuedAt = perfNow();
+    const runBuild = () => {
+        terrainIdle = 0;
+        terrainIdleKind = '';
+        if (!terrainPending) return;
         terrainPending = false;
-        if (terrain || terrainCanvas || !els.stage) return;
+        if (terrain || terrainCanvas || !els.stage) {
+            if (els.terrainStatus) els.terrainStatus.hidden = true;
+            return;
+        }
+        if (!win || win.hidden || document.visibilityState === 'hidden' || !terrainWanted()) {
+            if (els.terrainStatus) els.terrainStatus.hidden = true;
+            return;
+        }
+        const waitMs = perfNow() - terrainQueuedAt;
         const canvas = document.createElement('canvas');
         canvas.className = 'mz-terrain';
         canvas.setAttribute('aria-hidden', 'true');
         canvas.hidden = true;
         els.stage.prepend(canvas);
         const make = () => {
+            const tCreate = perfNow();
             terrain = createTerrain(canvas, { quality: matchMedia('(pointer:coarse)').matches ? 1 : 2 });
+            if (PERF_DEBUG) perfLog('terrain.create', perfNow() - tCreate, `(compile+GL setup; waited=${waitMs.toFixed(1)}ms)`);
             if (terrain) terrainStory = null;
         };
         make();
         if (!terrain) {
             canvas.remove();
+            cancelTerrainBuild();
             return;
         }
         terrainCanvas = canvas;
@@ -2517,6 +2597,8 @@ function ensureTerrain() {
             terrainStory = null;
         });
         canvas.addEventListener('webglcontextrestored', () => {
+            /* the land is asleep in Diorama / a deck - wait for a real return */
+            if (!terrainWanted()) return;
             make();
             renderWin();
         });
@@ -2526,11 +2608,33 @@ function ensureTerrain() {
         renderWin();
         scheduleTerrain();
     };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(build, { timeout: 500 });
-    else setTimeout(build, 0);
+    /* show "Drawing terrain…" and let a frame paint before the shader
+       compile takes the main thread - the wait must never look frozen */
+    const queueBuild = () => {
+        terrainIdle = 0;
+        terrainIdleKind = '';
+        if (!terrainPending) return;
+        if (typeof requestIdleCallback === 'function') {
+            terrainIdleKind = 'idle';
+            terrainIdle = requestIdleCallback(runBuild, { timeout: 500 });
+        } else {
+            terrainIdleKind = 'timeout';
+            terrainIdle = setTimeout(runBuild, 0);
+        }
+    };
+    if (els.terrainStatus) els.terrainStatus.hidden = false;
+    terrainIdleKind = 'raf';
+    terrainIdle = requestAnimationFrame(() => {
+        terrainIdle = 0;
+        terrainIdleKind = '';
+        if (!terrainPending) return;
+        terrainIdleKind = 'raf';
+        terrainIdle = requestAnimationFrame(queueBuild);
+    });
 }
 
 function scheduleTerrain() {
+    if (!terrainWanted() || !win || win.hidden || document.visibilityState === 'hidden') return;
     if (!terrainRaf) {
         terrainRaf = requestAnimationFrame(() => {
             terrainRaf = 0;
@@ -2540,12 +2644,21 @@ function scheduleTerrain() {
 }
 
 function drawTerrain() {
+    /* Diorama has its own ground; a deck and Flat-without-fog have no land
+       either. Anything still queued from the old mode stops here whole. */
+    if (!terrainWanted()) {
+        stopTerrainWork();
+        return;
+    }
     const t0 = perfNow();
     ensureTerrain();
     if (!terrain || !terrainCanvas) return;
     const on = terrainLayerOn() && !win.hidden && document.visibilityState !== 'hidden' && atlas && layout;
     terrainCanvas.hidden = !on;
-    if (!on) return;
+    if (!on) {
+        if (els.terrainStatus) els.terrainStatus.hidden = true;
+        return;
+    }
     /* the story texture is baked per (chat, depth, mode, lot hand) - rare,
        and never stale. The mode and lot hand are part of it: a Node/Floorplan
        switch re-lays the chart at new positions, so the land must re-bake to
@@ -2598,6 +2711,7 @@ function drawTerrain() {
         acc: mapInk(terrainStore() || {}),
     });
     const drawMs = perfNow() - tDraw;
+    if (els.terrainStatus) els.terrainStatus.hidden = true;
     // how many frames the land has drawn - the quiet proof it is alive
     terrainCanvas.dataset.draws = String((Number(terrainCanvas.dataset.draws) || 0) + 1);
     if (ALIGN_DEBUG) {
@@ -4831,6 +4945,12 @@ function wireWin() {
             settings().mapTerrain = button.dataset.mzMapLook;
             saveSettings();
             renderWin();
+        } else if (button.hasAttribute('data-mz-map-anim')) {
+            settings().mapTerrainAnim = !settings().mapTerrainAnim;
+            saveSettings();
+            syncLookChips();
+            terrainDirty = true;
+            scheduleTerrain();
         } else if (button.dataset.mzMapLayer) {
             const layer = button.dataset.mzMapLayer;
             if (layer === 'trails') trails = !trails;
