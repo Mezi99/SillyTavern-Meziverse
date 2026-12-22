@@ -1,5 +1,14 @@
 # Meziverse — version log
 
+## 2.18.3 - 2026-12-22
+
+**THE LAND SAYS WHEN IT IS DRAWING AND GOES QUIET WHEN CLOSED** - map terrain performance P1+P0. The chart-first split now tells the truth while the shader compiles, water/fog motion has its own map-menu switch, and no terrain or Diorama render loop survives a closed/hidden map.
+
+- **Water & fog motion switch.** Map **Style -> Land** (Node/Floorplan only, hidden in Diorama) gains a **Water & fog motion** switch row (`data-mz-map-anim`) editing the existing `mapTerrainAnim` setting and staying in sync with Settings' **Drifting fog and water**. Off draws one still frame (`time=0`: water and fog remain visible, frozen); on resumes the paced fog drift/water shimmer only while the map is visible. Reduced motion stays still.
+- **Quiet when closed, Diorama, deck or Flat-without-fog.** `closeMapWin` / `mapUiClosed` / hidden tab call `stopMapWork`: cancel the terrain RAF, the 150ms sharpening timer and any queued terrain build, hide the canvas, and cancel Diorama frame/glide/turn RAFs and map glides. `scheduleTerrain` refuses hidden map/tab and any no-land mode (`terrainWanted`); `drawTerrain` rechecks the gate at frame start and stops stale queues. Switching to Diorama stops terrain work immediately; a context-restored handler waits for a real return to Node/Floorplan.
+- **Honest loading state.** `ensureTerrain` paints **Drawing terrain...** (`data-mz-map-terrain-status`, `role=status`, aria-live) for two animation frames before the deferred WebGL build so the chart never reads as mysteriously frozen during the synchronous shader compile. The status hides only when the first terrain frame draws, or on failure/close. `?mzmapperf=1` now logs `terrain.create` (compile/GL setup ms) with `waited=` before it.
+- **Measured and verified.** On `Crosscurrents of the Heart` (floorplan, ink, Medium quality Q1, fog+sky+animation): loading state visible ~369-1938ms; `terrain.create 960.2ms (waited=568.7ms)` warm; first terrain frame drew at the end. Toggling motion off stopped at one frame; on resumed; closing stopped the count and hid the canvas; reopening with motion off drew exactly one frame; closing during a pending build created no canvas and logged no terrain build. `npm test`: 537 pass, 0 fail. Remaining work is tracked outside the repo in the map-terrain perf plan (P2 render cost, P3 >48-place capacity; Diorama debts). Deliberately untouched: terrain shader look/quality tiers, placement/record schema, Diorama ground/features, all existing `data-mz-*` hooks.
+
 ## 2.18.2 - 2026-12-21
 
 **THE GROUND FOLLOWS THE WEATHER** - Diorama's Auto ground now reads the latest scene's `weatherTag` instead of averaging weather words across the whole chat. The current scene's tag picks the tile directly, and the old climate-temperature ground path and old five-tile set are gone.
