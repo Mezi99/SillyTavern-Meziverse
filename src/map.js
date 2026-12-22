@@ -2597,6 +2597,8 @@ function ensureTerrain() {
             terrainStory = null;
         });
         canvas.addEventListener('webglcontextrestored', () => {
+            /* the land is asleep in Diorama / a deck - wait for a real return */
+            if (!terrainWanted()) return;
             make();
             renderWin();
         });
@@ -2632,7 +2634,7 @@ function ensureTerrain() {
 }
 
 function scheduleTerrain() {
-    if (!win || win.hidden || document.visibilityState === 'hidden') return;
+    if (!terrainWanted() || !win || win.hidden || document.visibilityState === 'hidden') return;
     if (!terrainRaf) {
         terrainRaf = requestAnimationFrame(() => {
             terrainRaf = 0;
@@ -2642,6 +2644,12 @@ function scheduleTerrain() {
 }
 
 function drawTerrain() {
+    /* Diorama has its own ground; a deck and Flat-without-fog have no land
+       either. Anything still queued from the old mode stops here whole. */
+    if (!terrainWanted()) {
+        stopTerrainWork();
+        return;
+    }
     const t0 = perfNow();
     ensureTerrain();
     if (!terrain || !terrainCanvas) return;
