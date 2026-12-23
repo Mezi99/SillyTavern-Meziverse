@@ -343,43 +343,6 @@
 .mz-thread-pact button:hover { background: var(--mz-surface-2); }
 .mz-thread-pact button.is-danger { color: var(--mz-bad, var(--mz-text)); }
 
-/* ---------- Layers rows ---------- */
-
-.mz-thread-layersrows { display: grid; gap: 1px; }
-.mz-thread-layerrow[hidden] { display: none; }
-.mz-thread-keyico {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 20px;
-    height: 20px;
-    color: var(--mz-text-dim);
-}
-.mz-thread-keyico.is-accent { color: var(--mz-accent); }
-.mz-thread-keyico .mz-thread-svg { width: 16px; height: 16px; }
-.mz-thread-layersub {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    width: calc(100% - 20px);
-    min-height: 30px;
-    margin: -2px 0 3px 20px;
-    padding: 3px 6px;
-    border: 0;
-    border-left: 1px solid var(--mz-line);
-    border-radius: 0 8px 8px 0;
-    background: none;
-    color: var(--mz-text-muted);
-    font: 500 11px var(--mz-font-ui);
-    text-align: left;
-    cursor: pointer;
-}
-.mz-thread-layersub:hover { color: var(--mz-text); background: var(--mz-accent-wash); }
-.mz-thread-layersub .mz-thread-svg { width: 14px; height: 14px; color: var(--mz-accent); }
-.mz-thread-layersub b { min-width: 0; overflow: hidden; color: var(--mz-text); text-overflow: ellipsis; white-space: nowrap; }
-.mz-thread-layersub em { flex: none; margin-left: auto; color: var(--mz-text-dim); font-style: normal; }
-.mz-thread-layersub .mz-thread-disc { width: 20px; height: 20px; font-size: 9px; }
-
 /* ---------- top-right menu minimise ---------- */
 
 .mz-thread-menumin {

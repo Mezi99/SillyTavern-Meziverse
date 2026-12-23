@@ -1,8 +1,8 @@
 /**
  * Threads / Last seen HUD: the character-view pair beside the cartouche,
- * the thread chip and its picker/details panel, the two extra Layers rows,
- * the Who-list buttons in the place card, the legend groups, the live
- * region, and the top-right menu minimise control.
+ * the thread chip and its picker/details panel, the Who-list buttons in the
+ * place card, the legend groups, the live region, and the top-right menu
+ * minimise control. (They are deliberately not Layers rows.)
  *
  * The map's pure character data lives in mapthreads.js; drawing and stage
  * overlays live in mapthreadsoverlay.js. This module owns only interaction
@@ -127,12 +127,6 @@ export function createThreadsUi({ winEl, stage, els, closeLayers = () => {}, onP
     live.setAttribute('data-mz-thread-live', '');
     stage.appendChild(live);
 
-    /* Layers rows, injected after the existing three */
-    const layersPanel = winEl.querySelector('[data-mz-map-pop-panel="layers"]');
-    const layersRows = document.createElement('div');
-    layersRows.className = 'mz-thread-layersrows';
-    if (layersPanel) layersPanel.appendChild(layersRows);
-
     /* top-right menu minimise */
     const top = winEl.querySelector('.mz-map-top');
     const menuIn = document.createElement('button');
@@ -238,24 +232,6 @@ export function createThreadsUi({ winEl, stage, els, closeLayers = () => {}, onP
             const row = panelBox.querySelector('.mz-thread-prow[aria-selected="true"]') || panelBox.querySelector('.mz-thread-prow') || panelBox.querySelector('.mz-thread-stoprow') || panelBox.querySelector('.mz-thread-pact button');
             if (row) row.focus({ preventScroll: true });
         });
-    }
-
-    function toggleThreadsLayer() {
-        if (state.mode === 'thread') {
-            state.mode = null;
-            state.panel = null;
-        } else {
-            state.mode = 'thread';
-            state.chipHidden = false;
-            if (!state.threadKey && !noPeople()) state.panel = 'people';
-            closeLayers();
-        }
-        announce(state.mode === 'thread' ? (chosen() ? `Following ${chosen().name}.` : 'Threads on. Choose a character.') : 'Threads hidden.');
-        onChange();
-        if (state.panel) {
-            renderHud();
-            focusPanel();
-        }
     }
 
     function setLast(on) {
@@ -453,32 +429,10 @@ export function createThreadsUi({ winEl, stage, els, closeLayers = () => {}, onP
         }
     }
 
-    function renderLayersRows() {
-        const dis = noPeople();
-        const hide = inside();
-        const threadOn = state.mode === 'thread';
-        const lastOn = state.mode === 'last';
-        const p = chosen();
-        const helper = dis ? 'No named characters in the story yet' : 'Follow one character through the places they appear';
-        let sub = '';
-        if (threadOn && !dis) {
-            if (p && !lost()) sub = `<button type="button" class="mz-thread-layersub has" data-mz-thread-act="open-picker"><span class="mz-thread-disc is-on">${esc(p.initial)}</span><b>${esc(p.name)}</b><em>Change</em></button>`;
-            else sub = `<button type="button" class="mz-thread-layersub" data-mz-thread-act="open-picker">${ICON.thread}<b>Choose a character</b><em>\u2192</em></button>`;
-        }
-        const markup = `<button type="button" class="mz-map-row mz-thread-layerrow" data-mz-thread-act="toggle-threads" aria-pressed="${threadOn && !dis}" ${dis ? 'disabled aria-disabled="true"' : ''} ${hide ? 'hidden' : ''}><span class="mz-thread-keyico is-accent">${ICON.thread}</span><span class="mz-map-rowtext">Threads<small>${helper}</small></span><span class="mz-map-switch" aria-hidden="true"></span></button>${sub}${sub ? '' : ''}<button type="button" class="mz-map-row mz-thread-layerrow" data-mz-thread-act="toggle-last" aria-pressed="${lastOn && !dis}" ${dis ? 'disabled aria-disabled="true"' : ''} ${hide ? 'hidden' : ''}><span class="mz-thread-keyico is-accent">${ICON.pin}</span><span class="mz-map-rowtext">Last seen<small>${dis ? 'No named characters in the story yet' : 'Show where each character was last seen'}</small></span><span class="mz-map-switch" aria-hidden="true"></span></button>`;
-        const wrote = paintEl(layersRows, markup);
-        if (wrote) {
-            // A hidden sub row must not leave a gap when Threads is off.
-            const subEl = layersRows.querySelector('.mz-thread-layersub');
-            if (!sub && subEl) subEl.remove();
-        }
-    }
-
     function renderHud() {
         renderPair();
         renderChip();
         renderPanel();
-        renderLayersRows();
         applyMenuState();
         syncChrome();
     }
@@ -659,10 +613,6 @@ export function createThreadsUi({ winEl, stage, els, closeLayers = () => {}, onP
             focusPanel();
         } else if (act === 'open-picker') {
             openPickerFromWho();
-        } else if (act === 'toggle-threads') {
-            toggleThreadsLayer();
-        } else if (act === 'toggle-last') {
-            setLast(state.mode !== 'last');
         } else if (act === 'pair-thread') {
             togglePairThread();
         } else if (act === 'pair-last') {

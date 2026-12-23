@@ -2075,13 +2075,7 @@ function syncLookChips() {
     });
     const fogOn = !flat && !isDio && !!settings().mapTerrainFog;
     if (els.lcount) {
-        const count = layerCount({
-            trails: !!trails,
-            flags: !!flagsShown,
-            fog: fogOn,
-            threads: !!threadsUi?.isThreadsOn(),
-            last: !!threadsUi?.isLastOn(),
-        });
+        const count = layerCount({ trails: !!trails, flags: !!flagsShown, fog: fogOn });
         els.lcount.textContent = String(count);
         els.lcount.hidden = count === 0;
         threadsUi?.setLayerCount(count);

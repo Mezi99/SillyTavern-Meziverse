@@ -89,9 +89,9 @@ export function dialTurn(startAngle, delta) {
     return normAngle(startAngle - delta);
 }
 
-/** How many of the Layers rows are on (trails, flags, fog, the character views). */
+/** How many of the three Layers rows are on. */
 export function layerCount(layers = {}) {
-    return ['trails', 'flags', 'fog', 'threads', 'last'].reduce((n, key) => n + (layers[key] ? 1 : 0), 0);
+    return ['trails', 'flags', 'fog'].reduce((n, key) => n + (layers[key] ? 1 : 0), 0);
 }
 
 /** Whether the hint toast may show: only the first HINT_MAX diorama entries. */
