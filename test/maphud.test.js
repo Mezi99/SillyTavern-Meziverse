@@ -94,6 +94,9 @@ test('maphud: the Layers badge counts the active layers', () => {
     assert.equal(layerCount({ trails: true, flags: true, fog: false }), 2);
     assert.equal(layerCount({ trails: true, flags: true, fog: true }), 3);
     assert.equal(layerCount({ trails: false, flags: true, fog: true }), 2);
+    assert.equal(layerCount({ trails: true, threads: true }), 2);
+    assert.equal(layerCount({ threads: true, last: true }), 2);
+    assert.equal(layerCount({ trails: true, flags: true, fog: true, threads: true }), 4);
 });
 
 test('maphud: the hint toast shows only the first three diorama entries', () => {

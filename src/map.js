@@ -27,6 +27,8 @@ import {
     stoodPlaces,
 } from './mapdata.js';
 import { recordSrc } from './backgrounds.js';
+import { createThreadsUi } from './mapthreadsui.js';
+import { createThreadsOverlay } from './mapthreadsoverlay.js';
 import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
 import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
 import { faHtml } from './icons.js';
@@ -131,6 +133,11 @@ let openPopover = null;     // the Layers / Style button whose popover is open
 let dialDrag = null;        // { pointerId, x, y, last, ang } while dragging the dial
 let hintTimer = 0;          // hide timer for the gesture hint
 let hintShownThisOpen = false; // one hint per map-window opening
+
+/* Map addons: Threads / Last seen HUD + stage overlay. */
+let threadsUi = null;
+let threadsOverlay = null;
+let keyHasFlags = false;
 
 /* The deck: one vehicle's rooms, seen from inside. The world map shows the
    ship's icon and trail instead; entering the ship swaps the chart. */
@@ -588,6 +595,18 @@ export function mountMap({ frame, goto = null } = {}) {
     wireHud();
     wireMiniResize();
     wireWinDrag();
+    threadsOverlay = createThreadsOverlay({
+        stage: els.stage,
+        onRefresh: () => { if (win && !win.hidden) refreshThreads(); },
+    });
+    threadsUi = createThreadsUi({
+        winEl: win,
+        stage: els.stage,
+        els,
+        closeLayers: () => closePopover(false),
+        onPanTo: key => select(key, true),
+        onChange: () => refreshThreads(),
+    });
     render();
 }
 
@@ -671,6 +690,48 @@ export function closeMapWin() {
     frameEl?.classList.remove('is-mapwin-open');
     if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
     lastFocus = null;
+    threadsUi?.closePanel(false);
+}
+
+/* ---------- map addons: Threads / Last seen hooks ---------- */
+
+/** Hand the current derived world to the character views. */
+function syncThreadsData() {
+    if (!threadsUi) return;
+    threadsUi.setData({
+        atlas,
+        layout,
+        activeLayout: activeLayout(),
+        derived,
+        inside: !!insideKey,
+    });
+}
+
+/** Keep the 2D chart's character overlay and stage marks in step. */
+function syncThreadsChart() {
+    threadsOverlay?.syncChart({
+        atlas,
+        layout,
+        view,
+        thread: threadsUi?.activeThread() || null,
+        last: threadsUi?.activeLast() || null,
+        inside: !!insideKey,
+    });
+}
+
+/** A character-view state changed: redraw only what depends on it. */
+function refreshThreads() {
+    if (!win || win.hidden) return;
+    threadsUi?.sync();
+    syncLookChips();
+    renderKey(keyHasFlags);
+    renderDetail();
+    if (!atlas) {
+        threadsOverlay?.clear();
+        return;
+    }
+    if (dioramaActive()) dioRequestFrame();
+    else drawChart();
 }
 
 /* ---------- the derived state ---------- */
@@ -730,6 +791,8 @@ function ensure() {
         view = { tx: 0, ty: 0, s: 1, placed: false };
         // LAB-DIORAMA: a new chat starts the diorama camera fresh
         dioReset();
+        threadsUi?.reset();
+        threadsOverlay?.clear();
     }
 
     const signature = chatSignature();
@@ -813,6 +876,7 @@ function ensure() {
     } else {
         deckLayout = null;
     }
+    syncThreadsData();
     if (PERF_DEBUG) perfLog('ensure.total', perfNow() - tEnsure, `(rebuilt=${rebuilt} layout=${builtLayout} deck=${builtDeck})`);
 }
 
@@ -2011,9 +2075,16 @@ function syncLookChips() {
     });
     const fogOn = !flat && !isDio && !!settings().mapTerrainFog;
     if (els.lcount) {
-        const count = layerCount({ trails: !!trails, flags: !!flagsShown, fog: fogOn });
+        const count = layerCount({
+            trails: !!trails,
+            flags: !!flagsShown,
+            fog: fogOn,
+            threads: !!threadsUi?.isThreadsOn(),
+            last: !!threadsUi?.isLastOn(),
+        });
         els.lcount.textContent = String(count);
         els.lcount.hidden = count === 0;
+        threadsUi?.setLayerCount(count);
     }
     // LAB-DIORAMA: the camera cluster and its pressed cards
     if (els.dio) {
@@ -2043,14 +2114,17 @@ function syncLookChips() {
         });
         syncDioValues();
     }
+    threadsUi?.sync();
 }
 
 /* The legend: a fold that opens on its little head. It takes too much
    space standing open, so it is closed until asked for. */
 function renderKey(hasFlags = false) {
     if (!els.key) return;
+    keyHasFlags = !!hasFlags;
     const rows = `<div><i class="k-now"></i>Where the story is</div><div><i class="k-pin"></i>Stopped here, as last drawn</div><div><i class="k-pass"></i>Passed through</div><div><i class="k-ride"></i>The vehicle, where a scene was narrated</div><div><i class="k-road"></i>Passed through on the road</div><div><i></i>A journey, with how it went</div>${flagsShown && hasFlags ? '<div><i class="k-flag"></i>Needs a look</div>' : ''}`;
     paint(els.key, `<button type="button" class="mz-map-keyhead" data-mz-map-keytoggle aria-expanded="${keyOpen}">Legend<span class="k-caret" aria-hidden="true"></span></button>${keyOpen ? rows : ''}`);
+    threadsUi?.decorateLegend();
 }
 
 function renderWin() {
@@ -2073,6 +2147,7 @@ function renderWin() {
         paint(els.chart, '');
         els.detail.hidden = true;
         els.body.classList.remove('has-card');
+        threadsOverlay?.clear();
         if (PERF_DEBUG) perfLog('renderWin.empty', perfNow() - t0);
         return;
     }
@@ -2294,6 +2369,7 @@ function renderDetail() {
             ${whoHtml(node.id)}
             ${legsHtml(node)}
         </div>`);
+    threadsUi?.decorateDetail(node.id);
 }
 
 /* ---------- the chart on screen: pan and zoom ---------- */
@@ -3651,7 +3727,7 @@ function dioFrame() {
         const lh = size * 1.15;
         const cx = (bx0 + bx1) / 2;
         const cy = (by0 + by1) / 2 + size * 0.35 - (f.lines.length - 1) * lh / 2;
-        roomLabels += `<text class="mzc-roomlabel" x="${f1(cx)}" y="${f1(cy)}" text-anchor="middle" font-size="${f1(size)}" font-weight="600" stroke-width="${f1(size * 0.34)}">${f.lines.map((line, i) => `<tspan x="${f1(cx)}"${i ? ` dy="${f1(lh)}"` : ''}>${esc(line)}</tspan>`).join('')}</text>`;
+        roomLabels += `<text class="mzc-roomlabel" data-thread-room="${esc(r.key)}" x="${f1(cx)}" y="${f1(cy)}" text-anchor="middle" font-size="${f1(size)}" font-weight="600" stroke-width="${f1(size * 0.34)}">${f.lines.map((line, i) => `<tspan x="${f1(cx)}"${i ? ` dy="${f1(lh)}"` : ''}>${esc(line)}</tspan>`).join('')}</text>`;
     }
 
     let pinLabels = '';
@@ -3667,7 +3743,7 @@ function dioFrame() {
         const baseY = q[1] + rad * 0.4 + 12;
         const width = Math.max(...lines.map(line => dioTextWidth(line, size, 500, 0))) + 4;
         for (let li = 0; li < lines.length; li += 1) {
-            pinLabels += `<text class="mzc-pin-label" x="${f1(q[0])}" y="${f1(baseY + li * 11)}" text-anchor="middle" font-size="${size}" font-weight="500">${esc(lines[li])}</text>`;
+            pinLabels += `<text class="mzc-pin-label" data-thread-node="${esc(p.key)}" x="${f1(q[0])}" y="${f1(baseY + li * 11)}" text-anchor="middle" font-size="${size}" font-weight="500">${esc(lines[li])}</text>`;
         }
         pinObstacles.push({ x0: q[0] - width / 2, x1: q[0] + width / 2, y0: baseY - 9, y1: baseY + (lines.length - 1) * 11 + 4 });
     }
@@ -3721,6 +3797,15 @@ function dioFrame() {
         }
     }
     paint(refs.marks, `${terrNames}${leaders}${roomLabels}${pinLabels}${tagTexts}`);
+    threadsOverlay?.syncDiorama({
+        atlas,
+        layout,
+        scene,
+        cam,
+        thread: threadsUi?.activeThread() || null,
+        last: threadsUi?.activeLast() || null,
+        inside: !!insideKey,
+    });
 
     // 9. compass, slider readouts, and keep animating while walls settle
     syncDioValues();
@@ -4109,6 +4194,7 @@ function drawChart() {
     const t3 = perfNow();
     if (repaint) bindChart();
     const tBind = perfNow() - t3;
+    syncThreadsChart();
     terrainDirty = true;
     scheduleTerrain();
     if (PERF_DEBUG) perfLog('drawChart.total', perfNow() - t0, `(ensureTerrain=${tTerrainEnsure.toFixed(1)}ms svg=${tSvg.toFixed(1)}ms dom=${tDom.toFixed(1)}ms bind=${tBind.toFixed(1)}ms wrote=${repaint ? 1 : 0} mode=${insideKey ? 'deck' : 'full'})`);
@@ -4140,6 +4226,7 @@ function applyTransform() {
         scheduleTerrain();
     }, 150);
     scheduleTerrain();
+    syncThreadsChart();
 }
 
 /** The chart's world extents - finite always. A NaN bounds would flow into
@@ -4281,6 +4368,7 @@ function exitInside() {
     insideKey = null;
     deckLayout = null;
     view.placed = false;
+    syncThreadsData();
     renderWin();
 }
 
