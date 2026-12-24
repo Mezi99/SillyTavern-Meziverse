@@ -7,11 +7,11 @@
  *
  * The camera is orthographic: a ground point (x, y) at height z projects
  * with one 2x2 matrix plus a shift, which is why the flat layer is a single
- * SVG transform and the terrain/canvas stays out of diorama mode.
+ * SVG transform and the terrain shader maps its screen through the same
+ * inverse matrix.
  */
 
 import { UNIT } from './mapplan.js';
-import { weatherTagValue } from './scene.js';
 
 /** Tilt limits in degrees: low enough to show the horizon, high enough to read rooms. */
 export const TILT_MIN = 10;
@@ -96,7 +96,7 @@ export function horizonY(cam) {
 
 /**
  * The world-pixel bounds of the ground the screen can see below the horizon
- * (with a margin), for sizing the tile-ground rect and the tile pattern.
+ * (with a margin), for the terrain's fog-pin cull and the Diorama clip.
  */
 export function visibleGroundRect(cam, hy) {
     const yMin = Math.max(0, hy);
@@ -560,27 +560,7 @@ export function flattenWorld(lay) {
     return out;
 }
 
-/* ---------- ground and sky ---------- */
-
-/** The built-in ground tile kinds, one per weatherTag, in picker order. */
-export const GROUND_KINDS = ['sunny', 'rain', 'storm', 'snow', 'fog', 'overcast', 'wind', 'hot', 'scorching', 'freezing', 'frigid'];
-const GROUND_ALIASES = { clear: 'sunny', blizzard: 'snow' };
-
-/** A ground kind's display name. */
-export function groundLabel(kind) {
-    const text = String(kind ?? '');
-    return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : '';
-}
-
-/**
- * Which tile the ground shows: a manual pick wins; 'auto' reads the
- * scene's weatherTag. Clear (or no weatherTag) uses the Sunny tile.
- */
-export function groundTileFor(weatherTag, choice = 'auto') {
-    if (GROUND_KINDS.includes(choice)) return choice;
-    const tag = weatherTagValue(weatherTag);
-    return GROUND_ALIASES[tag] || (GROUND_KINDS.includes(tag) ? tag : 'sunny');
-}
+/* ---------- sky ---------- */
 
 const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 

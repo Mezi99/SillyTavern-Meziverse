@@ -117,6 +117,7 @@ function shadeBody(withEdge) {
   vec3 nrm=normalize(vec3(-g.x*shadeK,-g.y*shadeK,1.));
   vec3 lightDir=normalize(vec3(uSun.x*.8-.45,-uSun.y*.8-.45,max(uSun.z,.15)+.55));
   float sh=clamp(dot(nrm,lightDir),0.,1.);
+  sh=mix(sh,.6,uCloud*.4);
   float isWater=1.-ss(.296,.304,h0);
   vec4 P=uRegP[rid];
   vec3 Lc=uRC[rid*3],Fc=uRC[rid*3+1],Hc=uRC[rid*3+2];
@@ -136,18 +137,38 @@ function shadeBody(withEdge) {
   float lv=hh*10.;
   float cl=lines(lv,1.0)*(1.-isWater)*ss(.01,.03,hh)*zf;
   float idx=lines(lv/4.,1.2)*(1.-isWater)*ss(.01,.03,hh);
-  land+=ink*(cl*.09+idx*.15);
+  land+=ink*(cl*.09+idx*.15)*(1.-.6*uMist);
   vec2 vv=tw>.01?vor(sp/15.):vec2(1.,.5);float blk=vv.y;float street=1.-ss(.0,.11,vv.x);
   vec3 tc=uTownC*(.36+.1*mix(.5,blk,zf))*(1.-.3*street*zf);
   land=mix(land,tc,tw*.8);
   land=mix(land,ink*.9,road*.55);
   vec3 wat=mix(uSea*.9,uShallow*.6,ss(.10,.30,h0));
   wat+=ink*caus(sp*.012,t*.5+3.)*.06*ss(.12,.30,h0)*(1.-.6*uNight);
+
+  /* weather on the land: material groups, each multiplied by its own strength
+     (all zero = the plain look above); light moves, nothing is tinted */
+  float drift=uWind*(vn(sp*vec2(.03,.12)+vec2(t*.4,0.))-.5)*.35;
+  land=mix(land,vec3(dot(land,vec3(.33)))*vec3(1.4,1.12,.8)+vec3(.10,.06,.0),uDry*.7);
+  wat=mix(wat,wat*.7+vec3(.12,.09,.04),uDry*.5);
+  land=mix(land,vec3(.80,.86,.92)*(.55+.55*sh),clamp(uSnow*(1.-.55*road)*(1.-.6*tw)+drift*uSnow,0.,1.));
+  wat=mix(wat,vec3(.62,.74,.82)*(.7+.3*sh),uSnow*.85);
+  float crack=1.-ss(.0,.06,vor(sp/40.).x);
+  wat=mix(wat,vec3(.70,.82,.90)*(.65+.35*sh)-crack*.12,uIce*(1.-.3*ss(.24,.30,h0)));
+  land=mix(land,vec3(.74,.82,.90)*(.6+.5*sh),uIce*.35*(1.-.6*road));
+  land*=1.-.3*uWet;wat*=1.-.2*uWet;
+  wat+=uWind*ink*.03*vn(sp*vec2(.18,.04)+vec2(t*1.2,0.));
   vec3 col=mix(wat,land,1.-isWater);
   float glow=exp(-abs(h0-.30)*60.);
   col+=ink*glow*.14;
   float cs=1.-min(abs(h0-.30)/(fwidth(h0)*1.1+1e-5),1.);
   col=mix(col,ink*.9,cs*.5);
+  /* wet glints/rings, cloud shadows (moving light), mist patches */
+  col+=uWet*pow(sh,5.)*.07*(1.-isWater);
+  col+=uWet*isWater*(1.-ss(0.,.55,length(fract(sp/9.+vn(sp*.2+t*.5))-.5)))*.05;
+  float cs2=ss(.52,.72,fbm(sp*.004+vec2(t*(.9+uWind),t*.3)+3.,3.));
+  col*=1.-uCloud*.24*cs2;
+  float mist=fbm(sp*.006+vec2(t*.15,0.),4.);
+  col=mix(col,vec3(.62,.68,.70),uMist*(.18+.22*mist)*(1.-.4*road));
 
   /* the sky: the story's hour over the land */
   col*=uTint;
@@ -166,6 +187,11 @@ function shadeBody(withEdge) {
     fogA=(1.-rev)*.88;
   }
   col=mix(col,fogC,fogA);
+  if(uMode>.5){
+    /* horizon haze: the sky's own horizon colour through the distance air */
+    float dh=max(px.y*uCss-uHy,0.);
+    col=mix(col,uHaze,clamp(exp(-dh/uHzL),0.,1.)*uHzA);
+  }
 ${withEdge ? `  if(uEdgeFade>.5){
     vec2 e=abs(p-(uBox.xy+.5*uBox.zw))/(.5*uBox.zw);
     float f=ss(.85,1.15,max(e.x,e.y));
@@ -207,6 +233,10 @@ uniform vec4 uBox;
 uniform float uN;
 uniform vec3 uEdgeColor;
 uniform float uEdgeFade;
+uniform mat2 uM;
+uniform float uMode,uCss,uHy,uHzL,uHzA;
+uniform vec3 uHaze;
+uniform float uWet,uSnow,uDry,uIce,uMist,uCloud,uWind;
 ${NOISE}
 ${WATER}
 vec4 bakeAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN-.5;vec2 i=floor(t),f=t-i;int n=int(uN);
@@ -216,9 +246,10 @@ vec4 bakeAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN-.5;vec2 i=floor(t),f=t-i;int n
 int ridAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN;int n=int(uN);ivec2 a=clamp(ivec2(floor(t)),ivec2(0),ivec2(n-1));return int(texelFetch(uBake,a,0).a+.5);}
 void main(){
   vec2 px=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
-  vec2 p=uCenter+(px-.5*uRes)/uScale;
+  if(uMode>.5 && px.y*uCss < uHy){fragColor=vec4(0.);return;}
+  vec2 p=uMode>.5?uCenter+uM*((px-.5*uRes)*uCss):uCenter+(px-.5*uRes)/uScale;
   vec2 sp=p+uSeedV;
-  float px1=1./uScale;
+  float px1=uMode>.5?max(length(dFdx(p)),length(dFdy(p))):1./uScale;
   float t=uTime;
   vec4 B=bakeAt(p);
   float towns=B.g,h0=B.r;int rid=clamp(ridAt(p),0,max(uNR-1,0));
@@ -239,14 +270,19 @@ uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
 uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
 uniform vec3 uRC[MAXR*3];
 uniform float uRelief,uWater,uForest,uTowns;
+uniform mat2 uM;
+uniform float uMode,uCss,uHy,uHzL,uHzA;
+uniform vec3 uHaze;
+uniform float uWet,uSnow,uDry,uIce,uMist,uCloud,uWind;
 ${NOISE}
 ${FIELDS}
 ${WATER}
 void main(){
   vec2 px=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
-  vec2 p=uCenter+(px-.5*uRes)/uScale;
+  if(uMode>.5 && px.y*uCss < uHy){fragColor=vec4(0.);return;}
+  vec2 p=uMode>.5?uCenter+uM*((px-.5*uRes)*uCss):uCenter+(px-.5*uRes)/uScale;
   vec2 sp=p+uSeedV;
-  float px1=1./uScale;
+  float px1=uMode>.5?max(length(dFdx(p)),length(dFdy(p))):1./uScale;
   float t=uTime;
   float towns=townField(p);
   float landV,mountV;int rid;

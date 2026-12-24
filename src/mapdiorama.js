@@ -13,8 +13,10 @@ import { PIN_R, hashFold, trailWalks } from './mapdata.js';
 import { fitLabel } from './mapplan.js';
 import { inkTint, mapInk, skyFor } from './terrain.js';
 import { skyBody, skyStateOf } from './scene.js';
-import { mapGroundChoice, mapGroundSize, mapMode, settings, skyBodiesOn } from './settings.js';
+import { mapGroundChoice, mapMode, settings, skyBodiesOn } from './settings.js';
 import { terrainStore } from './st.js';
+import { weatherGroups } from './terrainweather.js';
+import { dioramaExtent, storyBounds } from './mapstage.js';
 import {
     ANG_DEFAULT,
     EDGE_NORMALS,
@@ -32,7 +34,6 @@ import {
     fitCamera,
     flatMatrix,
     flattenWorld,
-    groundTileFor,
     horizonY,
     order as dioOrder,
     project as dioProject,
@@ -81,30 +82,15 @@ export function createDiorama(host) {
     let dioPointers = new Map();
     let dioGesture = null;
     let dioDims = null;
-    let dioTilesBase = null;
+    let dioTerrainSig = '';
+    let dioInteractAt = 0;
+    let dioSettleTimer = 0;
+    let dioMotionRaf = 0;
+    let dioMotionLast = 0;
 
-const DIO_TILE_EXT = { wind: '.jpeg' };   // the 1024px ground textures ship as JPG, except wind
-const DIO_TILE_FALLBACK = {
-    sunny: '#6b7448',
-    rain: '#4a5a60',
-    storm: '#333b46',
-    snow: '#cdd4de',
-    fog: '#8c9494',
-    overcast: '#6b7274',
-    wind: '#7c806b',
-    hot: '#a08053',
-    scorching: '#b88a53',
-    freezing: '#a8b8c4',
-    frigid: '#d0d9e2',
-};
 const DIO_WALL_RGB = { cool: [44, 57, 60], stone: [53, 51, 46], warm: [58, 48, 41] };
 const DIO_EDGE_NAMES = ['N', 'E', 'S', 'W'];
 const DIO_EMPTY_WALLS = { N: '', E: '', S: '', W: '' };
-
-function dioTileUrl(kind) {
-    if (!dioTilesBase) dioTilesBase = new URL('../assets/diorama/tiles/', import.meta.url).href;
-    return `${dioTilesBase}${kind}${DIO_TILE_EXT[kind] || '.jpg'}`;
-}
 
 const dioId = value => String(value ?? '').replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -185,6 +171,11 @@ function dioReset() {
     dioPointers.clear();
     dioGesture = null;
     dioWall.clear();
+    dioTerrainSig = '';
+    dioInteractAt = 0;
+    if (dioSettleTimer) clearTimeout(dioSettleTimer);
+    dioSettleTimer = 0;
+    dioCancelMotion();
     host.resetDialDrag();
 }
 
@@ -249,6 +240,7 @@ function dioGlideTo(target = {}, ms = 420) {
         cam.s = from.s * (to.s / from.s) ** e;
         cam.placed = true;
         clampFocus(cam, host.viewBounds(), prev);
+        dioMarkInteracting();
         syncDioValues();
         dioFrame();
         if (k < 1) dioGlideRaf = requestAnimationFrame(step);
@@ -280,6 +272,7 @@ function dioTurnBy(delta) {
         const k = Math.min(1, (now - t0) / ms);
         const e = 1 - (1 - k) ** 3;
         cam.ang = (((from + delta * e) % 360) + 360) % 360;
+        dioMarkInteracting();
         syncDioValues();
         dioFrame();
         if (k < 1) dioTurnRaf = requestAnimationFrame(step);
@@ -290,19 +283,9 @@ function dioTurnBy(delta) {
 
 /* ---------- ground, sky, scene assembly ---------- */
 
-/** The latest observation's weatherTag; missing reads as clear/sunny. */
-function dioWeatherTag() {
-    const observations = host.atlas()?.observations || [];
-    return observations[observations.length - 1]?.weatherTag || '';
-}
-
-/** What Auto would pick from the scene's weatherTag (independent of a manual pick). */
-function dioAutoGroundKind() {
-    return groundTileFor(dioWeatherTag(), 'auto');
-}
-
-function dioGroundKind() {
-    return groundTileFor(dioWeatherTag(), mapGroundChoice());
+function dioTerrainActive() {
+    const terr = host.terrain ? host.terrain() : null;
+    return !!(terr && terr.ready && !terr.failed);
 }
 
 function dioMakeSceneKey(w, h) {
@@ -320,8 +303,7 @@ function dioMakeSceneKey(w, h) {
         host.layoutPlans() ? 1 : 0,
         host.layoutLots() || '',
         `${w}x${h}`,
-        dioGroundKind(),
-        mapGroundSize(),
+        dioTerrainActive() ? 1 : 0,
         skyOn,
         bodies,
         host.trails() ? 1 : 0,
@@ -344,7 +326,11 @@ function dioSkyState() {
     if (skyOn && skyBodiesOn() && hasClock) {
         body = skyBody({ hour, sky: skyStateOf(obs) || 'clear', date: obs?.date || '' });
     }
-    return { obs, skyOn, hour, hasClock, sf, tint, night, warm, palette, body };
+    const regions = Object.values(terrainStore()?.regions || {});
+    const rugged = regions.length
+        ? regions.reduce((sum, region) => sum + (Number(region?.rugged) || 0), 0) / regions.length
+        : 0.55;
+    return { obs, skyOn, hour, hasClock, sf, tint, night, warm, palette, body, rugged };
 }
 
 /**
@@ -379,6 +365,8 @@ function dioBuildScene(w, h, key) {
     const flat = flattenWorld(host.layout());
     const sky = dioSkyState();
     const rec = terrainStore() || {};
+    const terrainOn = dioTerrainActive();
+    const extent = dioramaExtent(storyBounds(host.layout()));
     const nowItem = host.derived() && host.derived().nowId ? host.layout().anchor(host.derived().nowId) : null;
     const nowKey = nowItem && nowItem.n ? nowItem.n.key : '';
 
@@ -517,8 +505,9 @@ function dioBuildScene(w, h, key) {
         legs,
         nowKey,
         sky,
-        groundKind: dioGroundKind(),
-        groundSize: mapGroundSize(),
+        terrainOn,
+        extent,
+        walks,
         roomByKey: new Map(rooms.map(r => [r.key, r])),
         pinByKey: new Map(pins.map(p => [p.key, p])),
         refs: null,
@@ -529,11 +518,7 @@ function dioBuildScene(w, h, key) {
 }
 
 function dioDefsMarkup(scene) {
-    const ts = scene.groundSize;
-    const kind = scene.groundKind;
-    const tileUrl = dioTileUrl(kind);
-    const fallback = DIO_TILE_FALLBACK[kind] || DIO_TILE_FALLBACK.sunny;
-    return `${lotTiles()}<pattern id="dio-gnd" width="${ts}" height="${ts}" patternUnits="userSpaceOnUse"><rect width="${ts}" height="${ts}" fill="${fallback}"/><image href="${esc(tileUrl)}" width="${ts}" height="${ts}" preserveAspectRatio="none"/></pattern><clipPath id="dio-gclip"><rect id="dio-gclip-rect" x="0" y="0" width="${scene.w}" height="${scene.h}"/></clipPath>`;
+    return `${lotTiles()}<clipPath id="dio-gclip"><rect id="dio-gclip-rect" x="0" y="0" width="${scene.w}" height="${scene.h}"/></clipPath>`;
 }
 
 function dioFlatMarkup(scene) {
@@ -605,11 +590,19 @@ function dioFlatMarkup(scene) {
     let freeRings = '';
     for (const p of scene.pins) if (!p.lotId) freeRings += `<circle class="dio-pinring" cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(p.r + 9)}"/>`;
 
-    return `<rect id="dio-ground" class="dio-ground" x="0" y="0" width="10" height="10" fill="url(#dio-gnd)"/>
+    const hor = scene.sky.palette?.hor || [188, 220, 240];
+    const fallback = `rgb(${hor.map((v, i) => Math.round(v * 0.25 + [30, 45, 40][i] * 0.75)).join(',')})`;
+    const ground = scene.terrainOn
+        ? ''
+        : `<rect class="dio-ground-fallback" x="-8000" y="-8000" width="16000" height="16000" fill="${fallback}"/>`;
+    const tintRect = scene.terrainOn
+        ? ''
+        : `<rect class="dio-tint" x="0" y="0" width="10" height="10" fill="${tintColor}" style="mix-blend-mode:multiply"/>`;
+    return `${ground}
 <g class="dio-terrs">${terrRings.join('')}${terrBlobs.join('')}</g>
 <g class="dio-trails">${trailEls.join('')}</g>
 <g class="dio-under">${underGroups.join('')}${freeRings}</g>
-<rect class="dio-tint" x="0" y="0" width="10" height="10" fill="${tintColor}" style="mix-blend-mode:multiply"/>
+${tintRect}
 <g class="dio-night">${nightGroups.join('')}</g>`;
 }
 
@@ -647,18 +640,25 @@ function dioCollectRefs(scene, root) {
 
 /* ---------- the per-frame sky, stack, labels and tags ---------- */
 
-function dioSkySvg(cam, sky, hy0, w, h, ang) {
+function dioSkySvg(cam, sky, hy0, w, h, ang, terrainOn = false) {
     const pal = sky.palette;
     const zen = cssRgb(pal.zen);
     const hor = cssRgb(pal.hor);
     const night = sky.night || 0;
     const hy = Math.max(1, hy0);
     let o = `<defs><linearGradient id="dio-skg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${f1(hy)}"><stop offset="0" stop-color="${zen}"/><stop offset="1" stop-color="${hor}"/></linearGradient><linearGradient id="dio-fogv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${hor}" stop-opacity=".97"/><stop offset=".5" stop-color="${hor}" stop-opacity=".55"/><stop offset="1" stop-color="${hor}" stop-opacity="0"/></linearGradient><radialGradient id="dio-sunk"><stop offset="0" stop-color="#fff2c0" stop-opacity=".9"/><stop offset=".25" stop-color="#ffd98a" stop-opacity=".45"/><stop offset="1" stop-color="#ffd98a" stop-opacity="0"/></radialGradient><radialGradient id="dio-moonk"><stop offset="0" stop-color="#cfdcff" stop-opacity=".5"/><stop offset="1" stop-color="#cfdcff" stop-opacity="0"/></radialGradient></defs>`;
-    o += `<rect width="${f1(w)}" height="${f1(h)}" fill="${hor}"/>`;
+    if (terrainOn) {
+        /* the shader owns the land below the horizon; the sky only covers
+           its own half so the canvas shows through beneath */
+        const baseH = Math.max(0, Math.min(h, hy0 + 2));
+        if (baseH > 0) o += `<rect width="${f1(w)}" height="${f1(baseH)}" fill="${hor}"/>`;
+    } else {
+        o += `<rect width="${f1(w)}" height="${f1(h)}" fill="${hor}"/>`;
+    }
     if (hy > 8) {
         o += `<rect width="${f1(w)}" height="${f1(Math.min(h, hy))}" fill="url(#dio-skg)"/>`;
-        // The mock's own seeded stars and watcher's mountain ridge (same keys,
-        // same dice): stars and a ridge that scrolls with the angle.
+        // The mock's own seeded stars and the layered ridges: three depths,
+        // each with its own scroll rate, frequency and faded haze colour.
         if (night > 0.04) {
             for (let i = 0; i < 110; i += 1) {
                 const x = dioRnd('st', 'x', i, 0) * w;
@@ -670,16 +670,28 @@ function dioSkySvg(cam, sky, hy0, w, h, ang) {
                 }
             }
         }
-        const rc = pal.hor.map(v => Math.round(v * (0.55 + 0.25 * (1 - night))));
-        let pts = `0,${f1(hy + 2)}`;
-        for (let x = 0; x <= w + 30; x += 30) {
-            const shifted = x + (ang || 0) * 14;
-            const n = dioRnd('ridge', 'a', Math.floor(shifted / 30), 0);
-            const m = dioRnd('ridge', 'b', Math.floor(shifted / 90), 0);
-            pts += ` ${x},${(hy - 4 - (10 + 22 * m) * (0.4 + 0.6 * n)).toFixed(1)}`;
+        const rugged = Number.isFinite(sky.rugged) ? sky.rugged : 0.55;
+        const ampScale = 0.55 + 0.75 * rugged;
+        const layers = [
+            { name: 'far', step: 30, cell: 110, parallax: 5, amp: 9, shade: 0.74 + 0.18 * (1 - night) },
+            { name: 'mid', step: 26, cell: 70, parallax: 10, amp: 15, shade: 0.56 + 0.22 * (1 - night) },
+            { name: 'near', step: 22, cell: 44, parallax: 16, amp: 23, shade: 0.40 + 0.24 * (1 - night) },
+        ];
+        for (const layer of layers) {
+            const col = cssRgb(pal.hor.map(v => Math.max(0, Math.min(255, Math.round(v * layer.shade)))));
+            const amp = layer.amp * ampScale;
+            const shiftAng = (ang || 0) * layer.parallax;
+            let pts = `-10,${f1(hy + 5)}`;
+            for (let x = -10; x <= w + 30; x += layer.step) {
+                const shifted = x + shiftAng;
+                const n = dioRnd('ridge', layer.name, 'a', Math.floor(shifted / layer.cell), 0);
+                const m = dioRnd('ridge', layer.name, 'b', Math.floor(shifted / (layer.cell * 2.7)), 0);
+                const hgt = amp * (0.3 + 0.7 * m) * (0.45 + 0.55 * n);
+                pts += ` ${x.toFixed(1)},${(hy + 3 - hgt).toFixed(1)}`;
+            }
+            pts += ` ${f1(w + 12)},${f1(hy + 5)}`;
+            o += `<polygon points="${pts}" fill="${col}"/>`;
         }
-        pts += ` ${w},${hy + 2}`;
-        o += `<polygon points="${pts}" fill="${cssRgb(rc)}"/>`;
     }
     const bd = sky.body;
     if (bd && hy > 70) {
@@ -822,6 +834,139 @@ function dioFlaggedKeys() {
     return flagged;
 }
 
+/* ---------- terrain on the Diorama ---------- */
+
+function dioCancelMotion() {
+    if (dioMotionRaf) cancelAnimationFrame(dioMotionRaf);
+    dioMotionRaf = 0;
+    dioMotionLast = 0;
+}
+
+function dioMarkInteracting() {
+    dioInteractAt = performance.now();
+    if (dioSettleTimer) clearTimeout(dioSettleTimer);
+    dioSettleTimer = setTimeout(() => {
+        dioSettleTimer = 0;
+        if (dioramaActive() && host.win() && !host.win().hidden) dioRequestFrame();
+    }, 160);
+}
+
+function dioStatusMessage(message) {
+    const status = host.els().terrainStatus;
+    if (!status) return;
+    const dot = status.querySelector('.mz-map-terrain-dot');
+    if (dot) dot.hidden = true;
+    const label = status.lastElementChild;
+    if (label) label.textContent = message;
+    status.hidden = false;
+}
+
+function dioEnsureMotion() {
+    const terr = host.terrain ? host.terrain() : null;
+    const want = dioramaActive()
+        && !!host.win() && !host.win().hidden
+        && !!dioScene && !!dioScene.terrainOn
+        && !!terr && terr.ready && !terr.failed
+        && !!settings().mapTerrainAnim && !settings().reducedMotion;
+    if (!want) {
+        dioCancelMotion();
+        return;
+    }
+    if (dioMotionRaf) return;
+    const step = now => {
+        dioMotionRaf = 0;
+        if (!dioramaActive() || !host.win() || host.win().hidden || !dioScene || !dioScene.terrainOn) return;
+        if (!settings().mapTerrainAnim || settings().reducedMotion) return;
+        if (now - dioMotionLast >= 32) {
+            dioMotionLast = now;
+            const cam = cameraAt(ensureDioCam(), dioScene.w, dioScene.h);
+            dioDrawTerrain(dioScene, cam);
+        }
+        dioMotionRaf = requestAnimationFrame(step);
+    };
+    dioMotionLast = 0;
+    dioMotionRaf = requestAnimationFrame(step);
+}
+
+function dioDrawTerrain(scene, cam) {
+    const terr = host.terrain ? host.terrain() : null;
+    const canvas = host.terrainCanvas ? host.terrainCanvas() : null;
+    const stage = host.els().stage;
+    if (host.terrainFailed && host.terrainFailed()) {
+        if (canvas) canvas.hidden = true;
+        dioStatusMessage('This map needs WebGL2 for its land. The chart still works.');
+        return false;
+    }
+    if (!scene.terrainOn || !terr || !terr.ready || terr.failed) {
+        if (canvas) canvas.hidden = true;
+        return false;
+    }
+    const story = storyBounds(host.layout());
+    const extent = dioramaExtent(story);
+    const rec = terrainStore() || {};
+    let recKey = '';
+    try { recKey = JSON.stringify(rec); } catch { recKey = ''; }
+    const baseKey = `${host.lastSignature() || ''}|${host.layoutDepth() ?? ''}|${host.layoutPlans() ? 1 : 0}|${host.layoutLots() || ''}`;
+    const sig = `dio|${baseKey}|${extent}|${recKey}`;
+    if (dioTerrainSig !== sig) {
+        dioTerrainSig = sig;
+        const record = host.terrainRecordForDraw ? host.terrainRecordForDraw(`${baseKey}|diorama`) : rec;
+        terr.updateScene({
+            layout: host.layout(),
+            atlas: host.atlas(),
+            derived: host.derived(),
+            walks: scene.walks || null,
+            record,
+            key: baseKey,
+            mode: 'diorama',
+            extent,
+        });
+    }
+    const width = stage.clientWidth || scene.w;
+    const height = stage.clientHeight || scene.h;
+    const hy = horizonY(cam);
+    const gb = visibleGroundRect(cam, hy);
+    const skyOn = settings().mapTerrainSky !== false;
+    const animate = !!settings().mapTerrainAnim && !settings().reducedMotion;
+    const interact = performance.now() - dioInteractAt < 140;
+    const haze = (scene.sky.palette?.hor || [188, 220, 240]).map(v => v / 255);
+    const weather = weatherGroups(scene.sky.obs, {
+        override: mapGroundChoice(),
+        enabled: settings().mapTerrainWeather !== false,
+    });
+    const mist = Number(weather.mist) || 0;
+    const hazeL = Math.max(40, height * (0.16 + 0.34 * mist));
+    const hazeA = Math.min(1, 0.95 + 0.05 * mist);
+    const drew = terr.draw({
+        width,
+        height,
+        dpr: window.devicePixelRatio || 1,
+        interact,
+        time: animate ? host.terrainClock() : 0,
+        fog: !!settings().mapTerrainFog,
+        sky: skyOn ? scene.sky.sf : null,
+        acc: mapInk(terrainStore() || {}),
+        weather,
+        iso: {
+            cam,
+            horizon: hy,
+            haze,
+            hazeL,
+            hazeA,
+            cull: { x0: gb.x, x1: gb.x + gb.w, y0: gb.y, y1: gb.y + gb.h },
+        },
+    });
+    if (drew) {
+        if (canvas) {
+            canvas.hidden = false;
+            canvas.dataset.draws = String((Number(canvas.dataset.draws) || 0) + 1);
+        }
+        const status = host.els().terrainStatus;
+        if (status) status.hidden = true;
+    }
+    return !!drew;
+}
+
 /** One frame: sky, flat-layer transform/cull, the stand-up stack and the marks. */
 function dioFrame() {
     if (!dioScene || !host.win() || host.win().hidden || !host.atlas() || !dioramaActive()) return;
@@ -834,7 +979,7 @@ function dioFrame() {
     const h = scene.h;
     const camState = ensureDioCam();
     if (!camState.placed) {
-        const f = fitCamera(host.viewBounds(), camState, w, h);
+        const f = fitCamera(storyBounds(host.layout()), camState, w, h);
         camState.s = f.s;
         camState.fx = f.fx;
         camState.fy = f.fy;
@@ -852,7 +997,7 @@ function dioFrame() {
 
     // 1. sky + horizon
     const hy0 = horizonY(cam);
-    paint(refs.sky, dioSkySvg(cam, scene.sky, hy0, w, h, camState.ang));
+    paint(refs.sky, dioSkySvg(cam, scene.sky, hy0, w, h, camState.ang, scene.terrainOn));
 
     // 2. flat layer: one transform, visible ground bounds, ground clip
     refs.flat.setAttribute('transform', flatMatrix(cam));
@@ -874,12 +1019,13 @@ function dioFrame() {
         refs.groundClip.setAttribute('y', f1(hy0));
         refs.groundClip.setAttribute('height', f1(h - hy0 + 200));
     }
-    // the mock's horizon fog: drawn over the flat layer's seam, under the stack
+    // fallback-only horizon fog: the shader owns the haze when terrain is on
     if (refs.haze) {
-        paint(refs.haze, hy0 > -150
+        paint(refs.haze, !scene.terrainOn && hy0 > -150
             ? `<rect x="0" y="${f1(hy0)}" width="${f1(w)}" height="150" fill="url(#dio-fogv)"/>`
             : '');
     }
+    dioDrawTerrain(scene, cam);
 
     // 3. culling: a lot draws when its projected box (with walls) touches the screen
     const lotVis = new Map();
@@ -1087,6 +1233,7 @@ function dioFrame() {
     // 9. compass, slider readouts, and keep animating while walls settle
     syncDioValues();
     if (ctx.animating) dioRequestFrame();
+    dioEnsureMotion();
     if (PERF_DEBUG && perfNow() - t0 > 24) perfLog('diorama.frame', perfNow() - t0, `(rooms=${scene.rooms.length} pins=${scene.pins.length})`);
 }
 
@@ -1115,6 +1262,7 @@ function dioPanBy(dx, dy) {
     cam.fy += b[1] - a[1];
     cam.placed = true;
     clampFocus(cam, host.viewBounds(), prev);
+    dioMarkInteracting();
 }
 
 function dioZoomAt(cx, cy, factor) {
@@ -1133,6 +1281,7 @@ function dioZoomAt(cx, cy, factor) {
     cam.fy += g[1] - h[1];
     cam.placed = true;
     clampFocus(cam, host.viewBounds(), prev);
+    dioMarkInteracting();
 }
 
 /** What is under a screen point: a pin (upright disc or its shadow), a room floor, or a territory. */
@@ -1253,6 +1402,7 @@ function dioPinchMove() {
     g.prevDist = dist;
     g.prevAngle = angDeg;
     g.prevMid = mid;
+    dioMarkInteracting();
     syncDioValues();
     dioRequestFrame();
 }
@@ -1328,6 +1478,7 @@ function onDioPointerMove(event) {
     } else {
         dioPanBy(dx, dy);
     }
+    dioMarkInteracting();
     syncDioValues();
     dioRequestFrame();
 }
@@ -1369,6 +1520,7 @@ function onDioWheel(event) {
     const pt = dioEventPoint(event);
     const factor = Math.exp(-event.deltaY * 0.0012);
     dioZoomAt(pt.x, pt.y, factor);
+    dioMarkInteracting();
     syncDioValues();
     dioRequestFrame();
 }
@@ -1392,13 +1544,14 @@ function bindDioramaChart(root) {
 /** drawChart's diorama arm: static scene once, then a camera frame. */
 function drawDioramaChart() {
     if (host.win().hidden || !host.atlas() || !host.layout()) return;
+    if (host.ensureTerrain) host.ensureTerrain();
     const t0 = perfNow();
     const dims = dioStageSize();
     const width = host.els().stage.clientWidth || dims.w;
     const height = host.els().stage.clientHeight || dims.h;
     const cam = ensureDioCam();
     if (!host.view().placed || !cam.placed) {
-        const f = fitCamera(host.viewBounds(), cam, width, height);
+        const f = fitCamera(storyBounds(host.layout()), cam, width, height);
         cam.s = f.s;
         cam.fx = f.fx;
         cam.fy = f.fy;
@@ -1438,8 +1591,12 @@ function drawDioramaChart() {
         cancelWork() {
             if (dioRaf) cancelAnimationFrame(dioRaf);
             dioRaf = 0;
+            if (dioSettleTimer) clearTimeout(dioSettleTimer);
+            dioSettleTimer = 0;
+            dioCancelMotion();
             dioCancelAnim();
         },
+        invalidateTerrain() { dioTerrainSig = ''; },
         syncValues: syncDioValues,
         glideTo: dioGlideTo,
         turnBy: dioTurnBy,
@@ -1461,16 +1618,15 @@ function drawDioramaChart() {
         fit() {
             const cam = ensureDioCam();
             const dims = dioStageSize();
-            dioGlideTo(fitCamera(host.viewBounds(), cam, dims.w, dims.h));
+            dioGlideTo(fitCamera(storyBounds(host.layout()), cam, dims.w, dims.h));
         },
         setTilt(value) {
             const cam = ensureDioCam();
             dioCancelAnim();
             cam.elev = clampNum(value, TILT_MIN, TILT_MAX);
+            dioMarkInteracting();
             dioRequestFrame();
         },
-        autoGroundKind: dioAutoGroundKind,
-        tileUrl: dioTileUrl,
         drawChart: drawDioramaChart,
     };
 }

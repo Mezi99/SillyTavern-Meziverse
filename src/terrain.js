@@ -27,6 +27,7 @@
  */
 
 import { hashFold, trailWalks, walkSegments } from './mapdata.js';
+import { dioramaRegionRadius } from './mapstage.js';
 import { bakeBox, bakeResolution, growBox, heightSignature, stripRects } from './terrainbake.js';
 import { TERRAIN_BAKE_FS, TERRAIN_LIGHT_FS, TERRAIN_LIVE_FS, TERRAIN_VS } from './terrainshaders.js';
 
@@ -1151,17 +1152,19 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         const rc = new Float32Array(24 * 9);
         const regionRatios = [];
         const bakeRoots = [];
+        const dioramaMode = mode === 'diorama';
         roots.forEach((root, i) => {
             const fold = root.n.fold;
             const region = (record && record.regions && record.regions[fold])
                 || { ...ratiosFromText([], fold), colors: paletteFromSamples([], fold) };
             const rand = randomFrom(hashFold(fold));
-            reg.set([root.ax, root.ay, root.r, 0], i * 4);
+            const radius = dioramaMode ? dioramaRegionRadius(root.r, region.water, extent) : root.r;
+            reg.set([root.ax, root.ay, radius, 0], i * 4);
             regB.set([rand() * 6, rand() * 6, rand() * 6, 0.32], i * 4);
             regP.set([region.rugged, region.forest, region.water, 0], i * 4);
             (region.colors || []).slice(0, 3).forEach((color, k) => rc.set(hexToRgb(color), i * 9 + k * 3));
             regionRatios.push({ rugged: region.rugged, water: region.water });
-            bakeRoots.push({ ax: root.ax, ay: root.ay, r: root.r });
+            bakeRoots.push({ ax: root.ax, ay: root.ay, r: radius });
         });
         const towns = townSources(layout, atlas, derived);
         const rec = record || {};
@@ -1206,7 +1209,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
 
     function draw({
         width, height, dpr = 1, tx = 0, ty = 0, s = 1, interact = false,
-        time = 0, sky = null, fog = false, acc = '#77c2aa',
+        time = 0, sky = null, fog = false, acc = '#77c2aa', iso = null, weather = null,
     }) {
         if (disposed || !ready || !scene || !lightUnit) return false;
         if (pipeline !== 'live') {
@@ -1232,18 +1235,54 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         const unit = lightUnit;
         bindUnit(unit);
         const U = unit.U;
+        const isIso = !!(iso && iso.cam);
         const sx = Math.max(0.01, s);
+        const zoom = isIso ? Math.max(0.01, Number(iso.cam.s) || 0.01) : sx;
         gl.uniform2f(U.uRes, w, h);
-        gl.uniform2f(U.uCenter, (width / 2 - tx) / sx, (height / 2 - ty) / sx);
-        gl.uniform1f(U.uScale, s * (w / Math.max(1, width)));
-        gl.uniform1f(U.uZ, s);
         gl.uniform1f(U.uTime, time);
-        gl.uniform1f(U.uOct, Math.min(q.oct, Math.max(3, Math.round(3 + Math.log2(Math.max(0.5, s)) * 1.5 + (q.oct - 4) / 2))));
+        gl.uniform1f(U.uOct, Math.min(q.oct, Math.max(3, Math.round(3 + Math.log2(Math.max(0.5, zoom)) * 1.5 + (q.oct - 4) / 2))));
         gl.uniform1f(U.uFog, fog ? 1 : 0);
         gl.uniform1f(U.uNight, skyNow.night || 0);
         gl.uniform3fv(U.uTint, skyNow.tint);
         gl.uniform3fv(U.uSun, skyNow.sun);
         gl.uniform3fv(U.uAcc, hexToRgb(acc));
+        const wx = weather || {};
+        gl.uniform1f(U.uWet, Number(wx.wet) || 0);
+        gl.uniform1f(U.uSnow, Number(wx.snow) || 0);
+        gl.uniform1f(U.uDry, Number(wx.dry) || 0);
+        gl.uniform1f(U.uIce, Number(wx.ice) || 0);
+        gl.uniform1f(U.uMist, Number(wx.mist) || 0);
+        gl.uniform1f(U.uCloud, Number(wx.cloud) || 0);
+        gl.uniform1f(U.uWind, Number(wx.wind) || 0);
+        if (isIso) {
+            const cam = iso.cam;
+            const cs = Math.max(0.0001, cam.s);
+            const sy = Math.max(0.05, cam.sy);
+            gl.uniformMatrix2fv(U.uM, false, new Float32Array([
+                cam.ca / cs, -cam.sa / cs,
+                cam.sa / (cs * sy), cam.ca / (cs * sy),
+            ]));
+            gl.uniform2f(U.uCenter, cam.fx, cam.fy);
+            gl.uniform1f(U.uMode, 1);
+            gl.uniform1f(U.uCss, 1 / Math.max(1e-6, k));
+            gl.uniform1f(U.uScale, cam.s * (w / Math.max(1, width)));
+            gl.uniform1f(U.uZ, cam.s);
+            gl.uniform1f(U.uHy, Math.max(0, Number(iso.horizon) || 0));
+            gl.uniform1f(U.uHzL, Math.max(40, Number.isFinite(iso.hazeL) ? iso.hazeL : height * 0.16));
+            gl.uniform1f(U.uHzA, Number.isFinite(iso.hazeA) ? iso.hazeA : 0.95);
+            const haze = Array.isArray(iso.haze) && iso.haze.length === 3 ? iso.haze : [0.62, 0.68, 0.70];
+            gl.uniform3f(U.uHaze, haze[0], haze[1], haze[2]);
+        } else {
+            gl.uniform2f(U.uCenter, (width / 2 - tx) / sx, (height / 2 - ty) / sx);
+            gl.uniform1f(U.uMode, 0);
+            gl.uniform1f(U.uCss, 1);
+            gl.uniform1f(U.uScale, s * (w / Math.max(1, width)));
+            gl.uniform1f(U.uZ, s);
+            gl.uniform1f(U.uHy, 0);
+            gl.uniform1f(U.uHzL, 1);
+            gl.uniform1f(U.uHzA, 0);
+            gl.uniform3f(U.uHaze, 0.62, 0.68, 0.70);
+        }
         setSceneUniforms(unit);
         if (pipeline !== 'live' && current) {
             gl.activeTexture(gl.TEXTURE0);
@@ -1251,15 +1290,35 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             gl.uniform1i(U.uBake, 0);
             gl.uniform4fv(U.uBox, new Float32Array(boxArr(current.box)));
             gl.uniform1f(U.uN, current.n);
-            gl.uniform3f(U.uEdgeColor, 0.62, 0.68, 0.70);
+            const edge = isIso && Array.isArray(iso.haze) ? iso.haze : [0.62, 0.68, 0.70];
+            gl.uniform3f(U.uEdgeColor, edge[0], edge[1], edge[2]);
             gl.uniform1f(U.uEdgeFade, current.edgeFade ? 1 : 0);
         }
-        const cx = (width / 2 - tx) / sx;
-        const cy = (height / 2 - ty) / sx;
-        const x0 = cx - width / 2 / sx - 120;
-        const x1 = cx + width / 2 / sx + 120;
-        const y0 = cy - height / 2 / sx - 120;
-        const y1 = cy + height / 2 / sx + 120;
+        let x0;
+        let x1;
+        let y0;
+        let y1;
+        if (isIso) {
+            const c = iso.cull;
+            if (c && [c.x0, c.x1, c.y0, c.y1].every(Number.isFinite)) {
+                x0 = c.x0 - 120;
+                x1 = c.x1 + 120;
+                y0 = c.y0 - 120;
+                y1 = c.y1 + 120;
+            } else {
+                x0 = iso.cam.fx - 1e5;
+                x1 = iso.cam.fx + 1e5;
+                y0 = iso.cam.fy - 1e5;
+                y1 = iso.cam.fy + 1e5;
+            }
+        } else {
+            const cx = (width / 2 - tx) / sx;
+            const cy = (height / 2 - ty) / sx;
+            x0 = cx - width / 2 / sx - 120;
+            x1 = cx + width / 2 / sx + 120;
+            y0 = cy - height / 2 / sx - 120;
+            y1 = cy + height / 2 / sx + 120;
+        }
         const pinCap = qIndex >= 2 ? 48 : qIndex === 1 ? 36 : 24;
         const terCap = qIndex >= 2 ? 20 : qIndex === 1 ? 14 : 10;
         fillSceneBuffers(U, { x0, x1, y0, y1 }, { pin: pinCap, ter: terCap, land: 48, leg: MAX_LEG });

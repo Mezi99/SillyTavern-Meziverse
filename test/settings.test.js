@@ -11,7 +11,7 @@ import {
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
 } from '../src/prompts.js';
-import { addMapDioHint, castFramedOn, castVisibleOn, dialogueFaceMode, mapDioHintsSeen, mapGroundChoice, mapGroundSize, mapMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
+import { addMapDioHint, castFramedOn, castVisibleOn, dialogueFaceMode, mapDioHintsSeen, mapGroundChoice, mapMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
 import { DEFAULT_PORTRAIT_FRAME } from '../src/prompts.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
@@ -197,16 +197,14 @@ test('LAB-DIORAMA: the diorama look and ground defaults are tame', () => {
         assert.equal(settings().mapDioWalls, 'cutaway');
         assert.equal(settings().mapDioWallpaper, true);
         assert.equal(settings().mapDioTags, true);
+        assert.equal(settings().mapTerrainWeather, true);
         assert.equal(mapGroundChoice(), 'auto');
-        assert.equal(mapGroundSize(), 256);
     });
     withStore({ mapGround: 'rain', mapGroundSize: 384 }, () => {
         assert.equal(mapGroundChoice(), 'rain');
-        assert.equal(mapGroundSize(), 384);
     });
     withStore({ mapGround: 'sand', mapGroundSize: 999 }, () => {
         assert.equal(mapGroundChoice(), 'auto', 'an old ground name is rejected');
-        assert.equal(mapGroundSize(), 256, 'an unknown size reads as 256');
     });
     withStore({ mapGround: 'custom' }, () => {
         assert.equal(mapGroundChoice(), 'auto', 'an unknown ground reads as Auto');
