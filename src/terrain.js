@@ -8,7 +8,7 @@
  * answers the pure questions the renderer asks (what the sky is doing at
  * this hour and where the story has earned the fog to part).
  *
- * The GL half (shader source, the controller) joins in the next step. It
+ * The GL half (shader sources in terrainshaders.js, the controller below)
  * consumes exactly what is defined here and adds nothing to it.
  *
  * The record - `chatMetadata.meziverse.terrain` - is deliberately plain
@@ -27,6 +27,16 @@
  */
 
 import { hashFold, trailWalks, walkSegments } from './mapdata.js';
+import { bakeBox, bakeResolution, growBox, heightSignature, stripRects } from './terrainbake.js';
+import { TERRAIN_BAKE_FS, TERRAIN_LIGHT_FS, TERRAIN_LIVE_FS, TERRAIN_VS } from './terrainshaders.js';
+
+const PERF_DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mzmapperf');
+const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+const perfLog = (label, ms, extra = '') => {
+    if (!PERF_DEBUG) return;
+    const tail = extra ? ` ${extra}` : '';
+    console.debug(`[Meziverse map][perf] ${label}: ${ms.toFixed(1)}ms${tail}`);
+};
 
 /* ---------- numbers ---------- */
 
@@ -440,19 +450,20 @@ export function roadCurves(layout, atlas, derived, walks = null) {
 }
 
 /* ---------- fog of war: what the story has earned ----------
- * The fog is analytic now - the shader's pin loop breathes the clearings
- * (see TERRAIN_FS). What remains here is the towns' source selection. */
+ * The fog is analytic now - the light shader's pin loop breathes the
+ * clearings. What remains here is the towns' source selection. */
 
 /* ---------- the renderer ----------
  *
- * One fullscreen triangle, one fragment shader: the terrain IS the map's
- * own layout seen as land. The territory blobs become the landmasses
- * (regionField reproduces the exact seeded outlines the SVG draws), the
- * journey legs become roads and clearings in the fog. Everything the story
- * knows about itself is analytic: towns (townField), roads (roadField) and
- * the fog's clearings are evaluated per pixel from small uniform arrays -
- * the mockup's model, so every edge stays crisp at any zoom and no loop
- * grows with the story beyond a fixed cap (view-culled every frame).
+ * One fullscreen triangle. The bake pass evaluates the world height, towns,
+ * road distance and region id once per texel into a float texture; the light
+ * pass reads those fields every frame and shades the land. A device without
+ * float render targets falls back to the live-field shader. The terrain IS
+ * the map's own layout seen as land: the territory blobs become the
+ * landmasses (regionField reproduces the exact seeded outlines the SVG draws),
+ * the journey legs become roads and clearings in the fog. Everything the
+ * story knows about itself is analytic: towns (townField), roads (roadDist)
+ * and fog clearings (the light pass pin loop).
  *
  * Adapted from the mockup's shader (MapPlanA) and Abyssal Garden's look
  * techniques - caustics, hillshading, the adaptive pixel budget. Ink is
@@ -474,193 +485,6 @@ const randomFrom = seed => {
         return s / 4294967296;
     };
 };
-
-const TERRAIN_VS = `#version 300 es
-in vec2 a;void main(){gl_Position=vec4(a,0.,1.);}`;
-
-const TERRAIN_FS = `#version 300 es
-precision highp float;
-#define MAXR 24
-#define MAXP 48
-#define MAXT 20
-#define MAXL 64
-#define SIG 28.
-out vec4 fragColor;
-uniform vec2 uRes,uCenter,uSeedV;
-uniform float uZ,uScale,uTime,uOct,uFog,uNight;
-uniform vec3 uAcc,uSea,uShallow,uTownC,uTint,uSun;
-uniform int uNR;
-uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
-uniform vec3 uRC[MAXR*3];
-uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
-uniform int uNP,uNT,uNLand,uNL;
-uniform float uRelief,uWater,uForest,uTowns;
-
-float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p,float oct){float a=.5,s=0.,n=0.;for(int i=0;i<8;i++){if(float(i)>=oct)break;s+=a*vn(p);n+=a;p=p*2.03+vec2(17.1,31.7);a*=.5;}return s/n;}
-float ss(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3.-2.*t);}
-
-/* the same radial blob the SVG draws, as a field: positive inside */
-void regionField(vec2 p,out float S,out int rid){
-  float best=-1e4;int bi=0;
-  for(int i=0;i<MAXR;i++){if(i>=uNR)break;
-    vec4 r=uReg[i],b=uRegB[i];vec2 q=p-r.xy;q.y/=.9;
-    float t=atan(q.y,q.x);
-    float k=1.+b.w*(sin(2.*t+b.x)*.42+sin(3.*t+b.y)*.26+sin(5.*t+b.z)*.16+sin(7.*t+b.x+b.y)*.10+sin(11.*t+b.z-b.x)*.06);
-    float d=r.z*k-length(q);
-    if(d>best){best=d;bi=i;}
-  }
-  rid=bi;S=.5+best/(2.*SIG);
-}
-
-/* where the towns are: the mockup's field, verbatim - pin gaussians and
-   city/plot discs, MAX-combined so stacking never grows the town */
-float townField(vec2 p){
-  float t=0.;
-  for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];if(q.z>.5){float d=length(p-q.xy);float wob=(vn(p*.05+q.xy*.013)-.5)*q.z*.45;d=max(d+wob,0.);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
-  for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
-  return t;
-}
-/* the places-hull: an organic patch of land at every place the story put on
-   the map (each leaf and lot). The land EXPANDS to contain them - a place is
-   never in the sea, and the land grows with the story (uncapped locations
-   are free). A noise-wobbled edge, so no land is a perfect circle. */
-float landHull(vec2 p){
-  float t=0.;
-  for(int i=0;i<MAXP;i++){if(i>=uNLand)break;vec4 q=uLand[i];if(q.z>.5){
-    float d=length(p-q.xy);
-    float wob=(vn(p*.035+q.xy*.01)-.5)*q.z*.55;
-    t=max(t,1.-ss(.55,1.,(d+wob)/q.z));
-  }}
-  return t;
-}
-float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
-float roadField(vec2 p,float w,float aa){
-  vec2 wp=p+(vec2(vn(p*.045),vn(p*.045+9.))-.5)*16.;
-  float d=1e4;
-  for(int i=0;i<MAXL;i++){if(i>=uNL)break;d=min(d,segD(wp,uLeg[i].xy,uLeg[i].zw));}
-  return 1.-ss(w*.5,w*.5+aa,d);
-}
-
-/* land height, 0.30 is the sea line */
-float elev(vec2 p,float towns,float oct,out float landV,out int rid,out float mount){
-  float S;regionField(p,S,rid);
-  vec2 sp=p+uSeedV;
-  float wob=(fbm(sp*.016,min(oct,3.))-.5)*.6;
-  if(oct>4.5)wob+=(fbm(sp*.05+5.,4.)-.5)*.09;
-  float land=max(S+wob,landHull(p));landV=land;
-  vec4 P=uRegP[rid];
-  float rug=clamp(P.x*uRelief,0.,1.5);
-  vec2 q=sp+(vec2(fbm(sp*.012+3.,3.),fbm(sp*.012+9.,3.))-.5)*60.;
-  float n=fbm(q*.011,oct);
-  float rd=1.-abs(fbm(q*.013+2.,3.)*2.-1.);rd*=rd;
-  float rd2=1.-abs(fbm(q*.03+4.,min(oct,5.))*2.-1.);
-  float massif=ss(.38,.66,fbm(q*.0065+7.,3.)+.2*(rug-.4));
-  mount=(rd*.75+rd2*.25)*massif;
-  float inland=ss(.55,1.05,land),isLand=ss(.46,.54,land);
-  float rel=(mount*rug*.6+(n-.5)*.22)*inland*(1.-.9*towns);
-  float h=.30*ss(-.1,.5,land)+isLand*(.012+.05*inland+rel);
-  float lk=fbm(sp*.017+31.,3.);
-  float lake=1.-ss(.0,.07,lk-(.235+P.z*uWater*.13));
-  h-=lake*.12*inland*(1.-towns)*(1.-mount);
-  return h;
-}
-
-float caus(vec2 uv,float t){ /* tiling caustic, after Abyssal Garden's water */
-  vec2 p=uv*6.2831853,i=p;float c=0.;
-  for(int n=1;n<=4;n++){float tt=t*(1.-3.5/float(n));i=p+vec2(cos(tt-i.x)+sin(tt+i.y),sin(tt-i.y)+cos(tt+i.x));float s=sin(i.x+tt),k=cos(i.y+tt);c+=abs(s*k)/(1.25*sqrt(s*s+k*k)+1e-4);}
-  c=1.17-pow(c/4.,1.4);return pow(abs(c),8.);
-}
-vec2 vor(vec2 p){vec2 i=floor(p),f=fract(p);float d1=9.,d2=9.,id=0.;
-  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 o=vec2(float(x),float(y)),c=i+o;vec2 r=o+.12+.76*vec2(h21(c),h21(c+17.3))-f;float d=dot(r,r);if(d<d1){d2=d1;d1=d;id=h21(c+5.1);}else if(d<d2)d2=d;}
-  return vec2(sqrt(d2)-sqrt(d1),id);}
-float lines(float v,float w){float g=abs(fract(v-.5)-.5)/(fwidth(v)*w+1e-5);return 1.-min(g,1.);}
-
-void main(){
-  vec2 px=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
-  vec2 p=uCenter+(px-.5*uRes)/uScale;
-  vec2 sp=p+uSeedV;
-  float px1=1./uScale;
-  float t=uTime;
-
-  /* the story: towns, roads and fog are all analytic now */
-  float towns=townField(p);
-
-  float landV,mountV;int rid;
-  float h0=elev(p,towns,uOct,landV,rid,mountV);
-  float eps=2.*px1;float d1,d2;int r2;float m2;
-  float hx=elev(p+vec2(eps,0),towns,min(uOct,6.),d1,r2,m2);
-  float hy=elev(p+vec2(0,eps),towns,min(uOct,6.),d2,r2,m2);
-  vec2 g=vec2(hx-h0,hy-h0)/eps;
-  float shadeK=70.*clamp(uRelief,.2,1.6);
-  vec3 nrm=normalize(vec3(-g.x*shadeK,-g.y*shadeK,1.));
-  vec3 lightDir=normalize(vec3(uSun.x*.8-.45,-uSun.y*.8-.45,max(uSun.z,.15)+.55));
-  float sh=clamp(dot(nrm,lightDir),0.,1.);
-  float isWater=1.-ss(.296,.304,h0);
-  /* the road: the mockup's field, verbatim - a fine hand-trodden line
-     along the very walks the dotted trail draws. It keeps a screen-space
-     floor: the mockup's delicacy up close, still visible at fit on a
-     travel world */
-  float roadW=max(1.5*clamp(uTowns,.3,1.4),px1*1.4);
-  float roadAA=max(px1*.9,roadW*.32);
-  /* no water mask: the road follows the walked trail, and the trail does
-     not stop at the water's edge either */
-  float road=roadField(p,roadW,roadAA)*step(.01,uTowns);
-  vec4 P=uRegP[rid];
-  vec3 Lc=uRC[rid*3],Fc=uRC[rid*3+1],Hc=uRC[rid*3+2];
-  /* the map's ink: the derived sage leaned lightly on this region's own land */
-  vec3 ink=mix(uAcc,clamp(Lc*1.2,0.,1.),.25);
-  float hh=h0-.30;
-  float fm=ss(.46,.62,fbm(sp*.028+11.,uOct)+(P.y*uForest-.5)*.55)*(1.-ss(.14,.26,hh))*(1.-ss(.1,.4,towns));
-  float tw=ss(.32,.46,towns)*uTowns;
-  float zf=ss(.55,1.5,uZ);
-
-  /* the ink look: dark land, accent contour lines, a lit shore */
-  vec3 land=mix(vec3(.07,.13,.125),vec3(.15,.25,.225),ss(0.,.3,hh));
-  land=mix(land,Lc*.32+vec3(.03),.22);
-  land=mix(land,Fc*.30+vec3(.02),fm*.45);
-  land*=.72+.6*sh;
-  land*=.95+.1*vn(sp*.1)+.05*(vn(sp*.45)-.5)*zf;
-  float lv=hh*10.;
-  float cl=lines(lv,1.0)*(1.-isWater)*ss(.01,.03,hh)*zf;
-  float idx=lines(lv/4.,1.2)*(1.-isWater)*ss(.01,.03,hh);
-  land+=ink*(cl*.09+idx*.15);
-  vec2 vv=tw>.01?vor(sp/15.):vec2(1.,.5);float blk=vv.y;float street=1.-ss(.0,.11,vv.x);
-  vec3 tc=uTownC*(.36+.1*mix(.5,blk,zf))*(1.-.3*street*zf);
-  land=mix(land,tc,tw*.8);
-  land=mix(land,ink*.9,road*.55);
-  vec3 wat=mix(uSea*.9,uShallow*.6,ss(.10,.30,h0));
-  wat+=ink*caus(sp*.012,t*.5+3.)*.06*ss(.12,.30,h0)*(1.-.6*uNight);
-  vec3 col=mix(wat,land,1.-isWater);
-  float glow=exp(-abs(h0-.30)*60.);
-  col+=ink*glow*.14;
-  float cs=1.-min(abs(h0-.30)/(fwidth(h0)*1.1+1e-5),1.);
-  col=mix(col,ink*.9,cs*.5);
-
-  /* the sky: the story's hour over the land */
-  col*=uTint;
-
-  /* fog of war: clouds over everything the story has not earned */
-  float fogA=0.;
-  vec3 fogC=vec3(0.);
-  if(uFog>.5){
-    float cn=fbm(sp*.014+vec2(t*.6,t*.25),4.);
-    /* the mockup's fog, verbatim: every pin breathes its own hole in the
-       cloud (200 now / 160 stopped / 112 passed), and the drift bends the
-       rim before the edge is cut - so the edges swirl like cloud edges */
-    float rev=0.;
-    for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];float d=length(p-q.xy)+(cn-.5)*70.;rev=max(rev,1.-ss(.52*q.w,q.w,d));}
-    float cloud=.8+.4*fbm(sp*.02+vec2(-t*.8,t*.3)+7.,5.);
-    fogC=vec3(.05,.075,.082)*cloud;
-    fogA=(1.-rev)*.88;
-  }
-
-
-  col=mix(col,fogC,fogA);
-  col+=(h21(gl_FragCoord.xy)-.5)/255.;
-  fragColor=vec4(col,1.);
-}`;
 
 const hexToRgb = hex => {
     const n = parseInt(String(hex || '').replace('#', ''), 16) || 0;
@@ -704,113 +528,322 @@ export function mapInk(record) {
     return rgbToHex(mix.map(v => v * 1.8 + 42));
 }
 
+/* ---------- the GL controller ---------- */
+
+const MAX_PIN = 48;
+const MAX_TER = 20;
+const MAX_LAND = 48;
+const MAX_LEG = 64;
+const COARSE_N = 256;
+const STRIPS = 16;
+const SEA_LEVEL = 0.296;
+
 /**
- * The GL controller: one per map window, thrown away on context loss and
- * quietly rebuilt. Everything it draws is decoration - the map above it
- * keeps every click and never learns it exists.
+ * The terrain renderer: one per map window, thrown away on context loss and
+ * quietly rebuilt. Everything it draws is decoration - the map above it keeps
+ * every click and never learns it exists.
+ *
+ * Two-pass path: a bake shader renders the camera-independent fields (height,
+ * towns, road distance, region id) into a float texture (coarse preview first,
+ * then a strip-by-strip full bake); the light shader reads those fields and
+ * paints the frame. Devices without float render targets fall back to a
+ * single live-field shader (one height evaluation + screen-space gradient).
  *
  * @param {HTMLCanvasElement} canvas where the land goes
  * @param {{quality?:number}} [opts] initial quality tier index
  */
 export function createTerrain(canvas, { quality = 2 } = {}) {
-    /* alpha so the flat chart can keep its own ground and wear only the fog
-       veil above it - straight (un-premultiplied) alpha keeps that veil honest */
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
     if (!gl) return null;
 
-    const compile = (type, source) => {
-        const shader = gl.createShader(type);
-        gl.shaderSource(shader, source);
-        gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-        return shader;
-    };
+    const startedAt = perfNow();
+    const parallelExt = gl.getExtension('KHR_parallel_shader_compile');
+    const floatExt = gl.getExtension('EXT_color_buffer_float');
+    const halfExt = gl.getExtension('EXT_color_buffer_half_float');
+    const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    const timerQuery = timerExt ? gl.createQuery() : null;
 
-    let prog = null;
-    const U = {};
-    try {
-        prog = gl.createProgram();
-        gl.attachShader(prog, compile(gl.VERTEX_SHADER, TERRAIN_VS));
-        gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, TERRAIN_FS));
-        gl.linkProgram(prog);
-        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    } catch (error) {
-        console.error('[Meziverse] terrain shader:', error);
-        return null;
-    }
-    gl.useProgram(prog);
-
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'a');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    const uniformCount = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
-    for (let i = 0; i < uniformCount; i += 1) {
-        const info = gl.getActiveUniform(prog, i);
-        U[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(prog, info.name);
-    }
-
-    /* scene state, set by updateScene and then read frame after frame */
+    const pipelineOrder = [];
+    if (floatExt) pipelineOrder.push('bake32');
+    if (halfExt) pipelineOrder.push('bake16');
+    pipelineOrder.push('live');
+    let pipelineIndex = 0;
+    let pipeline = null;       // 'bake32' | 'bake16' | 'live'
+    let lightUnit = null;      // { program, U, aLoc }
+    let bakeUnit = null;
+    let compiling = null;      // { kind, entries }
+    let compileRaf = 0;
+    let ready = false;
+    let failed = false;
+    let disposed = false;
+    let pendingScene = null;
+    let lastSceneInput = null;
     let scene = null;
-    const pinBuf = new Float32Array(48 * 4);
-    const terBuf = new Float32Array(20 * 4);
-    const landBuf = new Float32Array(48 * 4);
-    const legBuf = new Float32Array(64 * 4);
-    let qIndex = Math.max(0, Math.min(TERRAIN_QUALITY.length - 1, quality));
+    let bakeState = null;
+    let current = null;        // { tex, n, box, edgeFade }
+    let qIndex = clamp(Number.isFinite(quality) ? quality : 2, 0, TERRAIN_QUALITY.length - 1);
+
     /* Session-only quality guard: a GPU timer (when the driver exposes one)
        watches what frames really cost. After warm-up, three genuinely slow
        frames in a row step the tier down for this session only - it is never
        written to settings, so the quality the user chose returns next open. */
-    const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-    const timerQuery = timerExt ? gl.createQuery() : null;
     let timerOut = false;
     let slowStreak = 0;
     let warm = 4;
 
-    /**
-     * A new story (or record): rebuild the uniform arrays. Rare - only when
-     * the atlas or the record changes.
-     *
-     * @param {object} sceneIn
-     * @param {object} sceneIn.layout `layoutAtlas` output
-     * @param {object} sceneIn.atlas `buildAtlas` output
-     * @param {object} [sceneIn.derived] `deriveLegs` output
-     * @param {Array<object>} [sceneIn.walks] `trailWalks` output - the map's
-     *        own walks, so the roads and corridors follow the dotted trail
-     * @param {object} [sceneIn.record] the terrain record (see the module doc)
-     */
-    const updateScene = ({ layout, atlas, derived = null, walks = null, record = null }) => {
-        const roots = (layout.roots || []).slice(0, 24);
-        const reg = new Float32Array(24 * 4);
-        const regB = new Float32Array(24 * 4);
-        const regP = new Float32Array(24 * 4);
-        const rc = new Float32Array(24 * 9);
-        roots.forEach((root, i) => {
-            const fold = root.n.fold;
-            const region = (record && record.regions && record.regions[fold])
-                || { ...ratiosFromText([], fold), colors: paletteFromSamples([], fold) };
-            const rand = randomFrom(hashFold(fold));
-            reg.set([root.ax, root.ay, root.r, 0], i * 4);
-            regB.set([rand() * 6, rand() * 6, rand() * 6, 0.32], i * 4);
-            regP.set([region.rugged, region.forest, region.water, 0], i * 4);
-            (region.colors || []).slice(0, 3).forEach((color, k) => rc.set(hexToRgb(color), i * 9 + k * 3));
-        });
-        const towns = townSources(layout, atlas, derived);
-        const rec = record || {};
-        scene = {
-            reg, regB, regP, rc,
-            nRegions: roots.length,
-            pins: towns.pins,
-            ters: towns.ters,
-            land: towns.land,
-            legs: roadCurves(layout, atlas, derived, walks),
-            sea: hexToRgb(rec.sea || '#143a45'),
-            shallow: hexToRgb(rec.shallow || '#2b7b82'),
-            town: hexToRgb(rec.town || '#b9b2a4'),
-            seed: [(rec.seed || 0) * 91.7 + 3.1, (rec.seed || 0) * 53.3 + 8.9],
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+
+    const pinBuf = new Float32Array(MAX_PIN * 4);
+    const terBuf = new Float32Array(MAX_TER * 4);
+    const landBuf = new Float32Array(MAX_LAND * 4);
+    const legBuf = new Float32Array(MAX_LEG * 4);
+
+    const boxArr = box => [box.x, box.y, box.w, box.h];
+
+    /* ---------- programs and async compile ---------- */
+
+    function collectUniforms(program) {
+        const out = {};
+        const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+        for (let i = 0; i < count; i += 1) {
+            const info = gl.getActiveUniform(program, i);
+            if (info) out[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(program, info.name);
+        }
+        return out;
+    }
+
+    function createProgramEntry(fsSource, sync) {
+        const vs = gl.createShader(gl.VERTEX_SHADER);
+        gl.shaderSource(vs, TERRAIN_VS);
+        gl.compileShader(vs);
+        const fs = gl.createShader(gl.FRAGMENT_SHADER);
+        gl.shaderSource(fs, fsSource);
+        gl.compileShader(fs);
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (sync) checkProgram({ prog, vs, fs });
+        return { prog, vs, fs };
+    }
+
+    function checkProgram(entry) {
+        const { prog, vs, fs } = entry;
+        if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+            throw new Error(`vertex shader: ${gl.getShaderInfoLog(vs) || 'compile failed'}`);
+        }
+        if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+            throw new Error(`fragment shader: ${gl.getShaderInfoLog(fs) || 'compile failed'}`);
+        }
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+            throw new Error(`link: ${gl.getProgramInfoLog(prog) || 'link failed'}`);
+        }
+    }
+
+    function deleteEntries(entries) {
+        for (const entry of entries || []) {
+            try {
+                gl.detachShader(entry.prog, entry.vs);
+                gl.detachShader(entry.prog, entry.fs);
+                gl.deleteShader(entry.vs);
+                gl.deleteShader(entry.fs);
+                gl.deleteProgram(entry.prog);
+            } catch { /* context may already be gone */ }
+        }
+    }
+
+    function startPipeline(kind) {
+        const sources = kind === 'live'
+            ? [{ key: 'light', src: TERRAIN_LIVE_FS }]
+            : [{ key: 'light', src: TERRAIN_LIGHT_FS }, { key: 'bake', src: TERRAIN_BAKE_FS }];
+        const sync = !parallelExt;
+        let entries = null;
+        try {
+            entries = sources.map(source => ({ ...source, ...createProgramEntry(source.src, sync) }));
+        } catch (error) {
+            console.error('[Meziverse] terrain shader:', error.message || error);
+            deleteEntries(entries);
+            return tryNextPipeline();
+        }
+        if (sync) return finishCompile(kind, entries);
+        compiling = { kind, entries };
+        compileRaf = requestAnimationFrame(pollCompile);
+    }
+
+    function pollCompile() {
+        compileRaf = 0;
+        if (disposed || !compiling) return;
+        const entries = compiling.entries;
+        let done = true;
+        for (const entry of entries) {
+            if (!gl.getProgramParameter(entry.prog, parallelExt.COMPLETION_STATUS_KHR)) {
+                done = false;
+                break;
+            }
+        }
+        if (!done) {
+            compileRaf = requestAnimationFrame(pollCompile);
+            return;
+        }
+        try {
+            for (const entry of entries) checkProgram(entry);
+        } catch (error) {
+            console.error('[Meziverse] terrain shader:', error.message || error);
+            const failedEntries = entries;
+            compiling = null;
+            deleteEntries(failedEntries);
+            return tryNextPipeline();
+        }
+        const doneCompile = compiling;
+        compiling = null;
+        finishCompile(doneCompile.kind, doneCompile.entries);
+    }
+
+    function finishCompile(kind, entries) {
+        if (disposed) {
+            deleteEntries(entries);
+            return;
+        }
+        if (kind !== 'live') {
+            try {
+                const probe = makeBakeTarget(4, kind);
+                disposeTarget(probe);
+            } catch (error) {
+                deleteEntries(entries);
+                return tryNextPipeline();
+            }
+        }
+        const lightEntry = entries.find(entry => entry.key === 'light');
+        const bakeEntry = entries.find(entry => entry.key === 'bake');
+        lightUnit = {
+            program: lightEntry.prog,
+            U: collectUniforms(lightEntry.prog),
+            aLoc: gl.getAttribLocation(lightEntry.prog, 'a'),
         };
+        bakeUnit = bakeEntry
+            ? {
+                program: bakeEntry.prog,
+                U: collectUniforms(bakeEntry.prog),
+                aLoc: gl.getAttribLocation(bakeEntry.prog, 'a'),
+            }
+            : null;
+        for (const entry of entries) {
+            try {
+                gl.detachShader(entry.prog, entry.vs);
+                gl.detachShader(entry.prog, entry.fs);
+                gl.deleteShader(entry.vs);
+                gl.deleteShader(entry.fs);
+            } catch { /* ignore */ }
+        }
+        pipeline = kind;
+        ready = true;
+        failed = false;
+        if (PERF_DEBUG) perfLog('terrain.compile', perfNow() - startedAt, `(pipeline=${kind} async=${parallelExt ? 1 : 0})`);
+        if (pendingScene) {
+            const input = pendingScene;
+            pendingScene = null;
+            updateScene(input);
+        }
+        if (typeof api.onReady === 'function') api.onReady();
+    }
+
+
+    function tryNextPipeline() {
+        pipeline = null;
+        ready = false;
+        while (pipelineIndex < pipelineOrder.length) {
+            const kind = pipelineOrder[pipelineIndex];
+            pipelineIndex += 1;
+            startPipeline(kind);
+            return;
+        }
+        failed = true;
+        if (PERF_DEBUG) perfLog('terrain.compile', perfNow() - startedAt, '(failed)');
+        if (typeof api.onFailed === 'function') api.onFailed();
+    }
+
+    function fallbackFromBake() {
+        if (pipeline === 'live') {
+            failed = true;
+            if (typeof api.onFailed === 'function') api.onFailed();
+            return;
+        }
+        const oldBake = bakeState;
+        bakeState = null;
+        if (oldBake) {
+            if (oldBake.raf) cancelAnimationFrame(oldBake.raf);
+            if (oldBake.fence) { try { gl.deleteSync(oldBake.fence); } catch { /* ignore */ } }
+            disposeTarget(oldBake.coarse);
+            disposeTarget(oldBake.full);
+        }
+        disposeTarget(current);
+        current = null;
+        try {
+            if (lightUnit) gl.deleteProgram(lightUnit.program);
+            if (bakeUnit) gl.deleteProgram(bakeUnit.program);
+        } catch { /* ignore */ }
+        lightUnit = null;
+        bakeUnit = null;
+        ready = false;
+        // keep the last scene input so the next pipeline re-bakes it when ready
+        pendingScene = lastSceneInput;
+        tryNextPipeline();
+    }
+
+    /* ---------- bake targets and passes ---------- */
+
+    function targetFormat(kind) {
+        return kind === 'bake16'
+            ? { internal: gl.RGBA16F, type: gl.HALF_FLOAT }
+            : { internal: gl.RGBA32F, type: gl.FLOAT };
+    }
+
+    function makeBakeTarget(n, kind = pipeline) {
+        const format = targetFormat(kind);
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, format.internal, n, n, 0, gl.RGBA, format.type, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        const err = gl.getError();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        if (status !== gl.FRAMEBUFFER_COMPLETE || err !== gl.NO_ERROR) {
+            gl.deleteFramebuffer(fbo);
+            gl.deleteTexture(tex);
+            throw new Error(`bake target incomplete: ${status}`);
+        }
+        return { tex, fbo, n };
+    }
+
+    function disposeTarget(target) {
+        if (!target) return;
+        try {
+            if (target.fbo) gl.deleteFramebuffer(target.fbo);
+            if (target.tex) gl.deleteTexture(target.tex);
+        } catch { /* context may be gone */ }
+    }
+
+    function bindUnit(unit) {
+        gl.useProgram(unit.program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        if (unit.aLoc >= 0) {
+            gl.enableVertexAttribArray(unit.aLoc);
+            gl.vertexAttribPointer(unit.aLoc, 2, gl.FLOAT, false, 0, 0);
+        }
+    }
+
+    function setSceneUniforms(unit) {
+        const U = unit.U;
+        if (!scene) return;
         gl.uniform4fv(U.uReg, scene.reg);
         gl.uniform4fv(U.uRegB, scene.regB);
         gl.uniform4fv(U.uRegP, scene.regP);
@@ -820,19 +853,367 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         gl.uniform3fv(U.uShallow, scene.shallow);
         gl.uniform3fv(U.uTownC, scene.town);
         gl.uniform2f(U.uSeedV, scene.seed[0], scene.seed[1]);
-        warm = 4;
-        slowStreak = 0;
-    };
+        gl.uniform1f(U.uRelief, 1.6);
+        gl.uniform1f(U.uWater, 2.0);
+        gl.uniform1f(U.uForest, 1.6);
+        gl.uniform1f(U.uTowns, 1.4);
+    }
 
-    /**
-     * One frame. Static unless the caller hands time in - the land only
-     * moves when the story's sky says so.
-     */
-    const draw = ({
+    function fillSceneBuffers(U, rect, caps) {
+        const x0 = rect.x0;
+        const x1 = rect.x1;
+        const y0 = rect.y0;
+        const y1 = rect.y1;
+        let np = 0;
+        for (const pin of scene.pins) {
+            if (np >= caps.pin) break;
+            if (pin.ax < x0 || pin.ax > x1 || pin.ay < y0 || pin.ay > y1) continue;
+            pinBuf.set([pin.ax, pin.ay, pin.size, pin.r], np * 4);
+            np += 1;
+        }
+        let nt = 0;
+        for (const ter of scene.ters) {
+            if (nt >= caps.ter) break;
+            if (ter.ax + ter.r < x0 || ter.ax - ter.r > x1 || ter.ay + ter.r < y0 || ter.ay - ter.r > y1) continue;
+            terBuf.set([ter.ax, ter.ay, ter.r, ter.w], nt * 4);
+            nt += 1;
+        }
+        let nlh = 0;
+        for (const lh of scene.land) {
+            if (nlh >= caps.land) break;
+            if (lh.ax + lh.r < x0 || lh.ax - lh.r > x1 || lh.ay + lh.r < y0 || lh.ay - lh.r > y1) continue;
+            landBuf.set([lh.ax, lh.ay, lh.r, 1], nlh * 4);
+            nlh += 1;
+        }
+        const visible = scene.legs.filter(pts => pts.some(([qx, qy]) => qx > x0 && qx < x1 && qy > y0 && qy < y1));
+        const legMax = MAX_LEG;
+        const per = Math.max(1, Math.floor(legMax / Math.max(1, visible.length)));
+        let nl = 0;
+        for (const pts of visible) {
+            const emit = (a, b) => {
+                if (nl >= legMax) return;
+                legBuf.set([a[0], a[1], b[0], b[1]], nl * 4);
+                nl += 1;
+            };
+            const n = pts.length - 1;
+            if (n <= 0) continue;
+            const stride = Math.max(1, Math.ceil(n / per));
+            let prev = 0;
+            for (let i = stride; i < n; i += stride) {
+                emit(pts[prev], pts[i]);
+                prev = i;
+            }
+            emit(pts[prev], pts[n]);
+        }
+        gl.uniform4fv(U.uPin, pinBuf);
+        gl.uniform1i(U.uNP, np);
+        gl.uniform4fv(U.uTer, terBuf);
+        gl.uniform1i(U.uNT, nt);
+        gl.uniform4fv(U.uLand, landBuf);
+        gl.uniform1i(U.uNLand, nlh);
+        gl.uniform4fv(U.uLeg, legBuf);
+        gl.uniform1i(U.uNL, nl);
+    }
+
+    function renderBake(target, box, strip) {
+        const rows = strip || { row0: 0, row1: target.n, rect: { x: box.x, y: box.y, w: box.w, h: box.h } };
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+        gl.viewport(0, 0, target.n, target.n);
+        bindUnit(bakeUnit);
+        setSceneUniforms(bakeUnit);
+        gl.uniform4fv(bakeUnit.U.uBox, new Float32Array(boxArr(box)));
+        gl.uniform1f(bakeUnit.U.uN, target.n);
+        const r = rows.rect;
+        fillSceneBuffers(bakeUnit.U, { x0: r.x - 120, x1: r.x + r.w + 120, y0: r.y - 120, y1: r.y + r.h + 120 },
+            { pin: MAX_PIN, ter: MAX_TER, land: MAX_LAND, leg: MAX_LEG });
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, rows.row0, target.n, rows.row1 - rows.row0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    function edgeHasLand(target) {
+        if (pipeline !== 'bake32') return false;
+        const n = target.n;
+        const row = new Float32Array(n * 4);
+        let bad = false;
+        try {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+            const check = (x, y, w, h) => {
+                gl.readPixels(x, y, w, h, gl.RGBA, gl.FLOAT, row);
+                if (gl.getError() !== gl.NO_ERROR) return false;
+                const count = w * h;
+                for (let i = 0; i < count; i += 1) {
+                    if (row[i * 4] >= SEA_LEVEL) return true;
+                }
+                return false;
+            };
+            bad = check(0, 0, n, 1) || check(0, n - 1, n, 1) || check(0, 0, 1, n) || check(n - 1, 0, 1, n);
+        } catch {
+            bad = false;
+        } finally {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
+        return bad;
+    }
+
+    function issueNextStrip(st) {
+        if (disposed || bakeState !== st) return;
+        if (st.index >= st.strips.length) {
+            finishFull(st);
+            return;
+        }
+        const strip = st.strips[st.index];
+        st.index += 1;
+        try {
+            renderBake(st.full, st.box, strip);
+        } catch (error) {
+            console.error('[Meziverse] terrain bake:', error.message || error);
+            fallbackFromBake();
+            return;
+        }
+        if (gl.fenceSync) {
+            let sync = null;
+            try { sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); } catch { sync = null; }
+            try { gl.flush(); } catch { /* ignore */ }
+            if (sync) {
+                st.fence = sync;
+                st.raf = requestAnimationFrame(() => pollBake(st));
+                return;
+            }
+        }
+        st.raf = requestAnimationFrame(() => pollBake(st));
+    }
+
+    function pollBake(st) {
+        st.raf = 0;
+        if (disposed || bakeState !== st) return;
+        if (st.fence) {
+            let status = gl.TIMEOUT_EXPIRED;
+            try { status = gl.clientWaitSync(st.fence, 0, 0); } catch { status = gl.CONDITION_SATISFIED; }
+            if (status === gl.TIMEOUT_EXPIRED) {
+                st.raf = requestAnimationFrame(() => pollBake(st));
+                return;
+            }
+            try { gl.deleteSync(st.fence); } catch { /* ignore */ }
+            st.fence = null;
+        }
+        issueNextStrip(st);
+    }
+
+    function finishFull(st) {
+        if (disposed || bakeState !== st) return;
+        if (!st.retried) {
+            if (pipeline === 'bake32' && edgeHasLand(st.full)) {
+                st.retried = true;
+                const box2 = growBox(st.box);
+                const n2 = bakeResolution(box2);
+                try {
+                    const coarse2 = makeBakeTarget(COARSE_N);
+                    renderBake(coarse2, box2, null);
+                    const full2 = makeBakeTarget(n2);
+                    current = { tex: coarse2.tex, n: COARSE_N, box: box2, edgeFade: false };
+                    disposeTarget(st.coarse);
+                    disposeTarget(st.full);
+                    st.box = box2;
+                    st.N = n2;
+                    st.coarse = coarse2;
+                    st.full = full2;
+                    st.strips = stripRects(box2, n2, STRIPS);
+                    st.index = 0;
+                    st.grew = true;
+                    st.fullStart = perfNow();
+                    issueNextStrip(st);
+                    return;
+                } catch (error) {
+                    console.error('[Meziverse] terrain bake:', error.message || error);
+                }
+            }
+        } else if (st.grew && pipeline === 'bake32' && edgeHasLand(st.full)) {
+            st.edgeFade = true;
+        }
+        const edgeFade = !!st.edgeFade;
+        if (PERF_DEBUG) {
+            perfLog('terrain.bake.full', perfNow() - st.startedAt,
+                `(N=${st.N} strips=${st.strips.length} grew=${st.grew ? 1 : 0} edgeFade=${edgeFade ? 1 : 0})`);
+        }
+        current = { tex: st.full.tex, n: st.N, box: st.box, edgeFade };
+        st.full = null;
+        disposeTarget(st.coarse);
+        st.coarse = null;
+        st.done = true;
+        st.raf = 0;
+        st.fence = null;
+        if (typeof api.onFrame === 'function') api.onFrame();
+    }
+
+    function disposeBakeState() {
+        const st = bakeState;
+        bakeState = null;
+        if (!st) return;
+        if (st.raf) cancelAnimationFrame(st.raf);
+        if (st.fence) { try { gl.deleteSync(st.fence); } catch { /* ignore */ } }
+        if (current && st.coarse && current.tex === st.coarse.tex) current = null;
+        if (current && st.full && current.tex === st.full.tex) current = null;
+        disposeTarget(st.coarse);
+        disposeTarget(st.full);
+    }
+
+    function startNewBake() {
+        if (!scene || pipeline === 'live') return;
+        const input = lastSceneInput;
+        const oldBake = bakeState;
+        const oldCurrent = current;
+        const box = bakeBox({ roots: scene.bakeRoots, land: scene.land, pins: scene.pins });
+        const n = bakeResolution(box);
+        const t0 = perfNow();
+        let coarse = null;
+        let full = null;
+        try {
+            coarse = makeBakeTarget(COARSE_N);
+            renderBake(coarse, box, null);
+            full = makeBakeTarget(n);
+        } catch (error) {
+            console.error('[Meziverse] terrain bake:', error.message || error);
+            disposeTarget(coarse);
+            disposeTarget(full);
+            pendingScene = input;
+            return fallbackFromBake();
+        }
+        const st = {
+            key: scene.bakeKey,
+            box,
+            N: n,
+            coarse,
+            full,
+            strips: stripRects(box, n, STRIPS),
+            index: 0,
+            raf: 0,
+            fence: null,
+            done: false,
+            retried: false,
+            grew: false,
+            edgeFade: false,
+            startedAt: t0,
+            fullStart: perfNow(),
+        };
+        bakeState = st;
+        current = { tex: coarse.tex, n: COARSE_N, box, edgeFade: false };
+        // old targets are free now (the new coarse is already current)
+        if (oldBake) {
+            if (oldBake.raf) cancelAnimationFrame(oldBake.raf);
+            if (oldBake.fence) { try { gl.deleteSync(oldBake.fence); } catch { /* ignore */ } }
+            disposeTarget(oldBake.coarse);
+            disposeTarget(oldBake.full);
+        }
+        if (oldCurrent && oldCurrent.tex !== st.coarse.tex && oldCurrent.tex !== st.full.tex) disposeTarget(oldCurrent);
+        if (PERF_DEBUG) perfLog('terrain.bake.coarse', perfNow() - t0, `(N=${n} box=${Math.round(box.w)}x${Math.round(box.h)})`);
+        issueNextStrip(st);
+    }
+
+    function resumeBake() {
+        const st = bakeState;
+        if (!st || st.done || st.raf || st.fence || pipeline === 'live') return;
+        try {
+            if (!st.full) st.full = makeBakeTarget(st.N);
+            st.strips = stripRects(st.box, st.N, STRIPS);
+            st.index = 0;
+            issueNextStrip(st);
+        } catch (error) {
+            console.error('[Meziverse] terrain bake:', error.message || error);
+            pendingScene = lastSceneInput;
+            fallbackFromBake();
+        }
+    }
+
+    function cancelBackground() {
+        const st = bakeState;
+        if (!st || st.done) return;
+        if (st.raf) cancelAnimationFrame(st.raf);
+        st.raf = 0;
+        if (st.fence) { try { gl.deleteSync(st.fence); } catch { /* ignore */ } st.fence = null; }
+        if (st.full && (!current || current.tex !== st.full.tex)) {
+            disposeTarget(st.full);
+            st.full = null;
+        }
+        st.index = 0;
+    }
+
+    /* ---------- scene ---------- */
+
+    function buildScene(input) {
+        const { layout, atlas, derived = null, walks = null, record = null, key = '', mode = '', extent = 0 } = input || {};
+        const roots = ((layout && layout.roots) || []).slice(0, 24);
+        const reg = new Float32Array(24 * 4);
+        const regB = new Float32Array(24 * 4);
+        const regP = new Float32Array(24 * 4);
+        const rc = new Float32Array(24 * 9);
+        const regionRatios = [];
+        const bakeRoots = [];
+        roots.forEach((root, i) => {
+            const fold = root.n.fold;
+            const region = (record && record.regions && record.regions[fold])
+                || { ...ratiosFromText([], fold), colors: paletteFromSamples([], fold) };
+            const rand = randomFrom(hashFold(fold));
+            reg.set([root.ax, root.ay, root.r, 0], i * 4);
+            regB.set([rand() * 6, rand() * 6, rand() * 6, 0.32], i * 4);
+            regP.set([region.rugged, region.forest, region.water, 0], i * 4);
+            (region.colors || []).slice(0, 3).forEach((color, k) => rc.set(hexToRgb(color), i * 9 + k * 3));
+            regionRatios.push({ rugged: region.rugged, water: region.water });
+            bakeRoots.push({ ax: root.ax, ay: root.ay, r: root.r });
+        });
+        const towns = townSources(layout, atlas, derived);
+        const rec = record || {};
+        return {
+            reg,
+            regB,
+            regP,
+            rc,
+            nRegions: roots.length,
+            pins: towns.pins,
+            ters: towns.ters,
+            land: towns.land,
+            legs: roadCurves(layout, atlas, derived, walks),
+            sea: hexToRgb(rec.sea || '#143a45'),
+            shallow: hexToRgb(rec.shallow || '#2b7b82'),
+            town: hexToRgb(rec.town || '#b9b2a4'),
+            seed: [(rec.seed || 0) * 91.7 + 3.1, (rec.seed || 0) * 53.3 + 8.9],
+            bakeRoots,
+            bakeKey: heightSignature({ key, mode, extent, seed: rec.seed || 0, regions: regionRatios }),
+        };
+    }
+
+    function updateScene(input) {
+        if (disposed) return;
+        lastSceneInput = input;
+        if (!ready) {
+            pendingScene = input;
+            return;
+        }
+        pendingScene = null;
+        scene = buildScene(input);
+        if (pipeline === 'live') {
+            disposeBakeState();
+            disposeTarget(current);
+            current = null;
+            return;
+        }
+        if (!bakeState || bakeState.key !== scene.bakeKey || !current) startNewBake();
+    }
+
+    /* ---------- draw ---------- */
+
+    function draw({
         width, height, dpr = 1, tx = 0, ty = 0, s = 1, interact = false,
         time = 0, sky = null, fog = false, acc = '#77c2aa',
-    }) => {
-        if (!scene) return;
+    }) {
+        if (disposed || !ready || !scene || !lightUnit) return false;
+        if (pipeline !== 'live') {
+            if (!bakeState) startNewBake();
+            else if (!bakeState.done && !bakeState.raf && !bakeState.fence) resumeBake();
+            if (!current) return false;
+        }
         const q = TERRAIN_QUALITY[qIndex];
         /* full resolution at rest; while the hand is moving the land draws
            at 0.6 so pans and zooms stay fluid, and the caller's idle timer
@@ -845,10 +1226,15 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             canvas.width = w;
             canvas.height = h;
         }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, w, h);
         const skyNow = sky || { tint: [1, 1, 1], sun: [0, 0, 1], night: 0 };
+        const unit = lightUnit;
+        bindUnit(unit);
+        const U = unit.U;
+        const sx = Math.max(0.01, s);
         gl.uniform2f(U.uRes, w, h);
-        gl.uniform2f(U.uCenter, (width / 2 - tx) / s, (height / 2 - ty) / s);
+        gl.uniform2f(U.uCenter, (width / 2 - tx) / sx, (height / 2 - ty) / sx);
         gl.uniform1f(U.uScale, s * (w / Math.max(1, width)));
         gl.uniform1f(U.uZ, s);
         gl.uniform1f(U.uTime, time);
@@ -858,71 +1244,25 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         gl.uniform3fv(U.uTint, skyNow.tint);
         gl.uniform3fv(U.uSun, skyNow.sun);
         gl.uniform3fv(U.uAcc, hexToRgb(acc));
-
-        /* the story's towns: analytic, so all that matters is which ones the
-           window shows - culled to the view, capped per tier */
-        const sx = Math.max(0.01, s);
+        setSceneUniforms(unit);
+        if (pipeline !== 'live' && current) {
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, current.tex);
+            gl.uniform1i(U.uBake, 0);
+            gl.uniform4fv(U.uBox, new Float32Array(boxArr(current.box)));
+            gl.uniform1f(U.uN, current.n);
+            gl.uniform3f(U.uEdgeColor, 0.62, 0.68, 0.70);
+            gl.uniform1f(U.uEdgeFade, current.edgeFade ? 1 : 0);
+        }
         const cx = (width / 2 - tx) / sx;
         const cy = (height / 2 - ty) / sx;
-        const x0 = cx - width / 2 / sx - 120, x1 = cx + width / 2 / sx + 120;
-        const y0 = cy - height / 2 / sx - 120, y1 = cy + height / 2 / sx + 120;
+        const x0 = cx - width / 2 / sx - 120;
+        const x1 = cx + width / 2 / sx + 120;
+        const y0 = cy - height / 2 / sx - 120;
+        const y1 = cy + height / 2 / sx + 120;
         const pinCap = qIndex >= 2 ? 48 : qIndex === 1 ? 36 : 24;
         const terCap = qIndex >= 2 ? 20 : qIndex === 1 ? 14 : 10;
-        let np = 0, nt = 0, nlh = 0;
-        for (const pin of scene.pins) {
-            if (np >= pinCap) break;
-            if (pin.ax < x0 || pin.ax > x1 || pin.ay < y0 || pin.ay > y1) continue;
-            pinBuf.set([pin.ax, pin.ay, pin.size, pin.r], np * 4);
-            np += 1;
-        }
-        for (const ter of scene.ters) {
-            if (nt >= terCap) break;
-            if (ter.ax + ter.r < x0 || ter.ax - ter.r > x1 || ter.ay + ter.r < y0 || ter.ay - ter.r > y1) continue;
-            terBuf.set([ter.ax, ter.ay, ter.r, ter.w], nt * 4);
-            nt += 1;
-        }
-        for (const lh of scene.land) {
-            if (nlh >= 48) break;
-            if (lh.ax + lh.r < x0 || lh.ax - lh.r > x1 || lh.ay + lh.r < y0 || lh.ay - lh.r > y1) continue;
-            landBuf.set([lh.ax, lh.ay, lh.r, 1], nlh * 4);
-            nlh += 1;
-        }
-        gl.uniform4fv(U.uPin, pinBuf);
-        gl.uniform1i(U.uNP, np);
-        gl.uniform4fv(U.uTer, terBuf);
-        gl.uniform1i(U.uNT, nt);
-        gl.uniform4fv(U.uLand, landBuf);
-        gl.uniform1i(U.uNLand, nlh);
-        /* the roads: culled like the towns, with a per-road share of the
-           segment budget - a close-up road runs smooth, an overview samples
-           coarser, and every road reaches its node exactly */
-        const visible = scene.legs.filter(pts => pts.some(([qx, qy]) => qx > x0 && qx < x1 && qy > y0 && qy < y1));
-        const legMax = legBuf.length / 4;
-        const per = Math.max(1, Math.floor(legMax / Math.max(1, visible.length)));
-        let nl = 0;
-        for (const pts of visible) {
-            const emit = (a, b) => {
-                if (nl >= legMax) return;
-                legBuf.set([a[0], a[1], b[0], b[1]], nl * 4);
-                nl += 1;
-            };
-            const n = pts.length - 1;
-            const stride = Math.max(1, Math.ceil(n / per));
-            let prev = 0;
-            for (let i = stride; i < n; i += stride) {
-                emit(pts[prev], pts[i]);
-                prev = i;
-            }
-            emit(pts[prev], pts[n]);
-        }
-        gl.uniform4fv(U.uLeg, legBuf);
-        gl.uniform1i(U.uNL, nl);
-        /* the mockup's slider maxima as the fixed baseline: the look at the
-           strength the user liked - sliders can return as settings later */
-        gl.uniform1f(U.uRelief, 1.6);
-        gl.uniform1f(U.uWater, 2.0);
-        gl.uniform1f(U.uForest, 1.6);
-        gl.uniform1f(U.uTowns, 1.4);
+        fillSceneBuffers(U, { x0, x1, y0, y1 }, { pin: pinCap, ter: terCap, land: 48, leg: MAX_LEG });
 
         /* harvest the previous frame's GPU time before starting this one */
         if (timerExt && timerQuery && timerOut && gl.getQueryParameter(timerQuery, gl.QUERY_RESULT_AVAILABLE)) {
@@ -946,18 +1286,63 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             gl.endQuery(timerExt.TIME_ELAPSED_EXT);
             timerOut = true;
         }
-    };
+        return true;
+    }
 
-    return {
-        ok: true,
-        updateScene,
-        draw,
-        dispose() {
-            gl.deleteProgram(prog);
+    function dispose() {
+        if (disposed) return;
+        disposed = true;
+        if (compileRaf) cancelAnimationFrame(compileRaf);
+        compileRaf = 0;
+        if (compiling) {
+            deleteEntries(compiling.entries);
+            compiling = null;
+        }
+        const st = bakeState;
+        bakeState = null;
+        if (st) {
+            if (st.raf) cancelAnimationFrame(st.raf);
+            if (st.fence) { try { gl.deleteSync(st.fence); } catch { /* ignore */ } }
+        }
+        const keep = new Set();
+        if (current) keep.add(current.tex);
+        if (st && st.coarse && !keep.has(st.coarse.tex)) disposeTarget(st.coarse);
+        if (st && st.full && !keep.has(st.full.tex)) disposeTarget(st.full);
+        if (current) disposeTarget(current);
+        current = null;
+        try {
+            if (lightUnit) gl.deleteProgram(lightUnit.program);
+            if (bakeUnit) gl.deleteProgram(bakeUnit.program);
             gl.deleteBuffer(buffer);
             if (timerQuery) gl.deleteQuery(timerQuery);
-        },
+        } catch { /* context may be gone */ }
+        lightUnit = null;
+        bakeUnit = null;
+        scene = null;
+        pendingScene = null;
+        ready = false;
+    }
+
+    const api = {
+        get ok() { return true; },
+        get ready() { return ready; },
+        get failed() { return failed; },
         get quality() { return qIndex; },
-        setQuality(index) { qIndex = Math.max(0, Math.min(TERRAIN_QUALITY.length - 1, index)); warm = 4; slowStreak = 0; },
+        onReady: null,
+        onFailed: null,
+        onFrame: null,
+        updateScene,
+        draw,
+        resume() { resumeBake(); },
+        cancelBackground,
+        dispose,
+        setQuality(index) {
+            qIndex = clamp(Number(index) || 0, 0, TERRAIN_QUALITY.length - 1);
+            warm = 4;
+            slowStreak = 0;
+        },
     };
+
+    tryNextPipeline();
+    return api;
 }

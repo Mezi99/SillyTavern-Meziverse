@@ -128,6 +128,7 @@ let terrainQueuedAt = 0;
 let terrainStory = null;
 let terrainRaf = 0;
 let terrainQuality = -1;
+let terrainShown = false;
 let chartWalks = null;
 /* The chart and the minimap are painted from a string; the last string each
    was painted with. The drawing is deterministic, so when the story sits
@@ -163,18 +164,17 @@ function activeLayout() {
     return insideKey && deckLayout ? deckLayout : layout;
 }
 
-/** The land is under the chart: true only where the shader draws. */
+/** The land is under the chart: true only once the shader has drawn it. */
 function terrainOn() {
-    // the diorama's tile ground replaces the shader whole
     if (mapMode() === 'diorama') return false;
-    return !!terrain && !!terrainCanvas && settings().mapTerrain !== 'flat' && !insideKey;
+    return !!terrainShown && terrainLayerOn();
 }
 
 /** The canvas draws for the land - only where the shader paints it. Flat
     never uses the canvas: it has no land and no veil. */
 function terrainLayerOn() {
     if (mapMode() === 'diorama') return false;
-    if (!terrain || !terrainCanvas || insideKey) return false;
+    if (!terrain || !terrain.ready || !terrainCanvas || insideKey) return false;
     return settings().mapTerrain !== 'flat';
 }
 
@@ -557,6 +557,9 @@ export function mountMap({ frame, goto = null } = {}) {
         onChange: () => refreshThreads(),
     });
     render();
+    /* warm the terrain shader off the open path: start compiling when the
+       map window is created (the canvas stays hidden until the first draw) */
+    if (terrainWanted()) ensureTerrain();
 }
 
 /** The scene opened: the map catches the chat up and shows itself. */
@@ -2543,6 +2546,7 @@ function stopTerrainWork() {
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = 0;
     cancelTerrainBuild();
+    if (terrain) terrain.cancelBackground();
     if (terrainCanvas) terrainCanvas.hidden = true;
 }
 
@@ -2582,7 +2586,7 @@ function ensureTerrain() {
             if (els.terrainStatus) els.terrainStatus.hidden = true;
             return;
         }
-        if (!win || win.hidden || document.visibilityState === 'hidden' || !terrainWanted()) {
+        if (document.visibilityState === 'hidden' || !terrainWanted()) {
             if (els.terrainStatus) els.terrainStatus.hidden = true;
             return;
         }
@@ -2592,11 +2596,39 @@ function ensureTerrain() {
         canvas.setAttribute('aria-hidden', 'true');
         canvas.hidden = true;
         els.stage.prepend(canvas);
+        let made = null;
         const make = () => {
             const tCreate = perfNow();
-            terrain = createTerrain(canvas, { quality: matchMedia('(pointer:coarse)').matches ? 1 : 2 });
-            if (PERF_DEBUG) perfLog('terrain.create', perfNow() - tCreate, `(compile+GL setup; waited=${waitMs.toFixed(1)}ms)`);
-            if (terrain) terrainStory = null;
+            made = createTerrain(canvas);
+            terrain = made;
+            terrainShown = false;
+            if (PERF_DEBUG) perfLog('terrain.create', perfNow() - tCreate, `(waited=${waitMs.toFixed(1)}ms)`);
+            if (!made) return;
+            terrainStory = null;
+            made.onReady = () => {
+                if (terrain !== made) return;
+                terrainDirty = true;
+                if (win && !win.hidden) {
+                    renderWin();
+                    scheduleTerrain();
+                }
+            };
+            made.onFailed = () => {
+                if (terrain !== made) return;
+                terrainShown = false;
+                terrainStory = null;
+                if (els.terrainStatus) els.terrainStatus.hidden = true;
+                terrainCanvas.hidden = true;
+                if (win && !win.hidden) renderWin();
+            };
+            made.onFrame = () => {
+                if (terrain !== made) return;
+                terrainDirty = true;
+                if (win && !win.hidden) {
+                    scheduleTerrain();
+                    if (diorama.active()) diorama.requestFrame();
+                }
+            };
         };
         make();
         if (!terrain) {
@@ -2609,18 +2641,20 @@ function ensureTerrain() {
            comes back when the browser is ready, and the chart never notices */
         canvas.addEventListener('webglcontextlost', event => {
             event.preventDefault();
+            try { if (terrain) terrain.dispose(); } catch { /* context lost */ }
             terrain = null;
+            terrainShown = false;
             terrainStory = null;
         });
         canvas.addEventListener('webglcontextrestored', () => {
-            /* the land is asleep in Diorama / a deck - wait for a real return */
+            /* the land is asleep in a deck or Flat - wait for a real return */
             if (!terrainWanted()) return;
             make();
             renderWin();
+            scheduleTerrain();
         });
-        /* The chart dresses for the land (has-terrain) only once
-           the canvas exists - the same repaint the context-restore path
-           takes. */
+        /* The chart dresses for the land (has-terrain) only once the first
+           real frame has drawn - renderWin runs from drawTerrain then. */
         renderWin();
         scheduleTerrain();
     };
@@ -2660,7 +2694,7 @@ function scheduleTerrain() {
 }
 
 function drawTerrain() {
-    /* Diorama has its own ground; a deck and Flat have no land either.
+    /* Diorama draws its own canvas; a deck and Flat have no land either.
        Anything still queued from the old mode stops here whole. */
     if (!terrainWanted()) {
         stopTerrainWork();
@@ -2669,6 +2703,13 @@ function drawTerrain() {
     const t0 = perfNow();
     ensureTerrain();
     if (!terrain || !terrainCanvas) return;
+    if (terrain.failed) {
+        terrainShown = false;
+        terrainCanvas.hidden = true;
+        if (els.terrainStatus) els.terrainStatus.hidden = true;
+        return;
+    }
+    if (!terrain.ready) return; // async compile in flight; the status stays up
     const on = terrainLayerOn() && !win.hidden && document.visibilityState !== 'hidden' && atlas && layout;
     terrainCanvas.hidden = !on;
     if (!on) {
@@ -2679,13 +2720,22 @@ function drawTerrain() {
        and never stale. The mode and lot hand are part of it: a Node/Floorplan
        switch re-lays the chart at new positions, so the land must re-bake to
        follow it (it used to keep the old positions and drift). */
-    const signature = `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}`;
+    const signature = `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}|${mapMode()}`;
     let tUpdate = 0;
     if (terrainStory !== signature) {
         terrainStory = signature;
         const fresh = chartWalks && chartWalks.sig === signature ? chartWalks.walks : null;
         const t1 = perfNow();
-        terrain.updateScene({ layout, atlas, derived, walks: fresh, record: terrainRecordForDraw(signature) });
+        terrain.updateScene({
+            layout,
+            atlas,
+            derived,
+            walks: fresh,
+            record: terrainRecordForDraw(signature),
+            key: `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}`,
+            mode: mapMode(),
+            extent: 0,
+        });
         tUpdate = perfNow() - t1;
         if (PERF_DEBUG) perfLog('terrain.updateScene', tUpdate, `(signatureChanged=1)`);
     }
@@ -2710,9 +2760,9 @@ function drawTerrain() {
        night tint - or a plain day when the story has said nothing. The flat
        chart stays itself. */
     const scene = atlas.observations?.[atlas.observations.length - 1] || null;
-    const skyOn = !!settings().mapTerrainSky && settings().mapTerrain !== 'flat';
+    const skyOn = !!settings().mapTerrainSky;
     const tDraw = perfNow();
-    terrain.draw({
+    const drew = terrain.draw({
         width: els.stage.clientWidth,
         height: els.stage.clientHeight,
         dpr: window.devicePixelRatio || 1,
@@ -2725,10 +2775,15 @@ function drawTerrain() {
         sky: skyOn && scene ? skyFor(scene.hour) : null,
         acc: mapInk(terrainStore() || {}),
     });
+    if (!drew) return;
     const drawMs = perfNow() - tDraw;
     if (els.terrainStatus) els.terrainStatus.hidden = true;
     // how many frames the land has drawn - the quiet proof it is alive
     terrainCanvas.dataset.draws = String((Number(terrainCanvas.dataset.draws) || 0) + 1);
+    if (!terrainShown) {
+        terrainShown = true;
+        renderWin();
+    }
     if (ALIGN_DEBUG) {
         const badge = els.chart.querySelector('[data-mz-align-badge]');
         if (badge) badge.textContent = `${terrainCanvas.width}\u00d7${terrainCanvas.height} \u00b7 ${TERRAIN_QUALITY[terrain.quality].name}`;
