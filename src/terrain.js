@@ -487,7 +487,7 @@ precision highp float;
 #define SIG 28.
 out vec4 fragColor;
 uniform vec2 uRes,uCenter,uSeedV;
-uniform float uZ,uScale,uTime,uOct,uFog,uFogOnly,uNight;
+uniform float uZ,uScale,uTime,uOct,uFog,uNight;
 uniform vec3 uAcc,uSea,uShallow,uTownC,uTint,uSun;
 uniform int uNR;
 uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
@@ -656,12 +656,6 @@ void main(){
     fogA=(1.-rev)*.88;
   }
 
-
-  if(uFogOnly>.5){
-    /* the flat chart keeps its own ground: the veil alone rides above it */
-    fragColor=vec4(fogC,fogA);
-    return;
-  }
 
   col=mix(col,fogC,fogA);
   col+=(h21(gl_FragCoord.xy)-.5)/255.;
@@ -836,7 +830,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
      */
     const draw = ({
         width, height, dpr = 1, tx = 0, ty = 0, s = 1, interact = false,
-        time = 0, sky = null, fog = false, fogOnly = false, acc = '#77c2aa',
+        time = 0, sky = null, fog = false, acc = '#77c2aa',
     }) => {
         if (!scene) return;
         const q = TERRAIN_QUALITY[qIndex];
@@ -860,7 +854,6 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         gl.uniform1f(U.uTime, time);
         gl.uniform1f(U.uOct, Math.min(q.oct, Math.max(3, Math.round(3 + Math.log2(Math.max(0.5, s)) * 1.5 + (q.oct - 4) / 2))));
         gl.uniform1f(U.uFog, fog ? 1 : 0);
-        gl.uniform1f(U.uFogOnly, fogOnly ? 1 : 0);
         gl.uniform1f(U.uNight, skyNow.night || 0);
         gl.uniform3fv(U.uTint, skyNow.tint);
         gl.uniform3fv(U.uSun, skyNow.sun);

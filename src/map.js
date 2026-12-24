@@ -170,12 +170,12 @@ function terrainOn() {
     return !!terrain && !!terrainCanvas && settings().mapTerrain !== 'flat' && !insideKey;
 }
 
-/** The canvas draws for the land - and, over the flat chart, for the fog
-    veil alone. */
+/** The canvas draws for the land - only where the shader paints it. Flat
+    never uses the canvas: it has no land and no veil. */
 function terrainLayerOn() {
     if (mapMode() === 'diorama') return false;
     if (!terrain || !terrainCanvas || insideKey) return false;
-    return settings().mapTerrain !== 'flat' || !!settings().mapTerrainFog;
+    return settings().mapTerrain !== 'flat';
 }
 
 const svg = name => `<svg class="ico" aria-hidden="true"><use href="#mz-i-${name}"/></svg>`;
@@ -1839,7 +1839,7 @@ function fullSvg(width, height, mode = 'full') {
     const t0 = perfNow();
     const out = renderChart(mode);
     const tier = view.s < 0.5 ? 0 : view.s < 1.1 ? 1 : 2;
-    const svg = `<svg class="mzc${terrainOn() ? ' has-terrain' : terrainLayerOn() ? ' has-veil' : ''}" data-style="contour" data-zoom="${tier}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}">${out.defs}<g class="mzc-world" style="transform-origin:0 0;transform:${worldMatrix(view)}"><rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</g></svg>`;
+    const svg = `<svg class="mzc${terrainOn() ? ' has-terrain' : ''}" data-style="contour" data-zoom="${tier}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}">${out.defs}<g class="mzc-world" style="transform-origin:0 0;transform:${worldMatrix(view)}"><rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</g></svg>`;
     if (PERF_DEBUG) perfLog(`fullSvg(${mode})`, perfNow() - t0, `(svg=${svg.length} chars)`);
     return svg;
 }
@@ -2557,10 +2557,9 @@ function stopMapWork() {
 /** Whether the current mode/look has any use for the shader canvas. */
 function terrainWanted() {
     if (mapMode() === 'diorama' || insideKey) return false;
-    /* Flat, and no fog veil over it: the canvas would never draw. No WebGL
-       at all then - and when a setting brings the land (or the veil) back,
-       the next draw makes it here. */
-    return settings().mapTerrain !== 'flat' || !!settings().mapTerrainFog;
+    /* Flat never uses the canvas: no land, no veil, no weather. When the
+       look comes back to Ink the next draw makes the land here. */
+    return settings().mapTerrain !== 'flat';
 }
 
 function ensureTerrain() {
@@ -2619,7 +2618,7 @@ function ensureTerrain() {
             make();
             renderWin();
         });
-        /* The chart dresses for the land (has-terrain / has-veil) only once
+        /* The chart dresses for the land (has-terrain) only once
            the canvas exists - the same repaint the context-restore path
            takes. */
         renderWin();
@@ -2661,8 +2660,8 @@ function scheduleTerrain() {
 }
 
 function drawTerrain() {
-    /* Diorama has its own ground; a deck and Flat-without-fog have no land
-       either. Anything still queued from the old mode stops here whole. */
+    /* Diorama has its own ground; a deck and Flat have no land either.
+       Anything still queued from the old mode stops here whole. */
     if (!terrainWanted()) {
         stopTerrainWork();
         return;
@@ -2722,8 +2721,7 @@ function drawTerrain() {
         s: view.s,
         interact: performance.now() - lastViewChange < 140,
         time: animate ? (performance.now() - terrainT0) / 1000 : 0,
-        fog: !!settings().mapTerrainFog && settings().mapTerrain !== 'flat',
-        fogOnly: settings().mapTerrain === 'flat',
+        fog: !!settings().mapTerrainFog,
         sky: skyOn && scene ? skyFor(scene.hour) : null,
         acc: mapInk(terrainStore() || {}),
     });
