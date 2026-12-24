@@ -9,9 +9,9 @@
  * ground live in settings.
  */
 
-import { PIN_R, hashFold, trailWalks } from './mapdata.js';
+import { PIN_R, trailWalks } from './mapdata.js';
 import { fitLabel } from './mapplan.js';
-import { inkTint, mapInk, skyFor } from './terrain.js';
+import { mapInk, skyFor } from './terrain.js';
 import { skyBody, skyStateOf } from './scene.js';
 import { mapGroundChoice, mapMode, settings, skyBodiesOn } from './settings.js';
 import { terrainStore } from './st.js';
@@ -57,8 +57,6 @@ export function createDiorama(host) {
     const f1 = host.f1;
     const labelLines = host.labelLines;
     const icon = host.icon;
-    const blob = host.blob;
-    const blobTop = host.blobTop;
     const lotTiles = host.lotTiles;
     const paint = host.paint;
     const PERF_DEBUG = new URLSearchParams(location.search).has('mzmapperf');
@@ -364,7 +362,6 @@ const dioBoxHit = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > 
 function dioBuildScene(w, h, key) {
     const flat = flattenWorld(host.layout());
     const sky = dioSkyState();
-    const rec = terrainStore() || {};
     const terrainOn = dioTerrainActive();
     const extent = dioramaExtent(storyBounds(host.layout()));
     const nowItem = host.derived() && host.derived().nowId ? host.layout().anchor(host.derived().nowId) : null;
@@ -396,56 +393,6 @@ function dioBuildScene(w, h, key) {
         roomRefs: tag.rooms.map(id => roomById.get(id)).filter(Boolean),
         pinRefs: tag.pins.map(id => pinById.get(id)).filter(Boolean),
     }));
-
-    // the non-lot territories (regions / cities / outdoor containers) stay on
-    // the ground as blobs with their names, upright in screen space
-    const rootFoldOf = id => {
-        let node = host.atlas().nodes[id];
-        while (node && node.parentId) node = host.atlas().nodes[node.parentId];
-        return node ? node.fold : '';
-    };
-    const containers = host.layout().order.filter(item => !item.pin && !item.lot && !item.wing && !item.attach);
-    const labelLotsSet = host.labelLots() ? host.labelLots().ids : null;
-    const isLotNode = node => !!labelLotsSet && labelLotsSet.has(node.id);
-    const inLotNode = node => {
-        for (let up = node.parentId ? host.atlas().nodes[node.parentId] : null; up; up = up.parentId ? host.atlas().nodes[up.parentId] : null) {
-            if (labelLotsSet && labelLotsSet.has(up.id)) return true;
-        }
-        return false;
-    };
-    const hasIndoorBelow = node => !!host.lotClasses() && (node.children || []).some(id => {
-        const kid = host.atlas().nodes[id];
-        return kid && (host.lotClasses().get(id) === 'indoor' || hasIndoorBelow(kid));
-    });
-    const territories = containers.map(item => {
-        const node = item.n;
-        const level = Number.isFinite(node.level) ? node.level : 3;
-        const cls = node.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
-        const amp = level === 0 ? 0.32 : level === 1 ? 0.26 : 0.21;
-        const pure = !node.stops && !isLotNode(node) && !inLotNode(node);
-        const wing = !isLotNode(node) && inLotNode(node);
-        const inner = pure || wing;
-        const dirt = !!(host.lotInfo() && level >= 2 && !hasIndoorBelow(node));
-        const seed = hashFold(node.fold);
-        return {
-            id: node.id,
-            key: node.key,
-            name: node.name,
-            node,
-            level,
-            cls,
-            dirt,
-            inner,
-            label: inner ? node.name.toUpperCase() : node.name,
-            ax: item.ax,
-            ay: item.ay,
-            r: item.r,
-            tint: inkTint(rec, rootFoldOf(node.id)),
-            d: blob(item.ax, item.ay, item.r, seed, amp),
-            top: blobTop(item.ax, item.ay, item.r, seed, amp),
-            amp,
-        };
-    });
 
     // journeys: the same dotted legs the 2D chart draws, laid flat on the ground
     const pointFor = id => host.layout().anchor(id);
@@ -501,7 +448,6 @@ function dioBuildScene(w, h, key) {
         pins,
         tags,
         lots,
-        territories,
         legs,
         nowKey,
         sky,
@@ -525,17 +471,6 @@ function dioFlatMarkup(scene) {
     const tint = scene.sky.tint;
     const tintColor = `rgb(${tint.map(v => Math.round(Math.min(1, v) * 255)).join(',')})`;
     const night = scene.sky.night || 0;
-
-    const terrRings = [];
-    const terrBlobs = [];
-    for (const t of scene.territories) {
-        if (t.level === 0) {
-            for (let k = 3; k >= 1; k -= 1) {
-                terrRings.push(`<path class="mzc-ring r${k}" style="--mzc-tint:${t.tint}" d="${blob(t.ax, t.ay, t.r + k * 15, hashFold(t.node.fold) + k, 0.11)}"/>`);
-            }
-        }
-        terrBlobs.push(`<path class="mzc-terr mzc-${t.cls}${t.dirt ? ' is-dirt' : ''}" data-node="${esc(t.key)}" data-dio-terr="${esc(t.key)}" style="--mzc-tint:${t.tint}" d="${t.d}"/>`);
-    }
 
     const trailEls = [];
     if (host.trails()) {
@@ -599,7 +534,6 @@ function dioFlatMarkup(scene) {
         ? ''
         : `<rect class="dio-tint" x="0" y="0" width="10" height="10" fill="${tintColor}" style="mix-blend-mode:multiply"/>`;
     return `${ground}
-<g class="dio-terrs">${terrRings.join('')}${terrBlobs.join('')}</g>
 <g class="dio-trails">${trailEls.join('')}</g>
 <g class="dio-under">${underGroups.join('')}${freeRings}</g>
 ${tintRect}
@@ -627,14 +561,12 @@ function dioCollectRefs(scene, root) {
         hit: root.querySelector('.dio-hit'),
         marks: root.querySelector('.dio-marks'),
         lotEls: new Map(),
-        terrByKey: new Map(),
     };
     for (const el of root.querySelectorAll('[data-dio-lotflat]')) {
         const id = el.dataset.dioLotflat;
         if (!refs.lotEls.has(id)) refs.lotEls.set(id, []);
         refs.lotEls.get(id).push(el);
     }
-    for (const el of root.querySelectorAll('[data-dio-terr]')) refs.terrByKey.set(el.dataset.dioTerr, el);
     scene.refs = refs;
 }
 
@@ -1053,13 +985,7 @@ function dioFrame() {
         }
     }
 
-    // 4. selected territory outlines
-    for (const t of scene.territories) {
-        const el = refs.terrByKey.get(t.key);
-        if (el) el.classList.toggle('is-sel', selKey === t.key);
-    }
-
-    // 5. visibility lists + the selected room's projected floor
+    // 4. visibility lists + the selected room's projected floor
     const roomVis = new Map();
     for (const r of scene.rooms) {
         if (r.lotId && lotVis.get(r.lotId) === false) {
@@ -1119,23 +1045,7 @@ function dioFrame() {
     }
     paint(refs.hit, hit);
 
-    // 8. marks: territory names, tag leaders, room labels, pin labels, tag texts
-    let terrNames = '';
-    for (const t of scene.territories) {
-        const q = dioProject(cam, t.top.x, t.top.y, 0);
-        if (q[0] < -220 || q[0] > w + 220 || q[1] < -80 || q[1] > h + 80) continue;
-        // container names ride the zoom like the 2D chart's (tiny at a far look)
-        if (t.level === 0) {
-            const size = clampNum(42 * cam.s, 6, 64);
-            if (size < 7) continue;
-            terrNames += `<text class="dio-terr-name is-region" x="${f1(q[0])}" y="${f1(q[1])}" text-anchor="middle" font-size="${f1(size)}" stroke-width="${f1(size * 0.06)}">${esc(t.name.toUpperCase())}</text>`;
-        } else {
-            const size = (t.inner ? 8.2 : 12.5) * cam.s;
-            if (size < 6) continue;
-            terrNames += `<text class="dio-terr-name ${t.inner ? 'is-inner' : 'is-site'}" x="${f1(q[0])}" y="${f1(q[1])}" text-anchor="middle" font-size="${f1(size)}" stroke-width="${f1(size * 0.32)}">${esc(t.label)}</text>`;
-        }
-    }
-
+    // 5. marks: tag leaders, room labels, pin labels, tag texts
     let roomLabels = '';
     for (const r of scene.rooms) {
         if (!roomVis.get(r)) continue;
@@ -1219,7 +1129,7 @@ function dioFrame() {
             tagTexts += `<text class="dio-tag is-${cls}" x="${f1(A[0])}" y="${f1(ty)}" text-anchor="middle" font-size="${size}">${esc(text)}</text>`;
         }
     }
-    paint(refs.marks, `${terrNames}${leaders}${roomLabels}${pinLabels}${tagTexts}`);
+    paint(refs.marks, `${leaders}${roomLabels}${pinLabels}${tagTexts}`);
     host.threadsOverlay()?.syncDiorama({
         atlas: host.atlas(),
         layout: host.layout(),
@@ -1284,7 +1194,7 @@ function dioZoomAt(cx, cy, factor) {
     dioMarkInteracting();
 }
 
-/** What is under a screen point: a pin (upright disc or its shadow), a room floor, or a territory. */
+/** What is under a screen point: a pin (upright disc or its shadow), a room floor, or a node element. */
 function dioPickAt(clientX, clientY) {
     if (!dioScene) return null;
     const rect = host.els().chart.getBoundingClientRect();
@@ -1311,7 +1221,7 @@ function dioPickAt(clientX, clientY) {
     }
     const el = document.elementFromPoint(clientX, clientY);
     const nodeEl = el && el.closest ? el.closest('[data-node]') : null;
-    if (nodeEl && nodeEl.dataset && nodeEl.dataset.node) return { kind: 'territory', key: nodeEl.dataset.node };
+    if (nodeEl && nodeEl.dataset && nodeEl.dataset.node) return { kind: 'node', key: nodeEl.dataset.node };
     return null;
 }
 

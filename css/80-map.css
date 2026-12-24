@@ -627,23 +627,11 @@
 .dio-leader-line.is-inner, .dio-leader-ring.is-inner { stroke: var(--mz-accent); }
 .dio-leader-dot.is-site { fill: var(--mz-text); }
 .dio-leader-dot.is-inner { fill: var(--mz-accent); }
-.dio-region-name { font-size: 28px; font-weight: 600; letter-spacing: .32em; opacity: .5; }
 .mzc-dio .mzc-lot-name { opacity: 1; }
 
-/* container blobs become quiet washes over the terrain / fallback ground and
-   their names scale with the zoom like the 2D chart's (upright, screen space) */
-.mzc-dio .mzc-terr { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 14%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 45%, transparent); stroke-opacity: .85; stroke-width: 1.2px; stroke-dasharray: 4 4; }
-.mzc-dio .mzc-terr.is-dirt { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 10%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 40%, transparent); }
-.dio-terr-name { pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-linejoin: round; stroke-opacity: .7; }
-.dio-terr-name.is-region { fill: var(--mzc-name); font-weight: 600; letter-spacing: .3em; opacity: .55; }
-.dio-terr-name.is-site { fill: color-mix(in srgb, var(--mz-text) 94%, transparent); font-weight: 650; letter-spacing: .05em; }
-.dio-terr-name.is-inner { fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); font-weight: 650; letter-spacing: .16em; }
-.dio-region-name { display: none; }
-
-/* the flat layer stays out of the pointer's way except the
-   territory blobs, which keep their click-to-select like the 2D chart */
+/* the flat layer stays out of the pointer's way (the diorama's clicks are
+   resolved geometrically by the stage) */
 .dio-flatwrap * { pointer-events: none; }
-.mzc-dio .dio-flatwrap .mzc-terr { pointer-events: visiblePainted; cursor: pointer; }
 
 .mzc-dio .dio-haze { pointer-events: none; }
 
