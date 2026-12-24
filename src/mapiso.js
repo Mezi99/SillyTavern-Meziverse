@@ -1,9 +1,9 @@
 /**
- * The diorama's pure core (LAB-DIORAMA - APPROVED v2.18.0, shipped as the
- * map's Diorama mode): the tilted, rotatable camera, the flattened Floorplan
- * world, the painter order, wall/door/height maths, the focus clamp and the
- * sky palette. Nothing here touches the DOM, settings or storage - map.js is
- * the stage that calls these.
+ * The diorama's pure core (shipped as the map's Diorama mode): the tilted,
+ * rotatable camera, the flattened Floorplan world, the painter order,
+ * wall/door/height maths, the focus clamp and the sky palette. Nothing here
+ * touches the DOM, settings or storage - mapdiorama.js is the stage that
+ * calls these.
  *
  * The camera is orthographic: a ground point (x, y) at height z projects
  * with one 2x2 matrix plus a shift, which is why the flat layer is a single

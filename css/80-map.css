@@ -17,7 +17,7 @@
     --mzc-halo: var(--mz-surface-solid);
     --mzc-trail: var(--mz-accent);
     --mzc-flag: var(--mz-flag);
-    /* LAB-FLOORPLAN: the ground and floor families (3.1). The mix puts the
+    /* the ground and floor families (3.1). The mix puts the
        dark skin at the designer's judged hexes; every other skin follows
        from its own surface. The lightness ordering is the rule: site ground
        quietest and cool, the building's ground darker and warm, the bare
@@ -193,7 +193,7 @@
 .mzc-pin.is-passed .mzc-pin-ring { stroke-width: 1px; stroke-opacity: .55; }
 .mzc-pin.is-passed .mzc-pin-label { font-size: 8px; }
 .mzc-pin-label { fill: var(--mz-text); font-size: 9px; font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.2px; stroke-linejoin: round; stroke-opacity: .85; }
-/* LAB-FLOORPLAN: a room's label and chip gate on the zoom like a pin's -
+/* a room's label and chip gate on the zoom like a pin's -
    one type system, indoor and outdoor alike */
 .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel) { opacity: 0; transition: opacity var(--mz-dur) var(--mz-ease); }
 .mzc[data-zoom="2"] .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc[data-zoom="2"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel),
@@ -510,8 +510,8 @@
 #mz-root[data-mz-motion="reduced"] .mzc-ping, #mz-root[data-mz-motion="reduced"] .mzc-leg.is-last { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mzc-ping, .mzc-leg.is-last { animation: none; } .mzc-world { transition: none; } }
 
-/* ---------- LAB-FLOORPLAN: lots and floor plans (APPROVED v2.17.5 - the map's
-   Floorplan mode; these rules live only in that mode) ----------
+/* ---------- lots and floor plans (the map's Floorplan mode; these rules
+   live only in that mode) ----------
    The plate and its fine dotted outline, hairline walls, picture-filled
    rooms, door swings and dotted trails. Theme tokens only; the mock's
    parchment values guide the alphas. The plan draws whole at every zoom,
@@ -586,7 +586,7 @@
 .mzc-roomlabel { fill: #f1ebdd; font-weight: 600; letter-spacing: .2px; paint-order: stroke; stroke: #0c0a08; stroke-opacity: .88; stroke-linejoin: round; pointer-events: none; }
 .mzc-roomlabel.is-pic { fill: #fff; }
 
-/* LAB-FLOORPLAN: a room's picture rests muted; the story's room, the
+/* a room's picture rests muted; the story's room, the
    selected room and a hovered room show it as it is. Saturation only -
    never dimmed, never tinted. Outdoor pins stay full colour. Full colour
    is saturate(1), never filter:none - one rendering path keeps the label
@@ -609,7 +609,7 @@
 .mzc-alignlots text { fill: #e33; font-size: 10px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; }
 
 
-/* ---------- LAB-DIORAMA (APPROVED v2.18.0 - the map's Diorama mode): the diorama's own canvas ---------- */
+/* ---------- the diorama stage ---------- */
 
 .mzc-dio { cursor: grab; background: transparent; }
 .mzc-dio.is-panning { cursor: grabbing; }
@@ -633,7 +633,7 @@
 .dio-region-name { font-size: 28px; font-weight: 600; letter-spacing: .32em; opacity: .5; }
 .mzc-dio .mzc-lot-name { opacity: 1; }
 
-/* LAB-DIORAMA: container blobs become quiet washes over the tile ground and
+/* container blobs become quiet washes over the tile ground and
    their names scale with the zoom like the 2D chart's (upright, screen space) */
 .mzc-dio .mzc-terr { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 14%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 45%, transparent); stroke-opacity: .85; stroke-width: 1.2px; stroke-dasharray: 4 4; }
 .mzc-dio .mzc-terr.is-dirt { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 10%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 40%, transparent); }
@@ -643,7 +643,7 @@
 .dio-terr-name.is-inner { fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); font-weight: 650; letter-spacing: .16em; }
 .dio-region-name { display: none; }
 
-/* LAB-DIORAMA: the flat layer stays out of the pointer's way except the
+/* the flat layer stays out of the pointer's way except the
    territory blobs, which keep their click-to-select like the 2D chart */
 .dio-flatwrap * { pointer-events: none; }
 .mzc-dio .dio-flatwrap .mzc-terr { pointer-events: visiblePainted; cursor: pointer; }
