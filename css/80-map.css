@@ -618,6 +618,24 @@
 .dio-lotglow { pointer-events: none; }
 .dio-pin { opacity: 1; }
 .dio-pin.is-passed { opacity: .9; }
+/* all containers stay on the stage as outline-only territories (the terrain
+   stays clean: no fill washes, no extra rings); line weight/dash reads the
+   containment level, tinted from the root region like the 2D chart */
+.dio-terr-outline { fill: none; stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 62%, transparent); stroke-width: 1.2px; stroke-opacity: .78; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dio-terr-outline.is-region { stroke-width: 1.7px; stroke-dasharray: 11 6; stroke-opacity: .68; }
+.dio-terr-outline.is-city { stroke-width: 1.3px; stroke-dasharray: 6 5; stroke-opacity: .8; }
+.dio-terr-outline.is-plot { stroke-width: 1px; stroke-dasharray: 2.5 4; stroke-opacity: .82; }
+.dio-terr-outline.is-mobile { stroke-width: 1.1px; stroke-dasharray: 8 5; stroke-opacity: .8; }
+.dio-terr-outline.is-sel { stroke: var(--mz-accent); stroke-width: 2px; stroke-dasharray: none; stroke-opacity: 1; }
+.dio-terr-pinring { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 12%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 78%, transparent); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
+.dio-terr-pin { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 88%, white); stroke: rgba(8, 10, 12, .65); stroke-width: .8px; vector-effect: non-scaling-stroke; }
+.dio-terr-leader { fill: none; stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 62%, transparent); stroke-width: 1px; stroke-opacity: .8; vector-effect: non-scaling-stroke; }
+.dio-terr-name { pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-linejoin: round; stroke-opacity: .72; }
+.dio-terr-name.is-region { fill: var(--mzc-name); letter-spacing: .3em; opacity: .55; }
+.dio-terr-name.is-city { fill: color-mix(in srgb, var(--mz-text) 90%, transparent); letter-spacing: .12em; opacity: .9; }
+.dio-terr-name.is-site { fill: color-mix(in srgb, var(--mz-text) 94%, transparent); letter-spacing: .04em; }
+.dio-terr-name.is-inner { fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); letter-spacing: .14em; }
+.dio-terr-name.is-sel { opacity: 1; }
 .dio-tag { fill: var(--mz-text); font-weight: 650; stroke: rgba(8, 10, 12, .92); pointer-events: none; }
 .dio-tag.is-site { letter-spacing: .05em; stroke-width: 4px; }
 .dio-tag.is-inner { fill: var(--mz-accent); letter-spacing: .16em; stroke-width: 3px; }
@@ -627,6 +645,9 @@
 .dio-leader-line.is-inner, .dio-leader-ring.is-inner { stroke: var(--mz-accent); }
 .dio-leader-dot.is-site { fill: var(--mz-text); }
 .dio-leader-dot.is-inner { fill: var(--mz-accent); }
+.is-dio-vehicle { pointer-events: none; }
+.is-dio-vehicle.is-now .mzc-pin-ring { stroke: var(--mz-accent); stroke-width: 2.4px; }
+.is-dio-vehicle.is-sel .mzc-pin-ring { stroke: var(--mz-text); stroke-width: 2.6px; }
 .mzc-dio .mzc-lot-name { opacity: 1; }
 
 /* the flat layer stays out of the pointer's way (the diorama's clicks are

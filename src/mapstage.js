@@ -65,13 +65,23 @@ export function dioramaRegionRadius(radius, water, extent, threshold = DIO_WATER
     return Math.max(r, 3 * e);
 }
 
-/** Per-root bake radii for the Diorama, reading water from the terrain record. */
+/** Whether a Diorama layout is a single master location (land may expand to the horizon). */
+export function dioramaExpands(roots) {
+    return (roots || []).length <= 1;
+}
+
+/** Per-root bake radii for the Diorama, reading water from the terrain record.
+ *  Only a single master location expands; multiple continents keep their own
+ *  radii so they stay separate landmasses like Node/Floorplan. */
 export function dioramaRegionRadii(roots, record, extent, threshold = DIO_WATER_EXPAND_LIMIT) {
-    return (roots || []).map(root => {
+    const list = roots || [];
+    const expand = dioramaExpands(list);
+    return list.map(root => {
         const fold = root && root.n ? root.n.fold : '';
         const water = Number(record?.regions?.[fold]?.water);
+        const own = Number.isFinite(root?.r) ? root.r : 0;
         return {
-            radius: dioramaRegionRadius(root && root.r, water, extent, threshold),
+            radius: expand ? dioramaRegionRadius(own, water, extent, threshold) : own,
             water: Number.isFinite(water) ? water : 0,
         };
     });

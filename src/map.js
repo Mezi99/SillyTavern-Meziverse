@@ -2862,6 +2862,9 @@ const diorama = createDiorama({
     insideKey: () => insideKey,
     flagsShown: () => flagsShown,
     trails: () => trails,
+    lotClasses: () => lotClasses,
+    labelLots: () => labelLots,
+    lotInfo: () => lotInfo,
     lastSignature: () => lastSignature,
     layoutDepth: () => layoutDepth,
     layoutPlans: () => layoutPlans,
@@ -2881,6 +2884,8 @@ const diorama = createDiorama({
     f1,
     labelLines,
     icon,
+    blob,
+    blobTop,
     lotTiles: LOT_TILES,
     resetDialDrag: () => {
         dialDrag = null;

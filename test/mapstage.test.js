@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
     DIO_WATER_EXPAND_LIMIT,
     dioramaExtent,
+    dioramaExpands,
     dioramaRegionRadii,
     dioramaRegionRadius,
     storyBounds,
@@ -54,7 +55,17 @@ test('mapstage: region radius expands land-heavy regions, keeps water-heavy ones
     assert.equal(DIO_WATER_EXPAND_LIMIT, 0.5);
 });
 
-test('mapstage: dioramaRegionRadii reads water from each root fold in the record', () => {
+test('mapstage: dioramaRegionRadii expands a single master location by water ratio', () => {
+    const record = { regions: { land: { water: 0.2 }, coast: { water: 0.8 }, missing: {} } };
+    const land = dioramaRegionRadii([{ n: { fold: 'land' }, r: 300 }], record, 500);
+    assert.equal(land[0].radius, 1500);
+    const coast = dioramaRegionRadii([{ n: { fold: 'coast' }, r: 500 }], record, 500);
+    assert.equal(coast[0].radius, 500);
+    const fallback = dioramaRegionRadii([{ n: { fold: 'missing' }, r: 200 }], record, 500);
+    assert.equal(fallback[0].radius, 1500, 'missing region reads as water 0 (land-heavy)');
+});
+
+test('mapstage: multiple master locations keep their own radii so they stay separate landmasses', () => {
     const roots = [
         { n: { fold: 'land' }, r: 300 },
         { n: { fold: 'coast' }, r: 500 },
@@ -62,8 +73,11 @@ test('mapstage: dioramaRegionRadii reads water from each root fold in the record
     ];
     const record = { regions: { land: { water: 0.2 }, coast: { water: 0.8 } } };
     const radii = dioramaRegionRadii(roots, record, 500);
-    assert.equal(radii[0].radius, 1500);
+    assert.equal(radii[0].radius, 300);
     assert.equal(radii[1].radius, 500);
-    assert.equal(radii[2].radius, 1500, 'missing region reads as water 0 (land-heavy)');
+    assert.equal(radii[2].radius, 200);
     assert.equal(radii[1].water, 0.8);
+    assert.equal(dioramaExpands(roots), false);
+    assert.equal(dioramaExpands([{ n: { fold: 'land' }, r: 300 }]), true);
+    assert.equal(dioramaExpands([]), true);
 });

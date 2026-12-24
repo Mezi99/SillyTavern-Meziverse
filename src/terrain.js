@@ -27,7 +27,7 @@
  */
 
 import { hashFold, trailWalks, walkSegments } from './mapdata.js';
-import { dioramaRegionRadius } from './mapstage.js';
+import { dioramaRegionRadii } from './mapstage.js';
 import { bakeBox, bakeResolution, growBox, heightSignature, stripRects } from './terrainbake.js';
 import { TERRAIN_BAKE_FS, TERRAIN_LIGHT_FS, TERRAIN_LIVE_FS, TERRAIN_VS } from './terrainshaders.js';
 
@@ -1153,12 +1153,13 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         const regionRatios = [];
         const bakeRoots = [];
         const dioramaMode = mode === 'diorama';
+        const dioramaRadii = dioramaMode ? dioramaRegionRadii(roots, record, extent) : null;
         roots.forEach((root, i) => {
             const fold = root.n.fold;
             const region = (record && record.regions && record.regions[fold])
                 || { ...ratiosFromText([], fold), colors: paletteFromSamples([], fold) };
             const rand = randomFrom(hashFold(fold));
-            const radius = dioramaMode ? dioramaRegionRadius(root.r, region.water, extent) : root.r;
+            const radius = dioramaRadii ? (dioramaRadii[i]?.radius ?? root.r) : root.r;
             reg.set([root.ax, root.ay, radius, 0], i * 4);
             regB.set([rand() * 6, rand() * 6, rand() * 6, 0.32], i * 4);
             regP.set([region.rugged, region.forest, region.water, 0], i * 4);
