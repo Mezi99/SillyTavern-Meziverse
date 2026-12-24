@@ -28,8 +28,19 @@ float fbm(vec2 p,float oct){float a=.5,s=0.,n=0.;for(int i=0;i<8;i++){if(float(i
 float ss(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3.-2.*t);}
 `;
 
+const ROADS = `
+float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
+float roadDist(vec2 p){
+  vec2 wp=p+(vec2(vn(p*.045),vn(p*.045+9.))-.5)*16.;
+  float d=1e4;
+  for(int i=0;i<MAXL;i++){if(i>=uNL)break;d=min(d,segD(wp,uLeg[i].xy,uLeg[i].zw));}
+  return d;
+}
+float roadField(vec2 p,float w,float aa){return 1.-ss(w*.5,w*.5+aa,roadDist(p));}
+`;
+
 const FIELDS = `
-/* the same radial blob the SVG draws, as a field: positive inside */
+${ROADS}/* the same radial blob the SVG draws, as a field: positive inside */
 void regionField(vec2 p,out float S,out int rid){
   float best=-1e4;int bi=0;
   for(int i=0;i<MAXR;i++){if(i>=uNR)break;
@@ -63,14 +74,6 @@ float landHull(vec2 p){
   }}
   return t;
 }
-float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
-float roadDist(vec2 p){
-  vec2 wp=p+(vec2(vn(p*.045),vn(p*.045+9.))-.5)*16.;
-  float d=1e4;
-  for(int i=0;i<MAXL;i++){if(i>=uNL)break;d=min(d,segD(wp,uLeg[i].xy,uLeg[i].zw));}
-  return d;
-}
-float roadField(vec2 p,float w,float aa){return 1.-ss(w*.5,w*.5+aa,roadDist(p));}
 
 /* land height, 0.30 is the sea line */
 float elev(vec2 p,float towns,float oct,out float landV,out int rid,out float mount){
@@ -224,8 +227,8 @@ export const TERRAIN_LIGHT_FS = `${HEAD}
 uniform vec2 uRes,uCenter,uSeedV;
 uniform float uZ,uScale,uTime,uOct,uFog,uNight;
 uniform vec3 uAcc,uSea,uShallow,uTownC,uTint,uSun;
-uniform int uNR,uNP;
-uniform vec4 uRegP[MAXR],uPin[MAXP];
+uniform int uNR,uNP,uNL;
+uniform vec4 uRegP[MAXR],uPin[MAXP],uLeg[MAXL];
 uniform vec3 uRC[MAXR*3];
 uniform float uRelief,uForest,uTowns;
 uniform sampler2D uBake;
@@ -239,6 +242,7 @@ uniform vec3 uHaze;
 uniform float uWet,uSnow,uDry,uIce,uMist,uCloud,uWind;
 ${NOISE}
 ${WATER}
+${ROADS}
 vec4 bakeAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN-.5;vec2 i=floor(t),f=t-i;int n=int(uN);
   ivec2 a=clamp(ivec2(i),ivec2(0),ivec2(n-1)),b=clamp(ivec2(i)+ivec2(1),ivec2(0),ivec2(n-1));
   vec4 v00=texelFetch(uBake,ivec2(a.x,a.y),0),v10=texelFetch(uBake,ivec2(b.x,a.y),0),v01=texelFetch(uBake,ivec2(a.x,b.y),0),v11=texelFetch(uBake,ivec2(b.x,b.y),0);
@@ -258,7 +262,14 @@ void main(){
   vec2 g=vec2(hx-h0,hy-h0)/eps;
   float roadW=max(1.5*clamp(uTowns,.3,1.4),px1*1.4);
   float roadAA=max(px1*.9,roadW*.32);
-  float road=(1.-ss(roadW*.5,roadW*.5+roadAA,B.b))*step(.01,uTowns);
+  /* the baked distance field cannot resolve roads thinner than a few texels
+     (at close zoom a road is ~2 world units wide while a texel can be 6+):
+     fall back to the exact live distance there, keep the baked field at the
+     far overview where it is crisp enough */
+  float roadTexel=max(uBox.z,uBox.w)/uN;
+  float roadD=B.b;
+  if (roadW < roadTexel*3.0) roadD=min(roadDist(p),32.);
+  float road=(1.-ss(roadW*.5,roadW*.5+roadAA,roadD))*step(.01,uTowns);
 ${shadeBody(true)}}`;
 
 export const TERRAIN_LIVE_FS = `${HEAD}
