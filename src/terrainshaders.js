@@ -130,6 +130,7 @@ function shadeBody(withEdge) {
   float fm=ss(.46,.62,fbm(sp*.028+11.,uOct)+(P.y*uForest-.5)*.55)*(1.-ss(.14,.26,hh))*(1.-ss(.1,.4,towns));
   float tw=ss(.32,.46,towns)*uTowns;
   float zf=ss(.55,1.5,uZ);
+  float snowDetail=uBakeTexel>0.?ss(.85,2.0,uBakeTexel/max(px1,1e-4)):0.;
 
   /* the ink look: dark land, accent contour lines, a lit shore */
   vec3 land=mix(vec3(.07,.13,.125),vec3(.15,.25,.225),ss(0.,.3,hh));
@@ -153,7 +154,9 @@ function shadeBody(withEdge) {
   float drift=uWind*(vn(sp*vec2(.03,.12)+vec2(t*.4,0.))-.5)*.35;
   land=mix(land,vec3(dot(land,vec3(.33)))*vec3(1.4,1.12,.8)+vec3(.10,.06,.0),uDry*.7);
   wat=mix(wat,wat*.7+vec3(.12,.09,.04),uDry*.5);
-  land=mix(land,vec3(.80,.86,.92)*(.55+.55*sh),clamp(uSnow*(1.-.55*road)*(1.-.6*tw)+drift*uSnow,0.,1.));
+  float snowGrain=(vn(sp*.12+9.)-.5)+.55*(vn(sp*.29+4.)-.5);
+  vec3 snowCol=vec3(.80,.86,.92)*(.58+.5*sh)*(1.+snowGrain*snowDetail*.32);
+  land=mix(land,snowCol,clamp(uSnow*(1.-.55*road)*(1.-.6*tw)+drift*uSnow,0.,1.));
   wat=mix(wat,vec3(.62,.74,.82)*(.7+.3*sh),uSnow*.85);
   float crack=1.-ss(.0,.06,vor(sp/40.).x);
   wat=mix(wat,vec3(.70,.82,.90)*(.65+.35*sh)-crack*.12,uIce*(1.-.3*ss(.24,.30,h0)));
@@ -234,6 +237,7 @@ uniform float uRelief,uForest,uTowns;
 uniform sampler2D uBake;
 uniform vec4 uBox;
 uniform float uN;
+uniform float uBakeTexel;
 uniform vec3 uEdgeColor;
 uniform float uEdgeFade;
 uniform mat2 uM;
@@ -248,6 +252,7 @@ vec4 bakeAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN-.5;vec2 i=floor(t),f=t-i;int n
   vec4 v00=texelFetch(uBake,ivec2(a.x,a.y),0),v10=texelFetch(uBake,ivec2(b.x,a.y),0),v01=texelFetch(uBake,ivec2(a.x,b.y),0),v11=texelFetch(uBake,ivec2(b.x,b.y),0);
   return mix(mix(v00,v10,f.x),mix(v01,v11,f.x),f.y);}
 int ridAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN;int n=int(uN);ivec2 a=clamp(ivec2(floor(t)),ivec2(0),ivec2(n-1));return int(texelFetch(uBake,a,0).a+.5);}
+float liveField(vec2 q){return (fbm(q*.065+23.,2.)-.5)*1.1+(vn(q*.19+11.)-.5)*.9;}
 void main(){
   vec2 px=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
   if(uMode>.5 && px.y*uCss < uHy){fragColor=vec4(0.);return;}
@@ -260,6 +265,18 @@ void main(){
   float eps=max(2.*px1,uBox.z/uN);
   float hx=bakeAt(p+vec2(eps,0.)).r,hy=bakeAt(p+vec2(0.,eps)).r;
   vec2 g=vec2(hx-h0,hy-h0)/eps;
+  /* live high-frequency height detail fades in once screen pixels fall below
+     the bake texel size: restores crisp shoreline/contour/snow micro-shading */
+  float liveMix=ss(.85,2.0,uBakeTexel/max(px1,1e-4));
+  if (liveMix>0.001) {
+    vec4 regP=uRegP[rid];
+    float dAmp=0.020*liveMix*clamp(regP.x*uRelief,.35,1.5);
+    float dh0=liveField(sp);
+    float dhx=liveField(sp+vec2(px1,0.));
+    float dhy=liveField(sp+vec2(0.,px1));
+    h0+=dh0*dAmp;
+    g+=vec2(dhx-dh0,dhy-dh0)*dAmp/max(px1,0.05);
+  }
   float roadW=max(1.5*clamp(uTowns,.3,1.4),px1*1.4);
   float roadAA=max(px1*.9,roadW*.32);
   /* the baked distance field cannot resolve roads thinner than a few texels
@@ -285,6 +302,7 @@ uniform mat2 uM;
 uniform float uMode,uCss,uHy,uHzL,uHzA;
 uniform vec3 uHaze;
 uniform float uWet,uSnow,uDry,uIce,uMist,uCloud,uWind;
+uniform float uBakeTexel;
 ${NOISE}
 ${FIELDS}
 ${WATER}

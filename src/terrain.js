@@ -1254,6 +1254,10 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         gl.uniform1f(U.uMist, Number(wx.mist) || 0);
         gl.uniform1f(U.uCloud, Number(wx.cloud) || 0);
         gl.uniform1f(U.uWind, Number(wx.wind) || 0);
+        const bakeTexel = pipeline !== 'live' && current
+            ? Math.max(current.box.w, current.box.h) / current.n
+            : 0;
+        gl.uniform1f(U.uBakeTexel, bakeTexel);
         if (isIso) {
             const cam = iso.cam;
             const cs = Math.max(0.0001, cam.s);
