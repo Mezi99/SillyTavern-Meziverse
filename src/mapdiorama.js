@@ -286,7 +286,7 @@ function dioTurnBy(delta) {
 
 function dioTerrainActive() {
     const terr = host.terrain ? host.terrain() : null;
-    return !!(terr && terr.ready && !terr.failed);
+    return !!terr;
 }
 
 function dioMakeSceneKey(w, h) {
@@ -882,7 +882,7 @@ function dioEnsureMotion() {
     const want = dioramaActive()
         && !!host.win() && !host.win().hidden
         && !!dioScene && !!dioScene.terrainOn
-        && !!terr && terr.ready && !terr.failed
+        && !!terr
         && !!settings().mapTerrainAnim && !settings().reducedMotion;
     if (!want) {
         dioCancelMotion();
@@ -913,7 +913,7 @@ function dioDrawTerrain(scene, cam) {
         dioStatusMessage('This map needs WebGL2 for its land. The chart still works.');
         return false;
     }
-    if (!scene.terrainOn || !terr || !terr.ready || terr.failed) {
+    if (!scene.terrainOn || !terr) {
         if (canvas) canvas.hidden = true;
         return false;
     }

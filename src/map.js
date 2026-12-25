@@ -174,7 +174,7 @@ function terrainOn() {
 /** The canvas draws for the land - only where the shader paints it. Flat
     never uses the canvas: it has no land and no veil; Diorama always does. */
 function terrainLayerOn() {
-    if (!terrain || !terrain.ready || !terrainCanvas || insideKey) return false;
+    if (!terrain || !terrainCanvas || insideKey) return false;
     if (mapMode() === 'diorama') return true;
     return settings().mapTerrain !== 'flat';
 }
@@ -2563,7 +2563,6 @@ function stopTerrainWork() {
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = 0;
     cancelTerrainBuild();
-    if (terrain) terrain.cancelBackground();
     if (terrainCanvas) terrainCanvas.hidden = true;
 }
 
@@ -2587,11 +2586,10 @@ function terrainWanted() {
 function ensureTerrain() {
     if (!terrainWanted()) return;
     if (terrain || terrainCanvas || terrainPending || !els.stage) return;
-    /* The land is the heaviest thing the map owns: a WebGL context and two
-       shaders, and on a cold driver that compile has taken seconds. So it
-       is made off the open's path - the chart appears at once and the land
-       joins it when the GPU is ready (as it already does after a context
-       restore). */
+    /* The land is the heaviest thing the map owns: a WebGL context and a
+       shader, and on a cold driver that compile has taken seconds. So it is
+       made off the open's path - the chart appears at once and the land joins
+       it when the GPU is ready (as it already does after a context restore). */
     terrainPending = true;
     terrainQueuedAt = perfNow();
     const runBuild = () => {
@@ -2613,49 +2611,19 @@ function ensureTerrain() {
         canvas.setAttribute('aria-hidden', 'true');
         canvas.hidden = true;
         els.stage.prepend(canvas);
-        let made = null;
+        terrainCanvas = canvas;
         const make = () => {
             const tCreate = perfNow();
-            made = createTerrain(canvas);
-            terrain = made;
+            terrain = createTerrain(canvas, { quality: matchMedia('(pointer:coarse)').matches ? 1 : 2 });
             terrainShown = false;
-            terrainUnavailable = !made || !!made.failed;
-            if (PERF_DEBUG) perfLog('terrain.create', perfNow() - tCreate, `(waited=${waitMs.toFixed(1)}ms)`);
-            if (!made) return;
+            terrainUnavailable = !terrain;
             terrainStory = null;
-            made.onReady = () => {
-                if (terrain !== made) return;
-                terrainUnavailable = false;
-                terrainDirty = true;
-                if (win && !win.hidden) {
-                    renderWin();
-                    if (!diorama.active()) scheduleTerrain();
-                }
-            };
-            made.onFailed = () => {
-                if (terrain !== made) return;
-                terrainUnavailable = true;
-                terrainShown = false;
-                terrainStory = null;
-                if (els.terrainStatus) els.terrainStatus.hidden = true;
-                if (terrainCanvas) terrainCanvas.hidden = true;
-                if (win && !win.hidden) renderWin();
-            };
-            made.onFrame = () => {
-                if (terrain !== made) return;
-                terrainDirty = true;
-                if (win && !win.hidden) {
-                    if (diorama.active()) diorama.requestFrame();
-                    else scheduleTerrain();
-                }
-            };
+            if (PERF_DEBUG) perfLog('terrain.create', perfNow() - tCreate, `(compile+GL setup; waited=${waitMs.toFixed(1)}ms)`);
         };
         make();
-        terrainCanvas = canvas;
-        if (!terrain || terrain.failed) {
-            terrainUnavailable = true;
-            terrainShown = false;
-            terrainStory = null;
+        if (!terrain) {
+            terrainCanvas = null;
+            canvas.remove();
             cancelTerrainBuild();
             if (win && !win.hidden) renderWin();
             return;
@@ -2683,10 +2651,8 @@ function ensureTerrain() {
                 els.terrainStatus.hidden = false;
             }
             make();
-            if (!terrain || terrain.failed) {
+            if (!terrain) {
                 terrainUnavailable = true;
-                terrainShown = false;
-                terrainStory = null;
                 if (win && !win.hidden) renderWin();
                 return;
             }
@@ -2695,9 +2661,10 @@ function ensureTerrain() {
             else scheduleTerrain();
         });
         /* The chart dresses for the land (has-terrain) only once the first
-           real frame has drawn - renderWin runs from drawTerrain then. */
+           real frame has drawn - renderWin runs from drawTerrain/dioDrawTerrain then. */
         renderWin();
-        if (!diorama.active()) scheduleTerrain();
+        if (diorama.active()) diorama.requestFrame();
+        else scheduleTerrain();
     };
     /* show the drawing status and let a frame paint before the shader
        compile takes the main thread - the wait must never look frozen */
@@ -2752,14 +2719,6 @@ function drawTerrain() {
     const t0 = perfNow();
     ensureTerrain();
     if (!terrain || !terrainCanvas) return;
-    if (terrain.failed) {
-        terrainUnavailable = true;
-        terrainShown = false;
-        terrainCanvas.hidden = true;
-        if (els.terrainStatus) els.terrainStatus.hidden = true;
-        return;
-    }
-    if (!terrain.ready) return; // async compile in flight; the status stays up
     const on = terrainLayerOn() && !win.hidden && document.visibilityState !== 'hidden' && atlas && layout;
     terrainCanvas.hidden = !on;
     if (!on) {
@@ -2873,7 +2832,7 @@ const diorama = createDiorama({
     threadsOverlay: () => threadsOverlay,
     terrain: () => terrain,
     terrainCanvas: () => terrainCanvas,
-    terrainFailed: () => terrainUnavailable || !!(terrain && terrain.failed),
+    terrainFailed: () => terrainUnavailable,
     ensureTerrain,
     terrainRecordForDraw: signature => terrainRecordForDraw(signature),
     terrainClock: () => (performance.now() - terrainT0) / 1000,

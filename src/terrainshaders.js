@@ -1,12 +1,9 @@
 /**
  * GLSL sources for the terrain renderer.
  *
- * One vertex shader (a fullscreen triangle), a bake pass that evaluates the
- * world height / towns / road distance / region id once per texel, a light
- * pass that reads those fields for every frame, and a live-field fallback
- * (single height evaluation + screen-space derivative gradient) for devices
- * that cannot render to a float texture. The shading body is shared so the
- * light pass and the fallback cannot drift apart.
+ * One live single-pass shader: height, towns, lakes, roads, weather and sky
+ * are evaluated per fragment every frame (no bake pass, no float targets).
+ * The same source serves Node/Floorplan and the Diorama's isometric camera.
  */
 
 export const TERRAIN_VS = `#version 300 es
@@ -30,13 +27,12 @@ float ss(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3
 
 const ROADS = `
 float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
-float roadDist(vec2 p){
+float roadField(vec2 p,float w,float aa){
   vec2 wp=p+(vec2(vn(p*.045),vn(p*.045+9.))-.5)*16.;
   float d=1e4;
   for(int i=0;i<MAXL;i++){if(i>=uNL)break;d=min(d,segD(wp,uLeg[i].xy,uLeg[i].zw));}
-  return d;
+  return 1.-ss(w*.5,w*.5+aa,d);
 }
-float roadField(vec2 p,float w,float aa){return 1.-ss(w*.5,w*.5+aa,roadDist(p));}
 `;
 
 /* Inland lake tuning: one block so the look is easy to tune or revert.
@@ -88,7 +84,7 @@ float landHull(vec2 p){
   return t;
 }
 
-/* land height, 0.30 is the sea line */
+/* land height, 0.30 is the sea line (lake tuning lives in INLAND_LAKE) */
 float elev(vec2 p,float towns,float oct,out float landV,out int rid,out float mount){
   float S;regionField(p,S,rid);
   vec2 sp=p+uSeedV;
@@ -126,9 +122,8 @@ float lines(float v,float w){float g=abs(fract(v-.5)-.5)/(fwidth(v)*w+1e-5);retu
 `;
 
 /* The shared shading body. Expects in scope: p, sp, px1, t, towns, h0, rid,
-   g (height gradient), road. The light pass adds the world-edge fade. */
-function shadeBody(withEdge) {
-    return `
+   g (height gradient), road. */
+const SHADE = `
   float shadeK=70.*clamp(uRelief,.2,1.6);
   vec3 nrm=normalize(vec3(-g.x*shadeK,-g.y*shadeK,1.));
   vec3 lightDir=normalize(vec3(uSun.x*.8-.45,-uSun.y*.8-.45,max(uSun.z,.15)+.55));
@@ -143,7 +138,6 @@ function shadeBody(withEdge) {
   float fm=ss(.46,.62,fbm(sp*.028+11.,uOct)+(P.y*uForest-.5)*.55)*(1.-ss(.14,.26,hh))*(1.-ss(.1,.4,towns));
   float tw=ss(.32,.46,towns)*uTowns;
   float zf=ss(.55,1.5,uZ);
-  float snowDetail=uBakeTexel>0.?ss(.85,2.0,uBakeTexel/max(px1,1e-4)):0.;
 
   /* the ink look: dark land, accent contour lines, a lit shore */
   vec3 land=mix(vec3(.07,.13,.125),vec3(.15,.25,.225),ss(0.,.3,hh));
@@ -168,7 +162,7 @@ function shadeBody(withEdge) {
   land=mix(land,vec3(dot(land,vec3(.33)))*vec3(1.4,1.12,.8)+vec3(.10,.06,.0),uDry*.7);
   wat=mix(wat,wat*.7+vec3(.12,.09,.04),uDry*.5);
   float snowGrain=(vn(sp*.12+9.)-.5)+.55*(vn(sp*.29+4.)-.5);
-  vec3 snowCol=vec3(.80,.86,.92)*(.58+.5*sh)*(1.+snowGrain*snowDetail*.32);
+  vec3 snowCol=vec3(.80,.86,.92)*(.58+.5*sh)*(1.+snowGrain*.32);
   land=mix(land,snowCol,clamp(uSnow*(1.-.55*road)*(1.-.6*tw)+drift*uSnow,0.,1.));
   wat=mix(wat,vec3(.62,.74,.82)*(.7+.3*sh),uSnow*.85);
   float crack=1.-ss(.0,.06,vor(sp/40.).x);
@@ -211,111 +205,23 @@ function shadeBody(withEdge) {
     float dh=max(px.y*uCss-uHy,0.);
     col=mix(col,uHaze,clamp(exp(-dh/uHzL),0.,1.)*uHzA);
   }
-${withEdge ? `  if(uEdgeFade>.5){
-    vec2 e=abs(p-(uBox.xy+.5*uBox.zw))/(.5*uBox.zw);
-    float f=ss(.85,1.15,max(e.x,e.y));
-    col=mix(col,uEdgeColor,f);
-  }
-` : ''}  col+=(h21(gl_FragCoord.xy)-.5)/255.;
+  col+=(h21(gl_FragCoord.xy)-.5)/255.;
   fragColor=vec4(col,1.);
 `;
-}
 
-export const TERRAIN_BAKE_FS = `${HEAD}
-uniform vec2 uSeedV;
-uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
-uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
-uniform int uNR,uNP,uNT,uNLand,uNL;
-uniform float uRelief,uWater;
-uniform vec4 uBox;
-uniform float uN;
-${NOISE}
-${FIELDS}
-void main(){
-  vec2 p=uBox.xy+gl_FragCoord.xy/uN*uBox.zw;
-  float towns=townField(p);
-  float landV,mountV;int rid;
-  float h0=elev(p,towns,6.0,landV,rid,mountV);
-  fragColor=vec4(h0,towns,min(roadDist(p),32.),float(rid));
-}`;
-
-export const TERRAIN_LIGHT_FS = `${HEAD}
-uniform vec2 uRes,uCenter,uSeedV;
-uniform float uZ,uScale,uTime,uOct,uFog,uNight;
-uniform vec3 uAcc,uSea,uShallow,uTownC,uTint,uSun;
-uniform int uNR,uNP,uNL;
-uniform vec4 uRegP[MAXR],uPin[MAXP],uLeg[MAXL];
-uniform vec3 uRC[MAXR*3];
-uniform float uRelief,uForest,uTowns;
-uniform sampler2D uBake;
-uniform vec4 uBox;
-uniform float uN;
-uniform float uBakeTexel;
-uniform vec3 uEdgeColor;
-uniform float uEdgeFade;
-uniform mat2 uM;
-uniform float uMode,uCss,uHy,uHzL,uHzA;
-uniform vec3 uHaze;
-uniform float uWet,uSnow,uDry,uIce,uMist,uCloud,uWind;
-${NOISE}
-${WATER}
-${ROADS}
-vec4 bakeAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN-.5;vec2 i=floor(t),f=t-i;int n=int(uN);
-  ivec2 a=clamp(ivec2(i),ivec2(0),ivec2(n-1)),b=clamp(ivec2(i)+ivec2(1),ivec2(0),ivec2(n-1));
-  vec4 v00=texelFetch(uBake,ivec2(a.x,a.y),0),v10=texelFetch(uBake,ivec2(b.x,a.y),0),v01=texelFetch(uBake,ivec2(a.x,b.y),0),v11=texelFetch(uBake,ivec2(b.x,b.y),0);
-  return mix(mix(v00,v10,f.x),mix(v01,v11,f.x),f.y);}
-int ridAt(vec2 p){vec2 t=(p-uBox.xy)/uBox.zw*uN;int n=int(uN);ivec2 a=clamp(ivec2(floor(t)),ivec2(0),ivec2(n-1));return int(texelFetch(uBake,a,0).a+.5);}
-float liveField(vec2 q){return (fbm(q*.065+23.,2.)-.5)*1.1+(vn(q*.19+11.)-.5)*.9;}
-void main(){
-  vec2 px=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
-  if(uMode>.5 && px.y*uCss < uHy){fragColor=vec4(0.);return;}
-  vec2 p=uMode>.5?uCenter+uM*((px-.5*uRes)*uCss):uCenter+(px-.5*uRes)/uScale;
-  vec2 sp=p+uSeedV;
-  float px1=uMode>.5?max(length(dFdx(p)),length(dFdy(p))):1./uScale;
-  float t=uTime;
-  vec4 B=bakeAt(p);
-  float towns=B.g,h0=B.r;int rid=clamp(ridAt(p),0,max(uNR-1,0));
-  float eps=max(2.*px1,uBox.z/uN);
-  float hx=bakeAt(p+vec2(eps,0.)).r,hy=bakeAt(p+vec2(0.,eps)).r;
-  vec2 g=vec2(hx-h0,hy-h0)/eps;
-  /* live high-frequency height detail fades in once screen pixels fall below
-     the bake texel size: restores crisp shoreline/contour/snow micro-shading */
-  float liveMix=ss(.85,2.0,uBakeTexel/max(px1,1e-4));
-  if (liveMix>0.001) {
-    vec4 regP=uRegP[rid];
-    float dAmp=0.020*liveMix*clamp(regP.x*uRelief,.35,1.5);
-    float dh0=liveField(sp);
-    float dhx=liveField(sp+vec2(px1,0.));
-    float dhy=liveField(sp+vec2(0.,px1));
-    h0+=dh0*dAmp;
-    g+=vec2(dhx-dh0,dhy-dh0)*dAmp/max(px1,0.05);
-  }
-  float roadW=max(1.5*clamp(uTowns,.3,1.4),px1*1.4);
-  float roadAA=max(px1*.9,roadW*.32);
-  /* the baked distance field cannot resolve roads thinner than a few texels
-     (at close zoom a road is ~2 world units wide while a texel can be 6+):
-     fall back to the exact live distance there, keep the baked field at the
-     far overview where it is crisp enough */
-  float roadTexel=max(uBox.z,uBox.w)/uN;
-  float roadD=B.b;
-  if (roadW < roadTexel*3.0) roadD=min(roadDist(p),32.);
-  float road=(1.-ss(roadW*.5,roadW*.5+roadAA,roadD))*step(.01,uTowns);
-${shadeBody(true)}}`;
-
-export const TERRAIN_LIVE_FS = `${HEAD}
+export const TERRAIN_FS = `${HEAD}
 uniform vec2 uRes,uCenter,uSeedV;
 uniform float uZ,uScale,uTime,uOct,uFog,uNight;
 uniform vec3 uAcc,uSea,uShallow,uTownC,uTint,uSun;
 uniform int uNR,uNP,uNT,uNLand,uNL;
 uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
-uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
 uniform vec3 uRC[MAXR*3];
+uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
 uniform float uRelief,uWater,uForest,uTowns;
 uniform mat2 uM;
 uniform float uMode,uCss,uHy,uHzL,uHzA;
 uniform vec3 uHaze;
 uniform float uWet,uSnow,uDry,uIce,uMist,uCloud,uWind;
-uniform float uBakeTexel;
 ${NOISE}
 ${FIELDS}
 ${WATER}
@@ -326,12 +232,16 @@ void main(){
   vec2 sp=p+uSeedV;
   float px1=uMode>.5?max(length(dFdx(p)),length(dFdy(p))):1./uScale;
   float t=uTime;
+
   float towns=townField(p);
   float landV,mountV;int rid;
   float h0=elev(p,towns,uOct,landV,rid,mountV);
-  mat2 Jm=mat2(dFdx(p),dFdy(p));
-  vec2 g=inverse(transpose(Jm))*vec2(dFdx(h0),dFdy(h0));
+  float eps=2.*px1;float d1,d2;int r2;float m2;
+  float hx=elev(p+vec2(eps,0.),towns,min(uOct,6.),d1,r2,m2);
+  float hy=elev(p+vec2(0.,eps),towns,min(uOct,6.),d2,r2,m2);
+  vec2 g=vec2(hx-h0,hy-h0)/eps;
   float roadW=max(1.5*clamp(uTowns,.3,1.4),px1*1.4);
   float roadAA=max(px1*.9,roadW*.32);
   float road=roadField(p,roadW,roadAA)*step(.01,uTowns);
-${shadeBody(false)}}`;
+  ${SHADE}
+}`;

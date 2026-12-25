@@ -28,8 +28,7 @@
 
 import { hashFold, trailWalks, walkSegments } from './mapdata.js';
 import { dioramaRegionRadii } from './mapstage.js';
-import { bakeBox, bakeResolution, growBox, heightSignature, stripRects } from './terrainbake.js';
-import { TERRAIN_BAKE_FS, TERRAIN_LIGHT_FS, TERRAIN_LIVE_FS, TERRAIN_VS } from './terrainshaders.js';
+import { TERRAIN_FS, TERRAIN_VS } from './terrainshaders.js';
 
 const PERF_DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mzmapperf');
 const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
@@ -535,20 +534,15 @@ const MAX_PIN = 48;
 const MAX_TER = 20;
 const MAX_LAND = 48;
 const MAX_LEG = 64;
-const COARSE_N = 256;
-const STRIPS = 16;
-const SEA_LEVEL = 0.296;
 
 /**
  * The terrain renderer: one per map window, thrown away on context loss and
  * quietly rebuilt. Everything it draws is decoration - the map above it keeps
  * every click and never learns it exists.
  *
- * Two-pass path: a bake shader renders the camera-independent fields (height,
- * towns, road distance, region id) into a float texture (coarse preview first,
- * then a strip-by-strip full bake); the light shader reads those fields and
- * paints the frame. Devices without float render targets fall back to a
- * single live-field shader (one height evaluation + screen-space gradient).
+ * Single live pass: the shader evaluates height, towns, lakes, roads, weather
+ * and sky per fragment for the frame's camera. No bake targets, no float
+ * textures, no async compile pipeline.
  *
  * @param {HTMLCanvasElement} canvas where the land goes
  * @param {{quality?:number}} [opts] initial quality tier index
@@ -557,293 +551,64 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
     if (!gl) return null;
 
-    const startedAt = perfNow();
-    const parallelExt = gl.getExtension('KHR_parallel_shader_compile');
-    const floatExt = gl.getExtension('EXT_color_buffer_float');
-    const halfExt = gl.getExtension('EXT_color_buffer_half_float');
-    const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-    const timerQuery = timerExt ? gl.createQuery() : null;
+    const compile = (type, source) => {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+        return shader;
+    };
 
-    const pipelineOrder = [];
-    if (floatExt) pipelineOrder.push('bake32');
-    if (halfExt) pipelineOrder.push('bake16');
-    pipelineOrder.push('live');
-    let pipelineIndex = 0;
-    let pipeline = null;       // 'bake32' | 'bake16' | 'live'
-    let lightUnit = null;      // { program, U, aLoc }
-    let bakeUnit = null;
-    let compiling = null;      // { kind, entries }
-    let compileRaf = 0;
-    let ready = false;
-    let failed = false;
-    let disposed = false;
-    let pendingScene = null;
-    let lastSceneInput = null;
+    let prog = null;
+    const U = {};
+    try {
+        prog = gl.createProgram();
+        const vs = compile(gl.VERTEX_SHADER, TERRAIN_VS);
+        const fs = compile(gl.FRAGMENT_SHADER, TERRAIN_FS);
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+        gl.detachShader(prog, vs);
+        gl.detachShader(prog, fs);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+    } catch (error) {
+        console.error('[Meziverse] terrain shader:', error);
+        return null;
+    }
+    gl.useProgram(prog);
+
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const aLoc = gl.getAttribLocation(prog, 'a');
+    const uniformCount = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < uniformCount; i += 1) {
+        const info = gl.getActiveUniform(prog, i);
+        if (info) U[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(prog, info.name);
+    }
+
+    /* scene state, set by updateScene and then read frame after frame */
     let scene = null;
-    let bakeState = null;
-    let current = null;        // { tex, n, box, edgeFade }
+    let disposed = false;
+    const pinBuf = new Float32Array(MAX_PIN * 4);
+    const terBuf = new Float32Array(MAX_TER * 4);
+    const landBuf = new Float32Array(MAX_LAND * 4);
+    const legBuf = new Float32Array(MAX_LEG * 4);
     let qIndex = clamp(Number.isFinite(quality) ? quality : 2, 0, TERRAIN_QUALITY.length - 1);
 
     /* Session-only quality guard: a GPU timer (when the driver exposes one)
        watches what frames really cost. After warm-up, three genuinely slow
        frames in a row step the tier down for this session only - it is never
        written to settings, so the quality the user chose returns next open. */
+    const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    const timerQuery = timerExt ? gl.createQuery() : null;
     let timerOut = false;
     let slowStreak = 0;
     let warm = 4;
 
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-
-    const pinBuf = new Float32Array(MAX_PIN * 4);
-    const terBuf = new Float32Array(MAX_TER * 4);
-    const landBuf = new Float32Array(MAX_LAND * 4);
-    const legBuf = new Float32Array(MAX_LEG * 4);
-
-    const boxArr = box => [box.x, box.y, box.w, box.h];
-
-    /* ---------- programs and async compile ---------- */
-
-    function collectUniforms(program) {
-        const out = {};
-        const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
-        for (let i = 0; i < count; i += 1) {
-            const info = gl.getActiveUniform(program, i);
-            if (info) out[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(program, info.name);
-        }
-        return out;
-    }
-
-    function createProgramEntry(fsSource, sync) {
-        const vs = gl.createShader(gl.VERTEX_SHADER);
-        gl.shaderSource(vs, TERRAIN_VS);
-        gl.compileShader(vs);
-        const fs = gl.createShader(gl.FRAGMENT_SHADER);
-        gl.shaderSource(fs, fsSource);
-        gl.compileShader(fs);
-        const prog = gl.createProgram();
-        gl.attachShader(prog, vs);
-        gl.attachShader(prog, fs);
-        gl.linkProgram(prog);
-        if (sync) checkProgram({ prog, vs, fs });
-        return { prog, vs, fs };
-    }
-
-    function checkProgram(entry) {
-        const { prog, vs, fs } = entry;
-        if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
-            throw new Error(`vertex shader: ${gl.getShaderInfoLog(vs) || 'compile failed'}`);
-        }
-        if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
-            throw new Error(`fragment shader: ${gl.getShaderInfoLog(fs) || 'compile failed'}`);
-        }
-        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-            throw new Error(`link: ${gl.getProgramInfoLog(prog) || 'link failed'}`);
-        }
-    }
-
-    function deleteEntries(entries) {
-        for (const entry of entries || []) {
-            try {
-                gl.detachShader(entry.prog, entry.vs);
-                gl.detachShader(entry.prog, entry.fs);
-                gl.deleteShader(entry.vs);
-                gl.deleteShader(entry.fs);
-                gl.deleteProgram(entry.prog);
-            } catch { /* context may already be gone */ }
-        }
-    }
-
-    function startPipeline(kind) {
-        const sources = kind === 'live'
-            ? [{ key: 'light', src: TERRAIN_LIVE_FS }]
-            : [{ key: 'light', src: TERRAIN_LIGHT_FS }, { key: 'bake', src: TERRAIN_BAKE_FS }];
-        const sync = !parallelExt;
-        let entries = null;
-        try {
-            entries = sources.map(source => ({ ...source, ...createProgramEntry(source.src, sync) }));
-        } catch (error) {
-            console.error('[Meziverse] terrain shader:', error.message || error);
-            deleteEntries(entries);
-            return tryNextPipeline();
-        }
-        if (sync) return finishCompile(kind, entries);
-        compiling = { kind, entries };
-        compileRaf = requestAnimationFrame(pollCompile);
-    }
-
-    function pollCompile() {
-        compileRaf = 0;
-        if (disposed || !compiling) return;
-        const entries = compiling.entries;
-        let done = true;
-        for (const entry of entries) {
-            if (!gl.getProgramParameter(entry.prog, parallelExt.COMPLETION_STATUS_KHR)) {
-                done = false;
-                break;
-            }
-        }
-        if (!done) {
-            compileRaf = requestAnimationFrame(pollCompile);
-            return;
-        }
-        try {
-            for (const entry of entries) checkProgram(entry);
-        } catch (error) {
-            console.error('[Meziverse] terrain shader:', error.message || error);
-            const failedEntries = entries;
-            compiling = null;
-            deleteEntries(failedEntries);
-            return tryNextPipeline();
-        }
-        const doneCompile = compiling;
-        compiling = null;
-        finishCompile(doneCompile.kind, doneCompile.entries);
-    }
-
-    function finishCompile(kind, entries) {
-        if (disposed) {
-            deleteEntries(entries);
-            return;
-        }
-        if (kind !== 'live') {
-            try {
-                const probe = makeBakeTarget(4, kind);
-                disposeTarget(probe);
-            } catch (error) {
-                deleteEntries(entries);
-                return tryNextPipeline();
-            }
-        }
-        const lightEntry = entries.find(entry => entry.key === 'light');
-        const bakeEntry = entries.find(entry => entry.key === 'bake');
-        lightUnit = {
-            program: lightEntry.prog,
-            U: collectUniforms(lightEntry.prog),
-            aLoc: gl.getAttribLocation(lightEntry.prog, 'a'),
-        };
-        bakeUnit = bakeEntry
-            ? {
-                program: bakeEntry.prog,
-                U: collectUniforms(bakeEntry.prog),
-                aLoc: gl.getAttribLocation(bakeEntry.prog, 'a'),
-            }
-            : null;
-        for (const entry of entries) {
-            try {
-                gl.detachShader(entry.prog, entry.vs);
-                gl.detachShader(entry.prog, entry.fs);
-                gl.deleteShader(entry.vs);
-                gl.deleteShader(entry.fs);
-            } catch { /* ignore */ }
-        }
-        pipeline = kind;
-        ready = true;
-        failed = false;
-        if (PERF_DEBUG) perfLog('terrain.compile', perfNow() - startedAt, `(pipeline=${kind} async=${parallelExt ? 1 : 0})`);
-        if (pendingScene) {
-            const input = pendingScene;
-            pendingScene = null;
-            updateScene(input);
-        }
-        if (typeof api.onReady === 'function') api.onReady();
-    }
-
-
-    function tryNextPipeline() {
-        pipeline = null;
-        ready = false;
-        while (pipelineIndex < pipelineOrder.length) {
-            const kind = pipelineOrder[pipelineIndex];
-            pipelineIndex += 1;
-            startPipeline(kind);
-            return;
-        }
-        failed = true;
-        if (PERF_DEBUG) perfLog('terrain.compile', perfNow() - startedAt, '(failed)');
-        if (typeof api.onFailed === 'function') api.onFailed();
-    }
-
-    function fallbackFromBake() {
-        if (pipeline === 'live') {
-            failed = true;
-            if (typeof api.onFailed === 'function') api.onFailed();
-            return;
-        }
-        const oldBake = bakeState;
-        bakeState = null;
-        if (oldBake) {
-            if (oldBake.raf) cancelAnimationFrame(oldBake.raf);
-            if (oldBake.fence) { try { gl.deleteSync(oldBake.fence); } catch { /* ignore */ } }
-            disposeTarget(oldBake.coarse);
-            disposeTarget(oldBake.full);
-        }
-        disposeTarget(current);
-        current = null;
-        try {
-            if (lightUnit) gl.deleteProgram(lightUnit.program);
-            if (bakeUnit) gl.deleteProgram(bakeUnit.program);
-        } catch { /* ignore */ }
-        lightUnit = null;
-        bakeUnit = null;
-        ready = false;
-        // keep the last scene input so the next pipeline re-bakes it when ready
-        pendingScene = lastSceneInput;
-        tryNextPipeline();
-    }
-
-    /* ---------- bake targets and passes ---------- */
-
-    function targetFormat(kind) {
-        return kind === 'bake16'
-            ? { internal: gl.RGBA16F, type: gl.HALF_FLOAT }
-            : { internal: gl.RGBA32F, type: gl.FLOAT };
-    }
-
-    function makeBakeTarget(n, kind = pipeline) {
-        const format = targetFormat(kind);
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texImage2D(gl.TEXTURE_2D, 0, format.internal, n, n, 0, gl.RGBA, format.type, null);
-        const fbo = gl.createFramebuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-        const err = gl.getError();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        if (status !== gl.FRAMEBUFFER_COMPLETE || err !== gl.NO_ERROR) {
-            gl.deleteFramebuffer(fbo);
-            gl.deleteTexture(tex);
-            throw new Error(`bake target incomplete: ${status}`);
-        }
-        return { tex, fbo, n };
-    }
-
-    function disposeTarget(target) {
-        if (!target) return;
-        try {
-            if (target.fbo) gl.deleteFramebuffer(target.fbo);
-            if (target.tex) gl.deleteTexture(target.tex);
-        } catch { /* context may be gone */ }
-    }
-
-    function bindUnit(unit) {
-        gl.useProgram(unit.program);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        if (unit.aLoc >= 0) {
-            gl.enableVertexAttribArray(unit.aLoc);
-            gl.vertexAttribPointer(unit.aLoc, 2, gl.FLOAT, false, 0, 0);
-        }
-    }
-
-    function setSceneUniforms(unit) {
-        const U = unit.U;
+    function setSceneUniforms() {
         if (!scene) return;
         gl.uniform4fv(U.uReg, scene.reg);
         gl.uniform4fv(U.uRegB, scene.regB);
@@ -860,7 +625,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         gl.uniform1f(U.uTowns, 1.4);
     }
 
-    function fillSceneBuffers(U, rect, caps) {
+    function fillSceneBuffers(Uu, rect, caps) {
         const x0 = rect.x0;
         const x1 = rect.x1;
         const y0 = rect.y0;
@@ -887,12 +652,11 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             nlh += 1;
         }
         const visible = scene.legs.filter(pts => pts.some(([qx, qy]) => qx > x0 && qx < x1 && qy > y0 && qy < y1));
-        const legMax = MAX_LEG;
-        const per = Math.max(1, Math.floor(legMax / Math.max(1, visible.length)));
+        const per = Math.max(1, Math.floor(caps.leg / Math.max(1, visible.length)));
         let nl = 0;
         for (const pts of visible) {
             const emit = (a, b) => {
-                if (nl >= legMax) return;
+                if (nl >= caps.leg) return;
                 legBuf.set([a[0], a[1], b[0], b[1]], nl * 4);
                 nl += 1;
             };
@@ -906,252 +670,23 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             }
             emit(pts[prev], pts[n]);
         }
-        gl.uniform4fv(U.uPin, pinBuf);
-        gl.uniform1i(U.uNP, np);
-        gl.uniform4fv(U.uTer, terBuf);
-        gl.uniform1i(U.uNT, nt);
-        gl.uniform4fv(U.uLand, landBuf);
-        gl.uniform1i(U.uNLand, nlh);
-        gl.uniform4fv(U.uLeg, legBuf);
-        gl.uniform1i(U.uNL, nl);
+        gl.uniform4fv(Uu.uPin, pinBuf);
+        gl.uniform1i(Uu.uNP, np);
+        gl.uniform4fv(Uu.uTer, terBuf);
+        gl.uniform1i(Uu.uNT, nt);
+        gl.uniform4fv(Uu.uLand, landBuf);
+        gl.uniform1i(Uu.uNLand, nlh);
+        gl.uniform4fv(Uu.uLeg, legBuf);
+        gl.uniform1i(Uu.uNL, nl);
     }
-
-    function renderBake(target, box, strip) {
-        const rows = strip || { row0: 0, row1: target.n, rect: { x: box.x, y: box.y, w: box.w, h: box.h } };
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-        gl.viewport(0, 0, target.n, target.n);
-        bindUnit(bakeUnit);
-        setSceneUniforms(bakeUnit);
-        gl.uniform4fv(bakeUnit.U.uBox, new Float32Array(boxArr(box)));
-        gl.uniform1f(bakeUnit.U.uN, target.n);
-        const r = rows.rect;
-        fillSceneBuffers(bakeUnit.U, { x0: r.x - 120, x1: r.x + r.w + 120, y0: r.y - 120, y1: r.y + r.h + 120 },
-            { pin: MAX_PIN, ter: MAX_TER, land: MAX_LAND, leg: MAX_LEG });
-        gl.enable(gl.SCISSOR_TEST);
-        gl.scissor(0, rows.row0, target.n, rows.row1 - rows.row0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        gl.disable(gl.SCISSOR_TEST);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    }
-
-    function edgeHasLand(target) {
-        if (pipeline !== 'bake32') return false;
-        const n = target.n;
-        const row = new Float32Array(n * 4);
-        let bad = false;
-        try {
-            gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-            const check = (x, y, w, h) => {
-                gl.readPixels(x, y, w, h, gl.RGBA, gl.FLOAT, row);
-                if (gl.getError() !== gl.NO_ERROR) return false;
-                const count = w * h;
-                for (let i = 0; i < count; i += 1) {
-                    if (row[i * 4] >= SEA_LEVEL) return true;
-                }
-                return false;
-            };
-            bad = check(0, 0, n, 1) || check(0, n - 1, n, 1) || check(0, 0, 1, n) || check(n - 1, 0, 1, n);
-        } catch {
-            bad = false;
-        } finally {
-            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        }
-        return bad;
-    }
-
-    function issueNextStrip(st) {
-        if (disposed || bakeState !== st) return;
-        if (st.index >= st.strips.length) {
-            finishFull(st);
-            return;
-        }
-        const strip = st.strips[st.index];
-        st.index += 1;
-        try {
-            renderBake(st.full, st.box, strip);
-        } catch (error) {
-            console.error('[Meziverse] terrain bake:', error.message || error);
-            fallbackFromBake();
-            return;
-        }
-        if (gl.fenceSync) {
-            let sync = null;
-            try { sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); } catch { sync = null; }
-            try { gl.flush(); } catch { /* ignore */ }
-            if (sync) {
-                st.fence = sync;
-                st.raf = requestAnimationFrame(() => pollBake(st));
-                return;
-            }
-        }
-        st.raf = requestAnimationFrame(() => pollBake(st));
-    }
-
-    function pollBake(st) {
-        st.raf = 0;
-        if (disposed || bakeState !== st) return;
-        if (st.fence) {
-            let status = gl.TIMEOUT_EXPIRED;
-            try { status = gl.clientWaitSync(st.fence, 0, 0); } catch { status = gl.CONDITION_SATISFIED; }
-            if (status === gl.TIMEOUT_EXPIRED) {
-                st.raf = requestAnimationFrame(() => pollBake(st));
-                return;
-            }
-            try { gl.deleteSync(st.fence); } catch { /* ignore */ }
-            st.fence = null;
-        }
-        issueNextStrip(st);
-    }
-
-    function finishFull(st) {
-        if (disposed || bakeState !== st) return;
-        if (!st.retried) {
-            if (pipeline === 'bake32' && edgeHasLand(st.full)) {
-                st.retried = true;
-                const box2 = growBox(st.box);
-                const n2 = bakeResolution(box2);
-                try {
-                    const coarse2 = makeBakeTarget(COARSE_N);
-                    renderBake(coarse2, box2, null);
-                    const full2 = makeBakeTarget(n2);
-                    current = { tex: coarse2.tex, n: COARSE_N, box: box2, edgeFade: false };
-                    disposeTarget(st.coarse);
-                    disposeTarget(st.full);
-                    st.box = box2;
-                    st.N = n2;
-                    st.coarse = coarse2;
-                    st.full = full2;
-                    st.strips = stripRects(box2, n2, STRIPS);
-                    st.index = 0;
-                    st.grew = true;
-                    st.fullStart = perfNow();
-                    issueNextStrip(st);
-                    return;
-                } catch (error) {
-                    console.error('[Meziverse] terrain bake:', error.message || error);
-                }
-            }
-        } else if (st.grew && pipeline === 'bake32' && edgeHasLand(st.full)) {
-            st.edgeFade = true;
-        }
-        const edgeFade = !!st.edgeFade;
-        if (PERF_DEBUG) {
-            perfLog('terrain.bake.full', perfNow() - st.startedAt,
-                `(N=${st.N} strips=${st.strips.length} grew=${st.grew ? 1 : 0} edgeFade=${edgeFade ? 1 : 0})`);
-        }
-        current = { tex: st.full.tex, n: st.N, box: st.box, edgeFade };
-        st.full = null;
-        disposeTarget(st.coarse);
-        st.coarse = null;
-        st.done = true;
-        st.raf = 0;
-        st.fence = null;
-        if (typeof api.onFrame === 'function') api.onFrame();
-    }
-
-    function disposeBakeState() {
-        const st = bakeState;
-        bakeState = null;
-        if (!st) return;
-        if (st.raf) cancelAnimationFrame(st.raf);
-        if (st.fence) { try { gl.deleteSync(st.fence); } catch { /* ignore */ } }
-        if (current && st.coarse && current.tex === st.coarse.tex) current = null;
-        if (current && st.full && current.tex === st.full.tex) current = null;
-        disposeTarget(st.coarse);
-        disposeTarget(st.full);
-    }
-
-    function startNewBake() {
-        if (!scene || pipeline === 'live') return;
-        const input = lastSceneInput;
-        const oldBake = bakeState;
-        const oldCurrent = current;
-        const box = bakeBox({ roots: scene.bakeRoots, land: scene.land, pins: scene.pins });
-        const n = bakeResolution(box);
-        const t0 = perfNow();
-        let coarse = null;
-        let full = null;
-        try {
-            coarse = makeBakeTarget(COARSE_N);
-            renderBake(coarse, box, null);
-            full = makeBakeTarget(n);
-        } catch (error) {
-            console.error('[Meziverse] terrain bake:', error.message || error);
-            disposeTarget(coarse);
-            disposeTarget(full);
-            pendingScene = input;
-            return fallbackFromBake();
-        }
-        const st = {
-            key: scene.bakeKey,
-            box,
-            N: n,
-            coarse,
-            full,
-            strips: stripRects(box, n, STRIPS),
-            index: 0,
-            raf: 0,
-            fence: null,
-            done: false,
-            retried: false,
-            grew: false,
-            edgeFade: false,
-            startedAt: t0,
-            fullStart: perfNow(),
-        };
-        bakeState = st;
-        current = { tex: coarse.tex, n: COARSE_N, box, edgeFade: false };
-        // old targets are free now (the new coarse is already current)
-        if (oldBake) {
-            if (oldBake.raf) cancelAnimationFrame(oldBake.raf);
-            if (oldBake.fence) { try { gl.deleteSync(oldBake.fence); } catch { /* ignore */ } }
-            disposeTarget(oldBake.coarse);
-            disposeTarget(oldBake.full);
-        }
-        if (oldCurrent && oldCurrent.tex !== st.coarse.tex && oldCurrent.tex !== st.full.tex) disposeTarget(oldCurrent);
-        if (PERF_DEBUG) perfLog('terrain.bake.coarse', perfNow() - t0, `(N=${n} box=${Math.round(box.w)}x${Math.round(box.h)})`);
-        issueNextStrip(st);
-    }
-
-    function resumeBake() {
-        const st = bakeState;
-        if (!st || st.done || st.raf || st.fence || pipeline === 'live') return;
-        try {
-            if (!st.full) st.full = makeBakeTarget(st.N);
-            st.strips = stripRects(st.box, st.N, STRIPS);
-            st.index = 0;
-            issueNextStrip(st);
-        } catch (error) {
-            console.error('[Meziverse] terrain bake:', error.message || error);
-            pendingScene = lastSceneInput;
-            fallbackFromBake();
-        }
-    }
-
-    function cancelBackground() {
-        const st = bakeState;
-        if (!st || st.done) return;
-        if (st.raf) cancelAnimationFrame(st.raf);
-        st.raf = 0;
-        if (st.fence) { try { gl.deleteSync(st.fence); } catch { /* ignore */ } st.fence = null; }
-        if (st.full && (!current || current.tex !== st.full.tex)) {
-            disposeTarget(st.full);
-            st.full = null;
-        }
-        st.index = 0;
-    }
-
-    /* ---------- scene ---------- */
 
     function buildScene(input) {
-        const { layout, atlas, derived = null, walks = null, record = null, key = '', mode = '', extent = 0 } = input || {};
+        const { layout, atlas, derived = null, walks = null, record = null, mode = '', extent = 0 } = input || {};
         const roots = ((layout && layout.roots) || []).slice(0, 24);
         const reg = new Float32Array(24 * 4);
         const regB = new Float32Array(24 * 4);
         const regP = new Float32Array(24 * 4);
         const rc = new Float32Array(24 * 9);
-        const regionRatios = [];
-        const bakeRoots = [];
         const dioramaMode = mode === 'diorama';
         const dioramaRadii = dioramaMode ? dioramaRegionRadii(roots, record, extent) : null;
         roots.forEach((root, i) => {
@@ -1164,8 +699,6 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             regB.set([rand() * 6, rand() * 6, rand() * 6, 0.32], i * 4);
             regP.set([region.rugged, region.forest, region.water, 0], i * 4);
             (region.colors || []).slice(0, 3).forEach((color, k) => rc.set(hexToRgb(color), i * 9 + k * 3));
-            regionRatios.push({ rugged: region.rugged, water: region.water });
-            bakeRoots.push({ ax: root.ax, ay: root.ay, r: radius });
         });
         const towns = townSources(layout, atlas, derived);
         const rec = record || {};
@@ -1183,41 +716,32 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             shallow: hexToRgb(rec.shallow || '#2b7b82'),
             town: hexToRgb(rec.town || '#b9b2a4'),
             seed: [(rec.seed || 0) * 91.7 + 3.1, (rec.seed || 0) * 53.3 + 8.9],
-            bakeRoots,
-            bakeKey: heightSignature({ key, mode, extent, seed: rec.seed || 0, regions: regionRatios }),
         };
     }
 
-    function updateScene(input) {
+    /**
+     * A new story (or record): rebuild the uniform arrays and upload the
+     * scene uniforms. Rare - only when the atlas/layout/record changes.
+     */
+    const updateScene = (input) => {
         if (disposed) return;
-        lastSceneInput = input;
-        if (!ready) {
-            pendingScene = input;
-            return;
-        }
-        pendingScene = null;
         scene = buildScene(input);
-        if (pipeline === 'live') {
-            disposeBakeState();
-            disposeTarget(current);
-            current = null;
-            return;
-        }
-        if (!bakeState || bakeState.key !== scene.bakeKey || !current) startNewBake();
-    }
+        if (!scene) return;
+        gl.useProgram(prog);
+        setSceneUniforms();
+        warm = 4;
+        slowStreak = 0;
+    };
 
-    /* ---------- draw ---------- */
-
-    function draw({
+    /**
+     * One frame. Static unless the caller hands time in - the land only
+     * moves when the story's sky says so.
+     */
+    const draw = ({
         width, height, dpr = 1, tx = 0, ty = 0, s = 1, interact = false,
         time = 0, sky = null, fog = false, acc = '#77c2aa', iso = null, weather = null,
-    }) {
-        if (disposed || !ready || !scene || !lightUnit) return false;
-        if (pipeline !== 'live') {
-            if (!bakeState) startNewBake();
-            else if (!bakeState.done && !bakeState.raf && !bakeState.fence) resumeBake();
-            if (!current) return false;
-        }
+    }) => {
+        if (disposed || !scene) return false;
         const q = TERRAIN_QUALITY[qIndex];
         /* full resolution at rest; while the hand is moving the land draws
            at 0.6 so pans and zooms stay fluid, and the caller's idle timer
@@ -1232,10 +756,14 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, w, h);
+        gl.useProgram(prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        if (aLoc >= 0) {
+            gl.enableVertexAttribArray(aLoc);
+            gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
+        }
+
         const skyNow = sky || { tint: [1, 1, 1], sun: [0, 0, 1], night: 0 };
-        const unit = lightUnit;
-        bindUnit(unit);
-        const U = unit.U;
         const isIso = !!(iso && iso.cam);
         const sx = Math.max(0.01, s);
         const zoom = isIso ? Math.max(0.01, Number(iso.cam.s) || 0.01) : sx;
@@ -1255,10 +783,6 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         gl.uniform1f(U.uMist, Number(wx.mist) || 0);
         gl.uniform1f(U.uCloud, Number(wx.cloud) || 0);
         gl.uniform1f(U.uWind, Number(wx.wind) || 0);
-        const bakeTexel = pipeline !== 'live' && current
-            ? Math.max(current.box.w, current.box.h) / current.n
-            : 0;
-        gl.uniform1f(U.uBakeTexel, bakeTexel);
         if (isIso) {
             const cam = iso.cam;
             const cs = Math.max(0.0001, cam.s);
@@ -1278,6 +802,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             const haze = Array.isArray(iso.haze) && iso.haze.length === 3 ? iso.haze : [0.62, 0.68, 0.70];
             gl.uniform3f(U.uHaze, haze[0], haze[1], haze[2]);
         } else {
+            gl.uniformMatrix2fv(U.uM, false, new Float32Array([1, 0, 0, 1]));
             gl.uniform2f(U.uCenter, (width / 2 - tx) / sx, (height / 2 - ty) / sx);
             gl.uniform1f(U.uMode, 0);
             gl.uniform1f(U.uCss, 1);
@@ -1288,17 +813,8 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             gl.uniform1f(U.uHzA, 0);
             gl.uniform3f(U.uHaze, 0.62, 0.68, 0.70);
         }
-        setSceneUniforms(unit);
-        if (pipeline !== 'live' && current) {
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, current.tex);
-            gl.uniform1i(U.uBake, 0);
-            gl.uniform4fv(U.uBox, new Float32Array(boxArr(current.box)));
-            gl.uniform1f(U.uN, current.n);
-            const edge = isIso && Array.isArray(iso.haze) ? iso.haze : [0.62, 0.68, 0.70];
-            gl.uniform3f(U.uEdgeColor, edge[0], edge[1], edge[2]);
-            gl.uniform1f(U.uEdgeFade, current.edgeFade ? 1 : 0);
-        }
+        setSceneUniforms();
+
         let x0;
         let x1;
         let y0;
@@ -1351,62 +867,22 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             timerOut = true;
         }
         return true;
-    }
-
-    function dispose() {
-        if (disposed) return;
-        disposed = true;
-        if (compileRaf) cancelAnimationFrame(compileRaf);
-        compileRaf = 0;
-        if (compiling) {
-            deleteEntries(compiling.entries);
-            compiling = null;
-        }
-        const st = bakeState;
-        bakeState = null;
-        if (st) {
-            if (st.raf) cancelAnimationFrame(st.raf);
-            if (st.fence) { try { gl.deleteSync(st.fence); } catch { /* ignore */ } }
-        }
-        const keep = new Set();
-        if (current) keep.add(current.tex);
-        if (st && st.coarse && !keep.has(st.coarse.tex)) disposeTarget(st.coarse);
-        if (st && st.full && !keep.has(st.full.tex)) disposeTarget(st.full);
-        if (current) disposeTarget(current);
-        current = null;
-        try {
-            if (lightUnit) gl.deleteProgram(lightUnit.program);
-            if (bakeUnit) gl.deleteProgram(bakeUnit.program);
-            gl.deleteBuffer(buffer);
-            if (timerQuery) gl.deleteQuery(timerQuery);
-        } catch { /* context may be gone */ }
-        lightUnit = null;
-        bakeUnit = null;
-        scene = null;
-        pendingScene = null;
-        ready = false;
-    }
-
-    const api = {
-        get ok() { return true; },
-        get ready() { return ready; },
-        get failed() { return failed; },
-        get quality() { return qIndex; },
-        onReady: null,
-        onFailed: null,
-        onFrame: null,
-        updateScene,
-        draw,
-        resume() { resumeBake(); },
-        cancelBackground,
-        dispose,
-        setQuality(index) {
-            qIndex = clamp(Number(index) || 0, 0, TERRAIN_QUALITY.length - 1);
-            warm = 4;
-            slowStreak = 0;
-        },
     };
 
-    tryNextPipeline();
-    return api;
+    return {
+        ok: true,
+        updateScene,
+        draw,
+        dispose() {
+            if (disposed) return;
+            disposed = true;
+            try {
+                gl.deleteProgram(prog);
+                gl.deleteBuffer(buffer);
+                if (timerQuery) gl.deleteQuery(timerQuery);
+            } catch { /* context may already be gone */ }
+        },
+        get quality() { return qIndex; },
+        setQuality(index) { qIndex = clamp(Number(index) || 0, 0, TERRAIN_QUALITY.length - 1); warm = 4; slowStreak = 0; },
+    };
 }
