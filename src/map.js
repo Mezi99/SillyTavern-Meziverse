@@ -29,10 +29,11 @@ import {
 import { recordSrc } from './backgrounds.js';
 import { createThreadsUi } from './mapthreadsui.js';
 import { createThreadsOverlay } from './mapthreadsoverlay.js';
-import { classifyPlaces, resolveLots } from './maplots.js';   // LAB-FLOORPLAN
-import { fitLabel, placeLotName } from './mapplan.js';         // LAB-FLOORPLAN
+import { createDiorama } from './mapdiorama.js';
+import { classifyPlaces, resolveLots } from './maplots.js';
+import { fitLabel, placeLotName } from './mapplan.js';
 import { faHtml } from './icons.js';
-import { locationTagValue, skyBody, skyStateOf } from './scene.js';
+import { locationTagValue } from './scene.js';
 import {
     DIAL_RESET,
     HINT_MAX,
@@ -46,43 +47,9 @@ import {
     pointerAngle,
 } from './maphud.js';
 import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
-import { MAP_GROUNDS, addMapDioHint, mapDioHintsSeen, mapGroundChoice, mapGroundSize, mapMiniOn, mapMode, mapOn, saveSettings, settings, skyBodiesOn } from './settings.js';
+import { MAP_GROUNDS, addMapDioHint, mapDioHintsSeen, mapGroundChoice, mapMiniOn, mapMode, mapOn, saveSettings, settings } from './settings.js';
+import { WEATHER_PRESETS, weatherAutoTag, weatherChip, weatherGroups, weatherLabel } from './terrainweather.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord } from './terrain.js';
-// LAB-DIORAMA: the pure camera / flattened-world / wall / sky core
-import {
-    ANG_DEFAULT,
-    EDGE_NORMALS,
-    GROUND_KINDS,
-    LIP,
-    TILT_DEFAULT,
-    TILT_MAX,
-    TILT_MIN,
-    ZOOM_MAX,
-    cameraAt,
-    clamp as clampNum,
-    clampFocus,
-    cssRgb,
-    facing,
-    facingFactor,
-    fitCamera,
-    flatMatrix,
-    flattenWorld,
-    groundLabel,
-    groundTileFor,
-    horizonY,
-    order as dioOrder,
-    project as dioProject,
-    roomGeometry,
-    segments as dioSegments,
-    skyPalette,
-    smoothstep as dioSmooth,
-    tweenWall,
-    unproject as dioUnproject,
-    visibleGroundRect,
-    wallpaperMatrix,
-    zoomFloor,
-    zoomWalls,
-} from './mapiso.js';
 
 const LOG = '[Meziverse map]';
 
@@ -111,10 +78,10 @@ let atlas = null;
 let derived = null;
 let layout = null;
 let layoutDepth = null;
-let layoutPlans = null;   // LAB-FLOORPLAN: the plan toggle is part of the layout's identity
-let layoutLots = null;    // LAB-FLOORPLAN: ...and so is the user's lot hand
-let lotClasses = null;    // LAB-FLOORPLAN: per-place indoor/outdoor verdicts
-let lotInfo = null;       // LAB-FLOORPLAN: the resolved lots ({ ids, why, rejected })
+let layoutPlans = null;   // the plan toggle is part of the layout's identity
+let layoutLots = null;    // ...and so is the user's lot hand
+let lotClasses = null;    // per-place indoor/outdoor verdicts
+let lotInfo = null;       // the resolved lots ({ ids, why, rejected })
 let labelLots = null;     // the resolved lots for NAME classification (both Node and Floorplan)
 
 let lastSignature = null;
@@ -146,25 +113,7 @@ let deckLayout = null;
 let insideBaseS = 1;
 let lastSize = null;
 
-/* LAB-DIORAMA (APPROVED v2.18.0 - the map's Diorama mode): begin the
-   diorama's state - camera, static scene cache, wall tween state, animation
-   loops. All session-only: view state resets on chat change; the look chips /
-   ground live in settings. */
-let dioCam = null;              // { ang, elev, s, fx, fy, placed }
-let dioScene = null;            // the current flattened world + DOM refs + sky
-let dioSceneKey = null;         // identity of the static layer on screen
-let dioRootEl = null;           // the .mzc.mzc-dio svg element currently bound
-let dioBoundRoot = null;        // root the diorama input listeners are on
-let dioWall = new Map();        // 'roomKey:edge' -> tweened height factor
-let dioRaf = 0;                 // coalesced frame paint
-let dioGlideRaf = 0;            // Fit / Now / select glide
-let dioTurnRaf = 0;             // the 45 degree / Q-E eased turn
-let dioHotKey = null;           // the hovered room's node key
-let dioPointers = new Map();    // active pointers: id -> {x, y}
-let dioGesture = null;          // pan / rotate / tilt / pinch state
-let dioDims = null;             // the stage size last seen
-let dioTilesBase = null;        // the tile image folder URL (import.meta.url)
-/* LAB-DIORAMA: end state */
+
 
 /* The land under the chart: a shader canvas behind the SVG, decoration
    only - every hit-test stays on the map above it. The Flat look is
@@ -179,6 +128,8 @@ let terrainQueuedAt = 0;
 let terrainStory = null;
 let terrainRaf = 0;
 let terrainQuality = -1;
+let terrainShown = false;
+let terrainUnavailable = false;
 let chartWalks = null;
 /* The chart and the minimap are painted from a string; the last string each
    was painted with. The drawing is deterministic, so when the story sits
@@ -214,19 +165,18 @@ function activeLayout() {
     return insideKey && deckLayout ? deckLayout : layout;
 }
 
-/** The land is under the chart: true only where the shader draws. */
+/** The land is under the chart: true only once the shader has drawn it. */
 function terrainOn() {
-    // LAB-DIORAMA: the diorama's tile ground replaces the shader whole
     if (mapMode() === 'diorama') return false;
-    return !!terrain && !!terrainCanvas && settings().mapTerrain !== 'flat' && !insideKey;
+    return !!terrainShown && terrainLayerOn();
 }
 
-/** The canvas draws for the land - and, over the flat chart, for the fog
-    veil alone. */
+/** The canvas draws for the land - only where the shader paints it. Flat
+    never uses the canvas: it has no land and no veil; Diorama always does. */
 function terrainLayerOn() {
-    if (mapMode() === 'diorama') return false;
     if (!terrain || !terrainCanvas || insideKey) return false;
-    return settings().mapTerrain !== 'flat' || !!settings().mapTerrainFog;
+    if (mapMode() === 'diorama') return true;
+    return settings().mapTerrain !== 'flat';
 }
 
 const svg = name => `<svg class="ico" aria-hidden="true"><use href="#mz-i-${name}"/></svg>`;
@@ -385,13 +335,13 @@ const WIN_HTML = `
                     </button>
                     <div class="mz-map-pop" id="mz-map-pop-style" data-mz-map-pop-panel="style" role="group" aria-label="Style" hidden>
                         <section data-mz-style-sec="ground">
-                            <h4>Ground</h4>
-                            <div class="mz-map-grid3" role="group" aria-label="Diorama ground" data-mz-dio="ground">
+                            <h4>Ground weather</h4>
+                            <div class="mz-map-grid3" role="group" aria-label="Ground weather">
                                 <button type="button" class="mz-map-card" data-mz-ground="auto" aria-pressed="false" title="Auto follows the scene's weatherTag">
-                                    <span class="mz-map-swatch" data-mz-ground-swatch="auto"></span><span data-mz-ground-label>Auto</span>
-                                </button>${GROUND_KINDS.map(kind => `
-                                <button type="button" class="mz-map-card" data-mz-ground="${kind}" aria-pressed="false">
-                                    <span class="mz-map-swatch"></span>${groundLabel(kind)}
+                                    <span class="mz-map-swatch" style="background:${weatherChip('auto')}"></span><span data-mz-ground-label>Auto</span>
+                                </button>${WEATHER_PRESETS.map(tag => `
+                                <button type="button" class="mz-map-card" data-mz-ground="${tag}" aria-pressed="false" title="${weatherLabel(tag)}">
+                                    <span class="mz-map-swatch" style="background:${weatherChip(tag)}"></span>${weatherLabel(tag)}
                                 </button>`).join('')}
                             </div>
                         </section>
@@ -426,16 +376,20 @@ const WIN_HTML = `
                                 <button type="button" aria-pressed="true" data-mz-map-look="ink">Terrain</button>
                                 <button type="button" aria-pressed="false" data-mz-map-look="flat">Flat</button>
                             </div>
+                            <button type="button" class="mz-map-row" data-mz-map-weather aria-pressed="true">
+                                <span class="mz-map-rowtext">Weather on the land<small>Rain, snow, fog and sun from the scene</small></span>
+                                <span class="mz-map-switch" aria-hidden="true"></span>
+                            </button>
                             <button type="button" class="mz-map-row" data-mz-map-anim aria-pressed="true">
                                 <span class="mz-map-rowtext">Water &amp; fog motion<small>Shimmer and drifting clouds</small></span>
                                 <span class="mz-map-switch" aria-hidden="true"></span>
                             </button>
-                            <p class="mz-map-note">The diorama draws its own ground. Terrain, Flat and motion apply to Node and Floorplan.</p>
+                            <p class="mz-map-note">All three modes draw the same land. Flat keeps the plain chart in Node and Floorplan.</p>
                         </section>
                     </div>
                 </div>
             </div>
-            <!-- LAB-DIORAMA: the map mode tabs - Node, Floorplan or Diorama;
+            <!-- the map mode tabs - Node, Floorplan or Diorama;
                  same setting as the Map mode chips in the settings window -->
             <div class="mz-map-tabs" role="tablist" aria-label="Map mode" data-mz-map-tabs>
                 <span class="mz-map-tabthumb" aria-hidden="true"></span>
@@ -522,7 +476,7 @@ export function initMap({ isOpen } = {}) {
         if (win && !win.hidden) {
             terrainDirty = true;
             scheduleTerrain();
-            if (dioramaActive()) dioRequestFrame();
+            if (diorama.active()) diorama.requestFrame();
         }
     });
 }
@@ -608,6 +562,9 @@ export function mountMap({ frame, goto = null } = {}) {
         onChange: () => refreshThreads(),
     });
     render();
+    /* warm the terrain shader off the open path: start compiling when the
+       map window is created (the canvas stays hidden until the first draw) */
+    if (terrainWanted()) ensureTerrain();
 }
 
 /** The scene opened: the map catches the chat up and shows itself. */
@@ -656,9 +613,9 @@ export function openMapWin(nodeKey = null) {
     if (selectedKey) {
         const item = anchorOf(selectedKey);
         if (item) {
-            if (dioramaActive()) {
-                // LAB-DIORAMA: the camera focuses the selected place at once
-                const cam = ensureDioCam();
+            if (diorama.active()) {
+                // the camera focuses the selected place at once
+                const cam = diorama.ensureCam();
                 cam.fx = item.ax;
                 cam.fy = item.ay;
                 cam.s = Math.max(cam.s, 1.3);
@@ -730,7 +687,7 @@ function refreshThreads() {
         threadsOverlay?.clear();
         return;
     }
-    if (dioramaActive()) dioRequestFrame();
+    if (diorama.active()) diorama.requestFrame();
     else drawChart();
 }
 
@@ -789,8 +746,8 @@ function ensure() {
         insideKey = null;
         deckLayout = null;
         view = { tx: 0, ty: 0, s: 1, placed: false };
-        // LAB-DIORAMA: a new chat starts the diorama camera fresh
-        dioReset();
+        // a new chat starts the diorama camera fresh
+        diorama.reset();
         threadsUi?.reset();
         threadsOverlay?.clear();
     }
@@ -830,9 +787,9 @@ function ensure() {
     }
 
     const depth = depthValue();
-    // LAB-DIORAMA: Floorplan and Diorama share the plan layout (one cache key)
+    // Floorplan and Diorama share the plan layout (one cache key)
     const planOn = mapMode() !== 'node';
-    // LAB-FLOORPLAN: lots resolve beside the layout, and the user's hand
+    // lots resolve beside the layout, and the user's hand
     // (the override store) is part of the layout's identity.
     const overrides = lotOverrides();
     const overrideSig = [...overrides].map(([key, flag]) => `${key}=${flag}`).sort().join('|');
@@ -855,7 +812,7 @@ function ensure() {
         layout = layoutAtlas(atlas, {
             depth,
             landings: landingsFrom(derived),
-            // LAB-FLOORPLAN: the resolved lots draw as plates with plans.
+            // the resolved lots draw as plates with plans.
             lots: planOn && lotInfo ? lotInfo.ids : undefined,
             classes: planOn && lotClasses ? lotClasses : undefined,
         });
@@ -963,7 +920,7 @@ function isOutdoor(node) {
     return !!kinded && locationTagValue(kinded.locationTag) === 'outdoor';
 }
 
-/* LAB-FLOORPLAN: begin the feature's seam - lots on the chart (see the
+/* The Floorplan seam - lots on the chart (see the
    matching seams in mapdata.js and src/mapplan.js). APPROVED v2.17.5 and
    shipped as the map's Floorplan mode; the seam marks the feature's
    boundary: delete this block, the marked spots in renderChart and the css
@@ -1376,7 +1333,7 @@ function lotGroupsSvg(lay, ctx) {
     }
     return groups.length ? `<g class="mzc-plans"><defs>${LOT_GLYPHS}</defs>${groups.join('')}</g>` : '';
 }
-/* LAB-FLOORPLAN: end lab seam */
+/* end Floorplan seam */
 
 /* ---------- the chart renderer (SVG string, no DOM) ---------- */
 
@@ -1649,7 +1606,7 @@ function renderChart(mode) {
         return node ? node.fold : '';
     };
     const containers = lay.order.filter(item => !item.pin);
-    // LAB-FLOORPLAN: an open outdoor container (no indoor place below) keeps
+    // an open outdoor container (no indoor place below) keeps
     // its blob on dirt, never town ground
     const hasIndoorBelow = node => !!lotClasses && (node.children || []).some(id => {
         const kid = nodes[id];
@@ -1671,7 +1628,7 @@ function renderChart(mode) {
         const cls = item.n.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
         const amp = level === 0 ? 0.32 : level === 1 ? 0.26 : 0.21;
         const d = blob(item.ax, item.ay, item.r, hashFold(item.n.fold), amp);
-        // LAB-FLOORPLAN: a lot's plate IS its territory (and an inner
+        // a lot's plate IS its territory (and an inner
         // plate's or a sub-lot's shape is its own) - the old blob is not
         // drawn for any of them - and an open outdoor container keeps its
         // blob on dirt instead of town ground.
@@ -1702,7 +1659,7 @@ function renderChart(mode) {
         return false;
     };
     containers.forEach(item => {
-        // LAB-FLOORPLAN: a lot, an inner plate or a room names itself where
+        // a lot, an inner plate or a room names itself where
         // its plan draws; an attachment names itself on its pin (the lab seam)
         if (item.lot || item.wing || item.attach || item.room) return;
         const node = item.n;
@@ -1731,7 +1688,7 @@ function renderChart(mode) {
     });
     parts.push(`<g class="mzc-names">${names.join('')}</g>`);
 
-    // LAB-FLOORPLAN: the lots - plates, glyph marks and plans, over the
+    // the lots - plates, glyph marks and plans, over the
     // territory and under the journeys (7.1-7.5). The minimap draws the
     // far layer only (a plan is not readable at that size).
     const lotsSvg = lotGroupsSvg(lay, { mini, sel, nowItem, flagged, clipR });
@@ -1777,7 +1734,7 @@ function renderChart(mode) {
     });
 
     landItems.forEach(item => {
-        // LAB-FLOORPLAN: rooms and hubs draw inside their lot's layers, and
+        // rooms and hubs draw inside their lot's layers, and
         // a sub-lot draws its own node on its shape - their children draw
         // as ordinary pins (every story place shows).
         if (item.room || item.attach
@@ -1848,7 +1805,7 @@ function renderChart(mode) {
        and a red ring wherever a trail ends on nothing drawn */
     if (ALIGN_DEBUG) {
         parts.push(`<g class="mzc-align">${align.join('')}</g>`);
-        // LAB-FLOORPLAN: the lot inspector - every resolved lot in red with
+        // the lot inspector - every resolved lot in red with
         // its id and why; the junk counts go to the console.
         if (lotInfo && !deck) {
             const outlines = [];
@@ -1890,7 +1847,7 @@ function fullSvg(width, height, mode = 'full') {
     const t0 = perfNow();
     const out = renderChart(mode);
     const tier = view.s < 0.5 ? 0 : view.s < 1.1 ? 1 : 2;
-    const svg = `<svg class="mzc${terrainOn() ? ' has-terrain' : terrainLayerOn() ? ' has-veil' : ''}" data-style="contour" data-zoom="${tier}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}">${out.defs}<g class="mzc-world" style="transform-origin:0 0;transform:${worldMatrix(view)}"><rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</g></svg>`;
+    const svg = `<svg class="mzc${terrainOn() ? ' has-terrain' : ''}" data-style="contour" data-zoom="${tier}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}">${out.defs}<g class="mzc-world" style="transform-origin:0 0;transform:${worldMatrix(view)}"><rect class="mzc-ground" x="-6000" y="-6000" width="12000" height="12000"/>${out.body}</g></svg>`;
     if (PERF_DEBUG) perfLog(`fullSvg(${mode})`, perfNow() - t0, `(svg=${svg.length} chars)`);
     return svg;
 }
@@ -2033,16 +1990,30 @@ function renderWidget() {
 function syncLookChips() {
     if (!win) return;
     const look = settings().mapTerrain === 'flat' ? 'flat' : 'ink';
-    const flat = look === 'flat';
     const mode = mapMode();
     const isDio = mode === 'diorama';
+    /* Flat is ignored in Diorama (the real land is always drawn there) */
+    const flat = !isDio && look === 'flat';
     win.querySelectorAll('[data-mz-map-look]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.mzMapLook === look));
     });
     win.querySelectorAll('[data-mz-map-anim]').forEach(button => {
         button.setAttribute('aria-pressed', String(!!settings().mapTerrainAnim));
     });
-    // LAB-DIORAMA: the three mode tabs; the highlight slides and focus roves
+    win.querySelectorAll('[data-mz-map-weather]').forEach(button => {
+        button.setAttribute('aria-pressed', String(settings().mapTerrainWeather !== false));
+    });
+    const groundChoice = mapGroundChoice();
+    const resolvedWeather = weatherAutoTag(atlas?.observations?.[atlas.observations.length - 1] || null);
+    win.querySelectorAll('[data-mz-ground]').forEach(card => {
+        const kind = card.dataset.mzGround;
+        card.setAttribute('aria-pressed', String(kind === groundChoice));
+        if (kind === 'auto') {
+            const label = card.querySelector('[data-mz-ground-label]');
+            if (label) label.textContent = `Auto (${weatherLabel(resolvedWeather)})`;
+        }
+    });
+    // the three mode tabs; the highlight slides and focus roves
     const modeIds = ['node', 'floorplan', 'diorama'];
     win.querySelectorAll('[data-mz-map-mode]').forEach(button => {
         const on = button.dataset.mzMapMode === mode;
@@ -2050,37 +2021,44 @@ function syncLookChips() {
         button.tabIndex = on ? 0 : -1;
     });
     if (els.tabs) els.tabs.style.setProperty('--tab-i', String(Math.max(0, modeIds.indexOf(mode))));
-    // the Land control belongs to Node / Floorplan; Diorama has its own ground
+    // the Land control belongs to Node / Floorplan; Diorama always draws terrain
     const lookSeg = win.querySelector('[data-mz-map-lookseg]');
     if (lookSeg) lookSeg.hidden = isDio;
     win.querySelectorAll('[data-mz-style-sec]').forEach(section => {
-        section.hidden = section.dataset.mzStyleSec === 'land' ? isDio : !isDio;
+        const sec = section.dataset.mzStyleSec;
+        section.hidden = (sec === 'walls' || sec === 'look') ? !isDio : false;
     });
     // the dial is the compass in Diorama; the rose stays for the other modes
     if (els.compass) els.compass.hidden = isDio;
     if (els.compassNeedle && !isDio) els.compassNeedle.setAttribute('transform', 'rotate(0 24 24)');
-    /* there is no fog in Flat - the veil needs the land to ride over - and
-       Fog steps aside in Diorama's tile ground, as before */
+    /* Fog of war rides the terrain in all three modes; only Flat (Node and
+       Floorplan) has no land to draw it over. */
     win.querySelectorAll('[data-mz-map-layer="fog"]').forEach(button => {
-        const on = !flat && !isDio && !!settings().mapTerrainFog;
+        const on = !flat && !!settings().mapTerrainFog;
         button.setAttribute('aria-pressed', String(on));
-        button.disabled = flat || isDio;
-        button.setAttribute('aria-disabled', String(flat || isDio));
-        button.hidden = isDio;
+        button.disabled = flat;
+        button.setAttribute('aria-disabled', String(flat));
+        button.hidden = false;
     });
     win.querySelectorAll('[data-mz-map-layer]').forEach(button => {
         const layer = button.dataset.mzMapLayer;
         if (layer === 'trails') button.setAttribute('aria-pressed', String(!!trails));
         else if (layer === 'flags') button.setAttribute('aria-pressed', String(!!flagsShown));
     });
-    const fogOn = !flat && !isDio && !!settings().mapTerrainFog;
+    const fogOn = !flat && !!settings().mapTerrainFog;
     if (els.lcount) {
         const count = layerCount({ trails: !!trails, flags: !!flagsShown, fog: fogOn });
         els.lcount.textContent = String(count);
         els.lcount.hidden = count === 0;
         threadsUi?.setLayerCount(count);
     }
-    // LAB-DIORAMA: the camera cluster and its pressed cards
+    const fitBtn = win.querySelector('[data-mz-map-fit]');
+    if (fitBtn) {
+        const fitLabel = isDio ? 'Frame the story' : 'Fit everything';
+        fitBtn.title = fitLabel;
+        fitBtn.setAttribute('aria-label', fitLabel);
+    }
+    // the camera cluster and its pressed cards
     if (els.dio) {
         els.dio.hidden = !isDio || !!insideKey;
         const walls = ['up', 'cutaway', 'down'].includes(settings().mapDioWalls) ? settings().mapDioWalls : 'cutaway';
@@ -2093,20 +2071,7 @@ function syncLookChips() {
                 : settings().mapDioTags !== false;
             button.setAttribute('aria-pressed', String(on));
         });
-        // the ground swatches; Auto names the tile the scene's weatherTag resolved to
-        const choice = mapGroundChoice();
-        const resolved = dioAutoGroundKind();
-        win.querySelectorAll('[data-mz-ground]').forEach(card => {
-            const kind = card.dataset.mzGround;
-            card.setAttribute('aria-pressed', String(kind === choice));
-            const swatch = card.querySelector('.mz-map-swatch');
-            if (swatch) swatch.style.backgroundImage = `url("${dioTileUrl(kind === 'auto' ? resolved : kind)}")`;
-            if (kind === 'auto') {
-                const label = card.querySelector('[data-mz-ground-label]');
-                if (label) label.textContent = `Auto (${groundLabel(resolved)})`;
-            }
-        });
-        syncDioValues();
+        diorama.syncValues();
     }
     threadsUi?.sync();
 }
@@ -2336,7 +2301,7 @@ function renderDetail() {
         .map(id => atlas.nodes[id])
         .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient').length;
 
-    // LAB-FLOORPLAN: which site this place belongs to - VIEW ONLY (the
+    // which site this place belongs to - VIEW ONLY (the
     // decision is corrected in the scenes, never on the map). The innermost
     // plate that holds the place names itself.
     let owner = null;
@@ -2505,8 +2470,7 @@ function terrainRecordForDraw(signature) {
             terrainDerivedSig = signature;
             if (!same) {
                 saveTerrainRecord(record);
-                terrainStory = null; // the land re-reads the record next frame
-                scheduleTerrain();
+                refreshTerrainAfterChange();
                 if (PERF_DEBUG) perfLog('terrainRecordForDraw.saved', cmpMs, '(record changed -> saved+rescheduled)');
             } else if (PERF_DEBUG) {
                 perfLog('terrainRecordForDraw.noop', cmpMs, '(record identical, no save)');
@@ -2537,8 +2501,7 @@ export function writeTerrainRecord(input) {
     if (!result.ok) return result;
     const record = { ...result.record, auto: false };
     saveTerrainRecord(record);
-    terrainStory = null;
-    scheduleTerrain();
+    refreshTerrainAfterChange();
     return { ok: true, record };
 }
 
@@ -2548,8 +2511,7 @@ export function reseedTerrainRecord() {
     if (!current) return rederiveTerrainRecord();
     const record = { ...current, seed: (Number(current.seed) || 0) + 1, auto: false };
     saveTerrainRecord(record);
-    terrainStory = null;
-    scheduleTerrain();
+    refreshTerrainAfterChange();
     return { ok: true, record };
 }
 
@@ -2563,13 +2525,20 @@ export async function rederiveTerrainRecord() {
         if (!record) return null;
         terrainDerivedSig = signature;
         saveTerrainRecord(record);
-        terrainStory = null;
-        scheduleTerrain();
+        refreshTerrainAfterChange();
         return record;
     } catch (error) {
         console.warn('[Meziverse map] terrain record:', error);
         return null;
     }
+}
+
+/** A terrain record changed: the land re-reads it (Diorama or the flat chart). */
+function refreshTerrainAfterChange() {
+    terrainStory = null;
+    diorama.invalidateTerrain();
+    if (diorama.active()) diorama.requestFrame();
+    else scheduleTerrain();
 }
 
 /* ---------- the land under the chart ---------- */
@@ -2600,31 +2569,27 @@ function stopTerrainWork() {
 /** Close, hide, or a background tab: every map render loop goes quiet. */
 function stopMapWork() {
     stopTerrainWork();
-    if (dioRaf) cancelAnimationFrame(dioRaf);
-    dioRaf = 0;
-    dioCancelAnim();
+    diorama.cancelWork();
     glideCancel();
     pan = null;
 }
 
 /** Whether the current mode/look has any use for the shader canvas. */
 function terrainWanted() {
-    if (mapMode() === 'diorama' || insideKey) return false;
-    /* Flat, and no fog veil over it: the canvas would never draw. No WebGL
-       at all then - and when a setting brings the land (or the veil) back,
-       the next draw makes it here. */
-    return settings().mapTerrain !== 'flat' || !!settings().mapTerrainFog;
+    if (insideKey) return false;
+    /* Diorama always draws the real land; Flat in Node/Floorplan never uses
+       the canvas (no land, no veil, no weather). */
+    if (mapMode() === 'diorama') return true;
+    return settings().mapTerrain !== 'flat';
 }
 
 function ensureTerrain() {
-    // LAB-DIORAMA: the diorama draws its own tile ground - no shader while it is shown
     if (!terrainWanted()) return;
     if (terrain || terrainCanvas || terrainPending || !els.stage) return;
-    /* The land is the heaviest thing the map owns: a WebGL context and two
-       shaders, and on a cold driver that compile has taken seconds. So it
-       is made off the open's path - the chart appears at once and the land
-       joins it when the GPU is ready (as it already does after a context
-       restore). */
+    /* The land is the heaviest thing the map owns: a WebGL context and a
+       shader, and on a cold driver that compile has taken seconds. So it is
+       made off the open's path - the chart appears at once and the land joins
+       it when the GPU is ready (as it already does after a context restore). */
     terrainPending = true;
     terrainQueuedAt = perfNow();
     const runBuild = () => {
@@ -2636,7 +2601,7 @@ function ensureTerrain() {
             if (els.terrainStatus) els.terrainStatus.hidden = true;
             return;
         }
-        if (!win || win.hidden || document.visibilityState === 'hidden' || !terrainWanted()) {
+        if (document.visibilityState === 'hidden' || !terrainWanted()) {
             if (els.terrainStatus) els.terrainStatus.hidden = true;
             return;
         }
@@ -2646,39 +2611,62 @@ function ensureTerrain() {
         canvas.setAttribute('aria-hidden', 'true');
         canvas.hidden = true;
         els.stage.prepend(canvas);
+        terrainCanvas = canvas;
         const make = () => {
             const tCreate = perfNow();
             terrain = createTerrain(canvas, { quality: matchMedia('(pointer:coarse)').matches ? 1 : 2 });
+            terrainShown = false;
+            terrainUnavailable = !terrain;
+            terrainStory = null;
             if (PERF_DEBUG) perfLog('terrain.create', perfNow() - tCreate, `(compile+GL setup; waited=${waitMs.toFixed(1)}ms)`);
-            if (terrain) terrainStory = null;
         };
         make();
         if (!terrain) {
+            terrainCanvas = null;
             canvas.remove();
             cancelTerrainBuild();
+            if (win && !win.hidden) renderWin();
             return;
         }
-        terrainCanvas = canvas;
         /* a GPU reset is not the map's problem: the land goes away whole and
            comes back when the browser is ready, and the chart never notices */
         canvas.addEventListener('webglcontextlost', event => {
             event.preventDefault();
+            try { if (terrain) terrain.dispose(); } catch { /* context lost */ }
             terrain = null;
+            terrainUnavailable = true;
+            terrainShown = false;
             terrainStory = null;
+            if (terrainCanvas) terrainCanvas.hidden = true;
+            if (win && !win.hidden) renderWin();
         });
         canvas.addEventListener('webglcontextrestored', () => {
-            /* the land is asleep in Diorama / a deck - wait for a real return */
+            /* the land is asleep in a deck or Flat - wait for a real return */
             if (!terrainWanted()) return;
+            if (els.terrainStatus) {
+                const dot = els.terrainStatus.querySelector('.mz-map-terrain-dot');
+                if (dot) dot.hidden = false;
+                const label = els.terrainStatus.lastElementChild;
+                if (label) label.textContent = 'Drawing terrain\u2026';
+                els.terrainStatus.hidden = false;
+            }
             make();
+            if (!terrain) {
+                terrainUnavailable = true;
+                if (win && !win.hidden) renderWin();
+                return;
+            }
             renderWin();
+            if (diorama.active()) diorama.requestFrame();
+            else scheduleTerrain();
         });
-        /* The chart dresses for the land (has-terrain / has-veil) only once
-           the canvas exists - the same repaint the context-restore path
-           takes. */
+        /* The chart dresses for the land (has-terrain) only once the first
+           real frame has drawn - renderWin runs from drawTerrain/dioDrawTerrain then. */
         renderWin();
-        scheduleTerrain();
+        if (diorama.active()) diorama.requestFrame();
+        else scheduleTerrain();
     };
-    /* show "Drawing terrain…" and let a frame paint before the shader
+    /* show the drawing status and let a frame paint before the shader
        compile takes the main thread - the wait must never look frozen */
     const queueBuild = () => {
         terrainIdle = 0;
@@ -2692,7 +2680,13 @@ function ensureTerrain() {
             terrainIdle = setTimeout(runBuild, 0);
         }
     };
-    if (els.terrainStatus) els.terrainStatus.hidden = false;
+    if (els.terrainStatus) {
+        const dot = els.terrainStatus.querySelector('.mz-map-terrain-dot');
+        if (dot) dot.hidden = false;
+        const label = els.terrainStatus.lastElementChild;
+        if (label) label.textContent = 'Drawing terrain\u2026';
+        els.terrainStatus.hidden = false;
+    }
     terrainIdleKind = 'raf';
     terrainIdle = requestAnimationFrame(() => {
         terrainIdle = 0;
@@ -2704,6 +2698,7 @@ function ensureTerrain() {
 }
 
 function scheduleTerrain() {
+    if (diorama.active()) return;
     if (!terrainWanted() || !win || win.hidden || document.visibilityState === 'hidden') return;
     if (!terrainRaf) {
         terrainRaf = requestAnimationFrame(() => {
@@ -2714,8 +2709,9 @@ function scheduleTerrain() {
 }
 
 function drawTerrain() {
-    /* Diorama has its own ground; a deck and Flat-without-fog have no land
-       either. Anything still queued from the old mode stops here whole. */
+    /* Diorama draws its own terrain through mapdiorama.js; a deck and Flat
+       have no land either. Anything queued for another mode stops here. */
+    if (diorama.active()) return;
     if (!terrainWanted()) {
         stopTerrainWork();
         return;
@@ -2733,13 +2729,23 @@ function drawTerrain() {
        and never stale. The mode and lot hand are part of it: a Node/Floorplan
        switch re-lays the chart at new positions, so the land must re-bake to
        follow it (it used to keep the old positions and drift). */
-    const signature = `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}`;
+    const signature = `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}|${mapMode()}`;
     let tUpdate = 0;
     if (terrainStory !== signature) {
         terrainStory = signature;
         const fresh = chartWalks && chartWalks.sig === signature ? chartWalks.walks : null;
         const t1 = perfNow();
-        terrain.updateScene({ layout, atlas, derived, walks: fresh, record: terrainRecordForDraw(signature) });
+        terrain.updateScene({
+            layout,
+            atlas,
+            derived,
+            walks: fresh,
+            record: terrainRecordForDraw(signature),
+            key: `${lastSignature}|${layoutDepth}|${layoutPlans}|${layoutLots}`,
+            mode: mapMode(),
+            extent: 0,
+        });
+        diorama.invalidateTerrain();
         tUpdate = perfNow() - t1;
         if (PERF_DEBUG) perfLog('terrain.updateScene', tUpdate, `(signatureChanged=1)`);
     }
@@ -2764,9 +2770,13 @@ function drawTerrain() {
        night tint - or a plain day when the story has said nothing. The flat
        chart stays itself. */
     const scene = atlas.observations?.[atlas.observations.length - 1] || null;
-    const skyOn = !!settings().mapTerrainSky && settings().mapTerrain !== 'flat';
+    const skyOn = !!settings().mapTerrainSky;
+    const weather = weatherGroups(scene, {
+        override: mapGroundChoice(),
+        enabled: settings().mapTerrainWeather !== false,
+    });
     const tDraw = perfNow();
-    terrain.draw({
+    const drew = terrain.draw({
         width: els.stage.clientWidth,
         height: els.stage.clientHeight,
         dpr: window.devicePixelRatio || 1,
@@ -2775,15 +2785,20 @@ function drawTerrain() {
         s: view.s,
         interact: performance.now() - lastViewChange < 140,
         time: animate ? (performance.now() - terrainT0) / 1000 : 0,
-        fog: !!settings().mapTerrainFog && settings().mapTerrain !== 'flat',
-        fogOnly: settings().mapTerrain === 'flat',
+        fog: !!settings().mapTerrainFog,
         sky: skyOn && scene ? skyFor(scene.hour) : null,
         acc: mapInk(terrainStore() || {}),
+        weather,
     });
+    if (!drew) return;
     const drawMs = perfNow() - tDraw;
     if (els.terrainStatus) els.terrainStatus.hidden = true;
     // how many frames the land has drawn - the quiet proof it is alive
     terrainCanvas.dataset.draws = String((Number(terrainCanvas.dataset.draws) || 0) + 1);
+    if (!terrainShown) {
+        terrainShown = true;
+        renderWin();
+    }
     if (ALIGN_DEBUG) {
         const badge = els.chart.querySelector('[data-mz-align-badge]');
         if (badge) badge.textContent = `${terrainCanvas.width}\u00d7${terrainCanvas.height} \u00b7 ${TERRAIN_QUALITY[terrain.quality].name}`;
@@ -2792,1367 +2807,57 @@ function drawTerrain() {
     if (animate) scheduleTerrain();
 }
 
-/* LAB-DIORAMA: begin - the Diorama mode (APPROVED v2.18.0).
-   The Floorplan world seen as a tilted, rotatable tabletop model: a pure
-   core (src/mapiso.js) plus this stage - static flat/sky markup built once
-   per scene, and the per-frame stand-up stack, labels and floating tags.
-   The whole feature stays tagged LAB-DIORAMA so its boundary remains visible
-   (Node, Floorplan and the vehicle deck never enter this path). */
+/* The Diorama stage: extracted to mapdiorama.js; this host hands it the
+   shared state getters and the chart's own helpers. */
+const diorama = createDiorama({
+    els: () => els,
+    win: () => win,
+    atlas: () => atlas,
+    derived: () => derived,
+    layout: () => layout,
+    view: () => view,
+    viewBounds,
+    selectedKey: () => selectedKey,
+    insideKey: () => insideKey,
+    flagsShown: () => flagsShown,
+    trails: () => trails,
+    lotClasses: () => lotClasses,
+    labelLots: () => labelLots,
+    lotInfo: () => lotInfo,
+    lastSignature: () => lastSignature,
+    layoutDepth: () => layoutDepth,
+    layoutPlans: () => layoutPlans,
+    layoutLots: () => layoutLots,
+    threadsUi: () => threadsUi,
+    threadsOverlay: () => threadsOverlay,
+    terrain: () => terrain,
+    terrainCanvas: () => terrainCanvas,
+    terrainFailed: () => terrainUnavailable,
+    ensureTerrain,
+    terrainRecordForDraw: signature => terrainRecordForDraw(signature),
+    terrainClock: () => (performance.now() - terrainT0) / 1000,
+    select,
+    thumbOf,
+    paint,
+    esc,
+    f1,
+    labelLines,
+    icon,
+    blob,
+    blobTop,
+    lotTiles: LOT_TILES,
+    resetDialDrag: () => {
+        dialDrag = null;
+        els?.dial?.classList.remove('is-drag');
+    },
+});
 
-const DIO_TILE_EXT = { wind: '.jpeg' };   // the 1024px ground textures ship as JPG, except wind
-const DIO_TILE_FALLBACK = {
-    sunny: '#6b7448',
-    rain: '#4a5a60',
-    storm: '#333b46',
-    snow: '#cdd4de',
-    fog: '#8c9494',
-    overcast: '#6b7274',
-    wind: '#7c806b',
-    hot: '#a08053',
-    scorching: '#b88a53',
-    freezing: '#a8b8c4',
-    frigid: '#d0d9e2',
-};
-const DIO_WALL_RGB = { cool: [44, 57, 60], stone: [53, 51, 46], warm: [58, 48, 41] };
-const DIO_EDGE_NAMES = ['N', 'E', 'S', 'W'];
-const DIO_EMPTY_WALLS = { N: '', E: '', S: '', W: '' };
 
-function dioTileUrl(kind) {
-    if (!dioTilesBase) dioTilesBase = new URL('../assets/diorama/tiles/', import.meta.url).href;
-    return `${dioTilesBase}${kind}${DIO_TILE_EXT[kind] || '.jpg'}`;
-}
-
-const dioId = value => String(value ?? '').replace(/[^a-zA-Z0-9_-]/g, '_');
-
-/* The mock's own deterministic dice (FNV-1a string hash -> mulberry32), so
-   its seeded stars and mountain ridge reproduce exactly. */
-function dioHs(s) {
-    let h = 2166136261;
-    for (let i = 0; i < s.length; i += 1) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-    }
-    return h >>> 0;
-}
-function dioMul(a) {
-    return function draw() {
-        a |= 0;
-        a = a + 0x6D2B79F5 | 0;
-        let t = Math.imul(a ^ a >>> 15, 1 | a);
-        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-        return ((t ^ t >>> 14) >>> 0) / 4294967296;
-    };
-}
-const dioRnd = (...key) => dioMul(dioHs(key.join('|')))();
-
-let dioMeasureCtx = null;
-/** Text width in screen pixels, measured with the same stack the labels draw in. */
-function dioTextWidth(text, size, weight, ls = 0) {
-    if (!dioMeasureCtx) dioMeasureCtx = document.createElement('canvas').getContext('2d');
-    dioMeasureCtx.font = `${weight} ${size}px Inter, system-ui, sans-serif`;
-    return dioMeasureCtx.measureText(text).width + ls * size * text.length;
-}
-
-/** The diorama is active only on the world map - a vehicle deck keeps its 2D view. */
-function dioramaActive() {
-    return mapMode() === 'diorama' && !insideKey;
-}
-
-/* ---------- camera, animation and the settings row ---------- */
-
-function ensureDioCam() {
-    if (!dioCam) dioCam = { ang: ANG_DEFAULT, elev: TILT_DEFAULT, s: 1, fx: 0, fy: 0, placed: false };
-    return dioCam;
-}
-
-function dioStageSize() {
-    return {
-        w: Math.max(1, els.stage?.clientWidth || 1),
-        h: Math.max(1, els.stage?.clientHeight || 1),
-    };
-}
-
-function dioCancelGlide() {
-    if (dioGlideRaf) cancelAnimationFrame(dioGlideRaf);
-    dioGlideRaf = 0;
-}
-
-function dioCancelTurn() {
-    if (dioTurnRaf) cancelAnimationFrame(dioTurnRaf);
-    dioTurnRaf = 0;
-}
-
-function dioCancelAnim() {
-    dioCancelGlide();
-    dioCancelTurn();
-}
-
-/** Forget the camera, static scene and animations (a chat change, the lab off). */
-function dioReset() {
-    dioCancelAnim();
-    if (dioRaf) cancelAnimationFrame(dioRaf);
-    dioRaf = 0;
-    dioCam = null;
-    dioScene = null;
-    dioSceneKey = null;
-    dioRootEl = null;
-    dioBoundRoot = null;
-    dioHotKey = null;
-    dioPointers.clear();
-    dioGesture = null;
-    dioWall.clear();
-    dialDrag = null;
-    els?.dial?.classList.remove('is-drag');
-}
-
-function dioRequestFrame() {
-    if (dioRaf || !dioramaActive() || !win || win.hidden) return;
-    dioRaf = requestAnimationFrame(() => {
-        dioRaf = 0;
-        if (dioramaActive() && win && !win.hidden) dioFrame();
-    });
-}
-
-/** Keeps the tilt slider, the turn dial and the compass in step with the camera. */
-function syncDioValues() {
-    if (!win) return;
-    const cam = dioCam || { ang: ANG_DEFAULT, elev: TILT_DEFAULT };
-    const elevIn = win.querySelector('[data-mz-dio="elev"]');
-    if (elevIn && document.activeElement !== elevIn && elevIn.value !== String(Math.round(cam.elev))) elevIn.value = String(Math.round(cam.elev));
-    if (els.dial) {
-        const deg = Math.round(cam.ang) % 360;
-        if (els.dialRing) els.dialRing.style.transform = `rotate(${(-(cam.ang || 0)).toFixed(1)}deg)`;
-        if (els.dialDeg) els.dialDeg.textContent = String(deg);
-        els.dial.setAttribute('aria-valuenow', String(deg));
-        els.dial.setAttribute('aria-valuetext', `${deg} degrees`);
-    }
-    if (els.compassNeedle) els.compassNeedle.setAttribute('transform', `rotate(${(-(cam.ang || 0)).toFixed(1)} 24 24)`);
-}
-
-/** A camera glide over the focus/scale - Fit, Now, a rail pick, the zoom buttons. */
-function dioGlideTo(target = {}, ms = 420) {
-    if (!dioramaActive()) return;
-    dioCancelAnim();
-    const cam = ensureDioCam();
-    const dims = dioScene ? { w: dioScene.w, h: dioScene.h } : dioStageSize();
-    const from = { fx: cam.fx, fy: cam.fy, s: cam.s };
-    const to = { fx: target.fx ?? from.fx, fy: target.fy ?? from.fy, s: target.s ?? from.s };
-    const snap = settings().reducedMotion;
-    if (snap || ms <= 0) {
-        const prev = { fx: cam.fx, fy: cam.fy };
-        cam.fx = to.fx;
-        cam.fy = to.fy;
-        cam.s = to.s;
-        if (target.ang !== undefined) cam.ang = ((target.ang % 360) + 360) % 360;
-        if (target.elev !== undefined) cam.elev = clampNum(target.elev, TILT_MIN, TILT_MAX);
-        cam.placed = true;
-        clampFocus(cam, viewBounds(), prev);
-        syncDioValues();
-        dioRequestFrame();
-        return;
-    }
-    if (!Number.isFinite(to.s) || to.s <= 0) to.s = from.s;
-    const t0 = performance.now();
-    const step = now => {
-        if (!dioramaActive() || !win || win.hidden) {
-            dioGlideRaf = 0;
-            return;
-        }
-        const k = Math.min(1, (now - t0) / ms);
-        const e = 1 - (1 - k) ** 3;
-        const prev = { fx: cam.fx, fy: cam.fy };
-        cam.fx = from.fx + (to.fx - from.fx) * e;
-        cam.fy = from.fy + (to.fy - from.fy) * e;
-        cam.s = from.s * (to.s / from.s) ** e;
-        cam.placed = true;
-        clampFocus(cam, viewBounds(), prev);
-        syncDioValues();
-        dioFrame();
-        if (k < 1) dioGlideRaf = requestAnimationFrame(step);
-        else dioGlideRaf = 0;
-    };
-    dioGlideRaf = requestAnimationFrame(step);
-    void dims;
-}
-
-/** The eased 45 degree buttons and Q/E: the angle eases over 350 ms. */
-function dioTurnBy(delta) {
-    if (!dioramaActive() || !delta) return;
-    dioCancelAnim();
-    const cam = ensureDioCam();
-    const from = cam.ang || 0;
-    if (settings().reducedMotion) {
-        cam.ang = (((from + delta) % 360) + 360) % 360;
-        syncDioValues();
-        dioRequestFrame();
-        return;
-    }
-    const t0 = performance.now();
-    const ms = 350;
-    const step = now => {
-        if (!dioramaActive() || !win || win.hidden) {
-            dioTurnRaf = 0;
-            return;
-        }
-        const k = Math.min(1, (now - t0) / ms);
-        const e = 1 - (1 - k) ** 3;
-        cam.ang = (((from + delta * e) % 360) + 360) % 360;
-        syncDioValues();
-        dioFrame();
-        if (k < 1) dioTurnRaf = requestAnimationFrame(step);
-        else dioTurnRaf = 0;
-    };
-    dioTurnRaf = requestAnimationFrame(step);
-}
-
-/* ---------- ground, sky, scene assembly ---------- */
-
-/** The latest observation's weatherTag; missing reads as clear/sunny. */
-function dioWeatherTag() {
-    const observations = atlas?.observations || [];
-    return observations[observations.length - 1]?.weatherTag || '';
-}
-
-/** What Auto would pick from the scene's weatherTag (independent of a manual pick). */
-function dioAutoGroundKind() {
-    return groundTileFor(dioWeatherTag(), 'auto');
-}
-
-function dioGroundKind() {
-    return groundTileFor(dioWeatherTag(), mapGroundChoice());
-}
-
-function dioMakeSceneKey(w, h) {
-    const skyOn = settings().mapTerrainSky !== false ? 1 : 0;
-    const bodies = skyBodiesOn() ? 1 : 0;
-    let recKey = '';
-    try {
-        recKey = JSON.stringify(terrainStore() || {});
-    } catch {
-        recKey = '';
-    }
-    return [
-        lastSignature || '',
-        layoutDepth ?? '',
-        layoutPlans ? 1 : 0,
-        layoutLots || '',
-        `${w}x${h}`,
-        dioGroundKind(),
-        mapGroundSize(),
-        skyOn,
-        bodies,
-        trails ? 1 : 0,
-        recKey,
-    ].join('|');
-}
-
-/** The hour's light from the scene's own clock (latest observation) and the settings. */
-function dioSkyState() {
-    const obs = atlas?.observations?.[atlas.observations.length - 1] || null;
-    const skyOn = settings().mapTerrainSky !== false;
-    const hour = obs && Number.isFinite(obs.hour) ? obs.hour : null;
-    const hasClock = hour !== null;
-    const sf = skyFor(hasClock ? hour : 12);
-    const tint = skyOn ? sf.tint : [1, 1, 1];
-    const night = skyOn ? sf.night : 0;
-    const warm = skyOn ? sf.warm : 0.15;
-    const palette = skyPalette({ warm, night });
-    let body = null;
-    if (skyOn && skyBodiesOn() && hasClock) {
-        body = skyBody({ hour, sky: skyStateOf(obs) || 'clear', date: obs?.date || '' });
-    }
-    return { obs, skyOn, hour, hasClock, sf, tint, night, warm, palette, body };
-}
-
-/**
- * The watcher seam for wall pictures: today all four walls of a room share
- * its thumbnail; the future watcher supplies a second picture for the
- * opposite walls. Shape: { N, E, S, W } image URLs.
- */
-function wallPictures(node) {
-    const url = node && node.stops > 0 ? thumbOf(node) : '';
-    return { N: url, E: url, S: url, W: url };
-}
-
-const dioUnionBox = rects => {
-    let x0 = Infinity;
-    let y0 = Infinity;
-    let x1 = -Infinity;
-    let y1 = -Infinity;
-    for (const r of rects) {
-        if (!r || !Number.isFinite(r.x) || !Number.isFinite(r.y)) continue;
-        x0 = Math.min(x0, r.x);
-        y0 = Math.min(y0, r.y);
-        x1 = Math.max(x1, r.x + r.w);
-        y1 = Math.max(y1, r.y + r.h);
-    }
-    if (!Number.isFinite(x0)) return { x: 0, y: 0, w: 1, h: 1 };
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-};
-const dioBoxHit = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
-
-/** The flattened world, its pictures and the lot groups that cull together. */
-function dioBuildScene(w, h, key) {
-    const flat = flattenWorld(layout);
-    const sky = dioSkyState();
-    const rec = terrainStore() || {};
-    const nowItem = derived && derived.nowId ? layout.anchor(derived.nowId) : null;
-    const nowKey = nowItem && nowItem.n ? nowItem.n.key : '';
-
-    const rooms = flat.rooms.map((room, idx) => {
-        const node = atlas.nodes[room.id] || null;
-        const stopped = !!(node && node.stops > 0);
-        // floors are always the Voronoi tone pattern (the mock's rule); the
-        // room's picture lives on the walls only
-        const walls = stopped ? wallPictures(node) : DIO_EMPTY_WALLS;
-        const geo = roomGeometry(room);
-        const roomKey = room.key || (node && node.key) || `room-${idx}`;
-        return { ...room, idx, key: roomKey, node, stopped, walls, height: geo.height, now: roomKey === nowKey };
-    });
-
-    const pins = flat.pins.map((pin, idx) => {
-        const node = atlas.nodes[pin.id] || null;
-        const stopped = !!(node && node.stops > 0);
-        const img = stopped ? thumbOf(node) : '';
-        const pinKey = pin.key || (node && node.key) || `pin-${idx}`;
-        return { ...pin, idx, key: pinKey, node, stopped, img, r: stopped ? PIN_R : 10, now: pinKey === nowKey };
-    });
-
-    const roomById = new Map(rooms.map(r => [r.id, r]));
-    const pinById = new Map(pins.map(p => [p.id, p]));
-    const tags = flat.tags.map(tag => ({
-        ...tag,
-        roomRefs: tag.rooms.map(id => roomById.get(id)).filter(Boolean),
-        pinRefs: tag.pins.map(id => pinById.get(id)).filter(Boolean),
-    }));
-
-    // the non-lot territories (regions / cities / outdoor containers) stay on
-    // the ground as blobs with their names, upright in screen space
-    const rootFoldOf = id => {
-        let node = atlas.nodes[id];
-        while (node && node.parentId) node = atlas.nodes[node.parentId];
-        return node ? node.fold : '';
-    };
-    const containers = layout.order.filter(item => !item.pin && !item.lot && !item.wing && !item.attach);
-    const labelLotsSet = labelLots ? labelLots.ids : null;
-    const isLotNode = node => !!labelLotsSet && labelLotsSet.has(node.id);
-    const inLotNode = node => {
-        for (let up = node.parentId ? atlas.nodes[node.parentId] : null; up; up = up.parentId ? atlas.nodes[up.parentId] : null) {
-            if (labelLotsSet && labelLotsSet.has(up.id)) return true;
-        }
-        return false;
-    };
-    const hasIndoorBelow = node => !!lotClasses && (node.children || []).some(id => {
-        const kid = atlas.nodes[id];
-        return kid && (lotClasses.get(id) === 'indoor' || hasIndoorBelow(kid));
-    });
-    const territories = containers.map(item => {
-        const node = item.n;
-        const level = Number.isFinite(node.level) ? node.level : 3;
-        const cls = node.kind === 'mobile' ? 'mobile' : level === 0 ? 'region' : level === 1 ? 'city' : 'plot';
-        const amp = level === 0 ? 0.32 : level === 1 ? 0.26 : 0.21;
-        const pure = !node.stops && !isLotNode(node) && !inLotNode(node);
-        const wing = !isLotNode(node) && inLotNode(node);
-        const inner = pure || wing;
-        const dirt = !!(lotInfo && level >= 2 && !hasIndoorBelow(node));
-        const seed = hashFold(node.fold);
-        return {
-            id: node.id,
-            key: node.key,
-            name: node.name,
-            node,
-            level,
-            cls,
-            dirt,
-            inner,
-            label: inner ? node.name.toUpperCase() : node.name,
-            ax: item.ax,
-            ay: item.ay,
-            r: item.r,
-            tint: inkTint(rec, rootFoldOf(node.id)),
-            d: blob(item.ax, item.ay, item.r, seed, amp),
-            top: blobTop(item.ax, item.ay, item.r, seed, amp),
-            amp,
-        };
-    });
-
-    // journeys: the same dotted legs the 2D chart draws, laid flat on the ground
-    const pointFor = id => layout.anchor(id);
-    const walks = trailWalks(derived.legs, pointFor);
-    const recent = derived.legs.slice().sort((a, b) => b.order - a.order);
-    const lastLegKey = recent[0] && recent[0].key;
-    const legs = walks.map(({ leg, d }) => ({
-        leg,
-        d,
-        width: Math.min(2.2, 1.2 + leg.count * 0.25),
-        last: leg.key === lastLegKey,
-        ride: !!(leg.vehicle || leg.mode),
-    }));
-    // an unfinished journey: the story is still on the road
-    if (derived.inTransit && derived.fromId) {
-        const from = pointFor(derived.fromId);
-        const b = viewBounds();
-        if (from) {
-            const angle = Math.atan2(from.ay - (b.y0 + b.y1) / 2, from.ax - (b.x0 + b.x1) / 2);
-            const ex = from.ax + Math.cos(angle) * 70;
-            const ey = from.ay + Math.sin(angle) * 70;
-            legs.push({ leg: null, d: `M${f1(from.ax)} ${f1(from.ay)}L${f1(ex)} ${f1(ey)}`, width: 2.6, last: true, ride: true });
-        }
-    }
-
-    // the culling groups: one per lot (site plate's lot id), boxes in world px
-    const lotIds = [];
-    for (const plate of flat.plates) if (plate.kind === 'site' && !lotIds.includes(plate.lotId)) lotIds.push(plate.lotId);
-    for (const room of rooms) if (room.lotId && !lotIds.includes(room.lotId)) lotIds.push(room.lotId);
-    for (const pin of pins) if (pin.lotId && !lotIds.includes(pin.lotId)) lotIds.push(pin.lotId);
-    const lots = lotIds.map(id => {
-        const plates = flat.plates.filter(p => p.lotId === id);
-        const site = plates.find(p => p.kind === 'site') || plates[0] || null;
-        const lotRooms = rooms.filter(r => r.lotId === id);
-        const lotPins = pins.filter(p => p.lotId === id);
-        const raw = dioUnionBox([
-            ...plates.map(p => p.box),
-            ...lotRooms.map(r => ({ x: r.x, y: r.y, w: r.w, h: r.h })),
-            ...lotPins.map(p => ({ x: p.x - 52, y: p.y - 52, w: 104, h: 104 })),
-        ]);
-        const box = { x: raw.x - 24, y: raw.y - 24, w: raw.w + 48, h: raw.h + 48 };
-        const maxHeight = Math.max(36, ...lotRooms.map(r => r.height));
-        return { id, site, plates, rooms: lotRooms, pins: lotPins, box, maxHeight };
-    });
-
-    const scene = {
-        w,
-        h,
-        key,
-        flat,
-        doors: flat.doors,
-        rooms,
-        pins,
-        tags,
-        lots,
-        territories,
-        legs,
-        nowKey,
-        sky,
-        groundKind: dioGroundKind(),
-        groundSize: mapGroundSize(),
-        roomByKey: new Map(rooms.map(r => [r.key, r])),
-        pinByKey: new Map(pins.map(p => [p.key, p])),
-        refs: null,
-    };
-    const camState = ensureDioCam();
-    scene.svg = dioSvgMarkup(scene, camState);
-    return scene;
-}
-
-function dioDefsMarkup(scene) {
-    const ts = scene.groundSize;
-    const kind = scene.groundKind;
-    const tileUrl = dioTileUrl(kind);
-    const fallback = DIO_TILE_FALLBACK[kind] || DIO_TILE_FALLBACK.sunny;
-    return `${LOT_TILES()}<pattern id="dio-gnd" width="${ts}" height="${ts}" patternUnits="userSpaceOnUse"><rect width="${ts}" height="${ts}" fill="${fallback}"/><image href="${esc(tileUrl)}" width="${ts}" height="${ts}" preserveAspectRatio="none"/></pattern><clipPath id="dio-gclip"><rect id="dio-gclip-rect" x="0" y="0" width="${scene.w}" height="${scene.h}"/></clipPath>`;
-}
-
-function dioFlatMarkup(scene) {
-    const tint = scene.sky.tint;
-    const tintColor = `rgb(${tint.map(v => Math.round(Math.min(1, v) * 255)).join(',')})`;
-    const night = scene.sky.night || 0;
-
-    const terrRings = [];
-    const terrBlobs = [];
-    for (const t of scene.territories) {
-        if (t.level === 0) {
-            for (let k = 3; k >= 1; k -= 1) {
-                terrRings.push(`<path class="mzc-ring r${k}" style="--mzc-tint:${t.tint}" d="${blob(t.ax, t.ay, t.r + k * 15, hashFold(t.node.fold) + k, 0.11)}"/>`);
-            }
-        }
-        terrBlobs.push(`<path class="mzc-terr mzc-${t.cls}${t.dirt ? ' is-dirt' : ''}" data-node="${esc(t.key)}" data-dio-terr="${esc(t.key)}" style="--mzc-tint:${t.tint}" d="${t.d}"/>`);
-    }
-
-    const trailEls = [];
-    if (trails) {
-        for (const t of scene.flat.trails) {
-            trailEls.push(`<path class="mzc-plantrail" d="M${f1(t.ax)} ${f1(t.ay)}Q${f1((t.ax + t.bx) / 2 + 14)} ${f1((t.ay + t.by) / 2 - 14)} ${f1(t.bx)} ${f1(t.by)}"/>`);
-        }
-        for (const t of scene.flat.links) {
-            trailEls.push(`<path class="mzc-plantrail" d="M${f1(t.ax)} ${f1(t.ay)}Q${f1((t.ax + t.bx) / 2 + 14)} ${f1((t.ay + t.by) / 2 - 14)} ${f1(t.bx)} ${f1(t.by)}"/>`);
-        }
-        for (const leg of scene.legs) {
-            trailEls.push(`<path class="mzc-leg${leg.ride ? '' : ' is-land'}${leg.last ? ' is-last' : ''}" d="${leg.d}" style="stroke-width:${f1(leg.width)}px"/>`);
-        }
-    }
-
-    const underGroups = [];
-    const nightGroups = [];
-    scene.lots.forEach(lot => {
-        const plates = lot.plates.slice().sort((a, b) => (a.kind === 'site' ? 0 : 1) - (b.kind === 'site' ? 0 : 1));
-        let under = '';
-        for (const p of plates) {
-            const pi = scene.flat.plates.indexOf(p);
-            under += `<g transform="translate(${f1(p.ax)} ${f1(p.ay)})"><defs><mask id="dio-pm-${pi}" maskUnits="userSpaceOnUse" x="${f1(p.box.x - p.ax - 80)}" y="${f1(p.box.y - p.ay - 80)}" width="${f1(p.box.w + 160)}" height="${f1(p.box.h + 160)}"><path d="${p.d}" fill="#fff" filter="url(#mz-lotmask)"/></mask></defs><g class="mzc-lot-platewrap${p.kind === 'inner' ? ' is-inner' : ''}"><path class="mzc-lot-plate" d="${p.d}" fill="url(#${p.kind === 'inner' ? 'mz-g-bld' : 'mz-g-site'})" mask="url(#dio-pm-${pi})"/><path class="mzc-lot-edge" d="${p.d}"/></g></g>`;
-        }
-        for (const r of lot.rooms) {
-            // every diorama floor is the tone's Voronoi tile (the mock's look) -
-            // dry ground under the walls, the picture lives on the wallpaper
-            under += `<rect class="mzc-roomfloor is-plain tone-${esc(r.tone)}" x="${f1(r.x)}" y="${f1(r.y)}" width="${f1(r.w)}" height="${f1(r.h)}"/>`;
-        }
-        for (const d of scene.doors) {
-            if (d.lotId !== lot.id) continue;
-            under += d.vertical
-                ? `<rect class="dio-doorstrip" x="${f1(d.at - 1.6)}" y="${f1(d.start)}" width="3.2" height="${f1(d.width)}"/>`
-                : `<rect class="dio-doorstrip" x="${f1(d.start)}" y="${f1(d.at - 1.6)}" width="${f1(d.width)}" height="3.2"/>`;
-        }
-        for (const p of lot.pins) under += `<circle class="dio-pinring" cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(p.r + 9)}"/>`;
-        underGroups.push(`<g data-dio-lotflat="${esc(lot.id)}">${under}</g>`);
-
-        let nightParts = '';
-        if (night > 0.01) {
-            const glow = `rgba(232,194,122,${(0.10 + 0.32 * night).toFixed(2)})`;
-            for (const p of plates) {
-                if (p.kind === 'site') nightParts += `<g transform="translate(${f1(p.ax)} ${f1(p.ay)})"><path class="dio-lotglow" d="${p.d}" fill="${glow}" filter="url(#mz-lotglow)"/></g>`;
-            }
-        }
-        if (night > 0.05) {
-            const wash = `rgba(255,196,120,${(0.30 * night).toFixed(2)})`;
-            for (const r of lot.rooms) nightParts += `<rect x="${f1(r.x)}" y="${f1(r.y)}" width="${f1(r.w)}" height="${f1(r.h)}" fill="${wash}"/>`;
-        }
-        if (nightParts) nightGroups.push(`<g data-dio-lotflat="${esc(lot.id)}">${nightParts}</g>`);
-    });
-
-    let freeRings = '';
-    for (const p of scene.pins) if (!p.lotId) freeRings += `<circle class="dio-pinring" cx="${f1(p.x)}" cy="${f1(p.y)}" r="${f1(p.r + 9)}"/>`;
-
-    return `<rect id="dio-ground" class="dio-ground" x="0" y="0" width="10" height="10" fill="url(#dio-gnd)"/>
-<g class="dio-terrs">${terrRings.join('')}${terrBlobs.join('')}</g>
-<g class="dio-trails">${trailEls.join('')}</g>
-<g class="dio-under">${underGroups.join('')}${freeRings}</g>
-<rect class="dio-tint" x="0" y="0" width="10" height="10" fill="${tintColor}" style="mix-blend-mode:multiply"/>
-<g class="dio-night">${nightGroups.join('')}</g>`;
-}
-
-function dioSvgMarkup(scene, camState) {
-    const cam = cameraAt(camState, scene.w, scene.h);
-    // Every world layer is clipped at the horizon (gclip) and the horizon fog
-    // sits over all of it: nothing on the map can fly into the sky, and walls,
-    // pins and labels fade out as they reach the seam.
-    return `<svg class="mzc mzc-dio" data-style="contour" viewBox="0 0 ${scene.w} ${scene.h}" width="${scene.w}" height="${scene.h}" role="img" aria-label="Map of the story's places" style="--mzc-tint:${mapInk(terrainStore() || {})}"><defs>${dioDefsMarkup(scene)}</defs><g class="dio-sky"></g><g class="dio-flatwrap" clip-path="url(#dio-gclip)"><g class="dio-flat" style="isolation:isolate" transform="${flatMatrix(cam)}">${dioFlatMarkup(scene)}</g></g><g class="dio-stack" clip-path="url(#dio-gclip)"></g><g class="dio-hit" clip-path="url(#dio-gclip)"></g><g class="dio-marks" clip-path="url(#dio-gclip)"></g><g class="dio-haze"></g></svg>`;
-}
-
-function dioCollectRefs(scene, root) {
-    const refs = {
-        root,
-        sky: root.querySelector('.dio-sky'),
-        flat: root.querySelector('.dio-flat'),
-        ground: root.querySelector('#dio-ground'),
-        tint: root.querySelector('.dio-tint'),
-        groundClip: root.querySelector('#dio-gclip-rect'),
-        haze: root.querySelector('.dio-haze'),
-        stack: root.querySelector('.dio-stack'),
-        hit: root.querySelector('.dio-hit'),
-        marks: root.querySelector('.dio-marks'),
-        lotEls: new Map(),
-        terrByKey: new Map(),
-    };
-    for (const el of root.querySelectorAll('[data-dio-lotflat]')) {
-        const id = el.dataset.dioLotflat;
-        if (!refs.lotEls.has(id)) refs.lotEls.set(id, []);
-        refs.lotEls.get(id).push(el);
-    }
-    for (const el of root.querySelectorAll('[data-dio-terr]')) refs.terrByKey.set(el.dataset.dioTerr, el);
-    scene.refs = refs;
-}
-
-/* ---------- the per-frame sky, stack, labels and tags ---------- */
-
-function dioSkySvg(cam, sky, hy0, w, h, ang) {
-    const pal = sky.palette;
-    const zen = cssRgb(pal.zen);
-    const hor = cssRgb(pal.hor);
-    const night = sky.night || 0;
-    const hy = Math.max(1, hy0);
-    let o = `<defs><linearGradient id="dio-skg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${f1(hy)}"><stop offset="0" stop-color="${zen}"/><stop offset="1" stop-color="${hor}"/></linearGradient><linearGradient id="dio-fogv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${hor}" stop-opacity=".97"/><stop offset=".5" stop-color="${hor}" stop-opacity=".55"/><stop offset="1" stop-color="${hor}" stop-opacity="0"/></linearGradient><radialGradient id="dio-sunk"><stop offset="0" stop-color="#fff2c0" stop-opacity=".9"/><stop offset=".25" stop-color="#ffd98a" stop-opacity=".45"/><stop offset="1" stop-color="#ffd98a" stop-opacity="0"/></radialGradient><radialGradient id="dio-moonk"><stop offset="0" stop-color="#cfdcff" stop-opacity=".5"/><stop offset="1" stop-color="#cfdcff" stop-opacity="0"/></radialGradient></defs>`;
-    o += `<rect width="${f1(w)}" height="${f1(h)}" fill="${hor}"/>`;
-    if (hy > 8) {
-        o += `<rect width="${f1(w)}" height="${f1(Math.min(h, hy))}" fill="url(#dio-skg)"/>`;
-        // The mock's own seeded stars and watcher's mountain ridge (same keys,
-        // same dice): stars and a ridge that scrolls with the angle.
-        if (night > 0.04) {
-            for (let i = 0; i < 110; i += 1) {
-                const x = dioRnd('st', 'x', i, 0) * w;
-                const y = dioRnd('st', 'y', i, 0) * hy * 0.92;
-                if (y < hy - 6) {
-                    const r = 0.5 + dioRnd('st', 'r', i, 0) * 0.9;
-                    const op = night * (0.25 + 0.65 * dioRnd('st', 'o', i, 0));
-                    o += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#fff" opacity="${op.toFixed(2)}"/>`;
-                }
-            }
-        }
-        const rc = pal.hor.map(v => Math.round(v * (0.55 + 0.25 * (1 - night))));
-        let pts = `0,${f1(hy + 2)}`;
-        for (let x = 0; x <= w + 30; x += 30) {
-            const shifted = x + (ang || 0) * 14;
-            const n = dioRnd('ridge', 'a', Math.floor(shifted / 30), 0);
-            const m = dioRnd('ridge', 'b', Math.floor(shifted / 90), 0);
-            pts += ` ${x},${(hy - 4 - (10 + 22 * m) * (0.4 + 0.6 * n)).toFixed(1)}`;
-        }
-        pts += ` ${w},${hy + 2}`;
-        o += `<polygon points="${pts}" fill="${cssRgb(rc)}"/>`;
-    }
-    const bd = sky.body;
-    if (bd && hy > 70) {
-        const bx = (bd.x / 100) * w - ((ang || 0) - ANG_DEFAULT) * 1.2;
-        const by = Math.min((bd.y / 100) * h * 1.4, hy - 22);
-        if (by > 6) {
-            const col = `rgb(${bd.rgb})`;
-            if (bd.kind === 'moon') {
-                o += `<circle cx="${f1(bx)}" cy="${f1(by)}" r="46" fill="url(#dio-moonk)"/><circle cx="${f1(bx)}" cy="${f1(by)}" r="11" fill="${col}"/>`;
-            } else if (bd.kind === 'haze') {
-                o += `<circle cx="${f1(bx)}" cy="${f1(by)}" r="22" fill="${col}" opacity=".32"/>`;
-            } else {
-                o += `<circle cx="${f1(bx)}" cy="${f1(by)}" r="70" fill="url(#dio-sunk)"/><circle cx="${f1(bx)}" cy="${f1(by)}" r="13" fill="${col}"/>`;
-            }
-        }
-    }
-    return o;
-}
-
-/** Does a full-height wall quad of another room overlap the selected room's floor? */
-function dioWallHides(room, edge, cam, f, ctx) {
-    if (!ctx.selPoly || !ctx.selKey || room.key === ctx.selKey) return false;
-    if (!(f > -0.2)) return false;
-    const q = dioSegments(room, edge, ctx.scene.doors);
-    const h = room.height * ctx.zw;
-    const pts = [q.p0, q.p1].flatMap(p => [dioProject(cam, p[0], p[1], 0), dioProject(cam, p[0], p[1], h)]);
-    const x0 = Math.min(...pts.map(p => p[0]));
-    const x1 = Math.max(...pts.map(p => p[0]));
-    const y0 = Math.min(...pts.map(p => p[1]));
-    const y1 = Math.max(...pts.map(p => p[1]));
-    return x0 < ctx.selPoly.x1 && x1 > ctx.selPoly.x0 && y0 < ctx.selPoly.y1 && y1 > ctx.selPoly.y0;
-}
-
-/** One room's stand-up walls: plain quads, wallpaper, top and base lines. */
-function dioRoomSvg(r, ctx) {
-    const { cam, zw, sz } = ctx;
-    const full = r.now || r.key === ctx.selKey;
-    const base = DIO_WALL_RGB[r.tone] || DIO_WALL_RGB.warm;
-    const wallCol = [base[0] * ctx.tint[0], base[1] * ctx.tint[1], base[2] * ctx.tint[2]];
-    const edges = [0, 1, 2, 3].map(e => ({ e, f: facing(e, cam) })).sort((a, b) => b.f - a.f);
-    let o = '';
-    for (const { e, f } of edges) {
-        let tgt = ctx.wallsMode === 'up' ? 1 : ctx.wallsMode === 'down' ? LIP : facingFactor(f, 'cutaway');
-        if (ctx.wallsMode === 'cutaway' && dioWallHides(r, e, cam, f, ctx)) tgt = Math.min(tgt, LIP);
-        const key = `${r.key}:${e}`;
-        let cur = ctx.hm.get(key);
-        if (cur === undefined) {
-            cur = tgt;
-            ctx.hm.set(key, cur);
-        }
-        if (ctx.reduced) {
-            if (cur !== tgt) {
-                cur = tgt;
-                ctx.hm.set(key, cur);
-            }
-        } else if (Math.abs(cur - tgt) > 0.004) {
-            const step = tweenWall(cur, tgt);
-            cur = step.value;
-            ctx.hm.set(key, cur);
-            if (step.moving) ctx.animating = true;
-        } else if (cur !== tgt) {
-            cur = tgt;
-            ctx.hm.set(key, cur);
-        }
-        const hh = r.height * cur * zw;
-        if (hh < 0.6) continue;
-        const q = dioSegments(r, e, ctx.scene.doors);
-        const n = EDGE_NORMALS[e];
-        const shade = 0.78 + 0.22 * Math.max(0, -(n[0] * cam.sa * 0.7 + n[1] * cam.ca * 0.7) + 0.3);
-        const col = `rgb(${wallCol.map(v => Math.round(v * Math.min(1.25, shade + 0.1))).join(',')})`;
-        const quads = q.segs.map(s => {
-            const A = dioProject(cam, s.a[0], s.a[1], 0);
-            const B = dioProject(cam, s.b[0], s.b[1], 0);
-            const At = dioProject(cam, s.a[0], s.a[1], hh);
-            const Bt = dioProject(cam, s.b[0], s.b[1], hh);
-            return [A, B, Bt, At];
-        });
-        const poly = qd => qd.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-        for (const qd of quads) o += `<polygon points="${poly(qd)}" fill="${col}"/>`;
-        if (ctx.wallpaperOn && f > -0.05 && cur * zw > 0.3) {
-            const url = (r.walls && r.walls[DIO_EDGE_NAMES[e]]) || '';
-            if (url) {
-                const id = `dio-wc-${dioId(r.id)}-${e}`;
-                const pa = dioProject(cam, q.p0[0], q.p0[1], 0);
-                const pb = dioProject(cam, q.p1[0], q.p1[1], 0);
-                const flip = pa[0] > pb[0];
-                const p0 = flip ? pb : pa;
-                const p1 = flip ? pa : pb;
-                const Lw = q.len;
-                const Hw = r.height;
-                const m = wallpaperMatrix(p0, p1, Lw, Hw, sz);
-                const op = dioSmooth(-0.05, 0.25, f).toFixed(2);
-                const hot = r.key === ctx.hotKey;
-                o += `<clipPath id="${id}">${quads.map(qd => `<polygon points="${poly(qd)}"/>`).join('')}</clipPath><g clip-path="url(#${id})" opacity="${op}"><g transform="${m}"><image class="mzc-roomimg${full ? ' is-full' : ''}${hot ? ' is-hot' : ''}" data-room="${esc(r.key)}" href="${esc(url)}" x="0" y="0" width="${Lw}" height="${Hw}" preserveAspectRatio="xMidYMid slice" draggable="false"/></g></g>`;
-            }
-        }
-        for (const qd of quads) {
-            o += `<polyline points="${qd[3][0].toFixed(1)},${qd[3][1].toFixed(1)} ${qd[2][0].toFixed(1)},${qd[2][1].toFixed(1)}" stroke="rgba(240,232,214,.75)" stroke-width="1" fill="none"/><line x1="${qd[0][0].toFixed(1)}" y1="${qd[0][1].toFixed(1)}" x2="${qd[1][0].toFixed(1)}" y2="${qd[1][1].toFixed(1)}" stroke="rgba(240,232,214,.35)" stroke-width="1"/>`;
-        }
-    }
-    return o;
-}
-
-/** One upright pin: its picture on a standing disc, a ground ellipse below. */
-function dioPinSvg(pin, ctx) {
-    const cam = ctx.cam;
-    const q = dioProject(cam, pin.x, pin.y, 0);
-    const rad = Math.max(10, pin.r * cam.s * 0.9);
-    const cy = q[1] - rad * 1.1;
-    const cls = `mzc-pin is-dio-pin${pin.key === ctx.selKey ? ' is-sel' : ''}${pin.key === ctx.nowKey ? ' is-now' : ''}${pin.stopped ? '' : ' is-passed'}${ctx.flagged && ctx.flagged.has(pin.id) ? ' is-flag' : ''}`;
-    let o = `<g class="${cls}" data-node="${esc(pin.key)}" data-dio-pin="${esc(pin.key)}">`;
-    o += `<ellipse cx="${f1(q[0])}" cy="${f1(q[1] + 2)}" rx="${f1(rad * 0.9)}" ry="${f1(rad * 0.35)}" fill="#000" opacity=".35"/>`;
-    if (pin.img) {
-        // unique per rendered pin, never per node id: two entries can share a node
-        const cid = `dio-pc-${pin.idx}`;
-        o += `<clipPath id="${cid}"><circle cx="${f1(q[0])}" cy="${f1(cy)}" r="${f1(rad)}"/></clipPath><image href="${esc(pin.img)}" x="${f1(q[0] - rad)}" y="${f1(cy - rad)}" width="${f1(rad * 2)}" height="${f1(rad * 2)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})" draggable="false"/>`;
-    } else {
-        o += `<circle cx="${f1(q[0])}" cy="${f1(cy)}" r="${f1(rad)}" fill="var(--mz-surface-2)"/>${icon('map', q[0], cy, rad * 0.9)}`;
-    }
-    o += `<circle cx="${f1(q[0])}" cy="${f1(cy)}" r="${f1(rad)}" fill="none" stroke="rgba(240,232,214,.6)" stroke-width="1.5"/>`;
-    if (ctx.flagged && ctx.flagged.has(pin.id)) {
-        o += `<g class="mzc-flagdot" transform="translate(${f1(q[0] - rad * 0.7)} ${f1(cy - rad * 0.7)})"><circle r="6.5"/><text y="3.2" text-anchor="middle">!</text></g>`;
-    }
-    o += '</g>';
-    return o;
-}
-
-function dioFlaggedKeys() {
-    if (!flagsShown || !atlas) return null;
-    const flagged = new Set();
-    const sameFlags = atlas.flags.same.filter(([a, b]) => layout.items[a] || layout.items[b]);
-    for (const [a, b] of sameFlags) {
-        flagged.add(a);
-        flagged.add(b);
-    }
-    Object.values(atlas.nodes).forEach(node => {
-        if (node.resolved) return;
-        if (atlas.flags.ambiguous.includes(node.fold) || atlas.flags.mobilePending.includes(node.fold)) flagged.add(node.id);
-    });
-    return flagged;
-}
-
-/** One frame: sky, flat-layer transform/cull, the stand-up stack and the marks. */
-function dioFrame() {
-    if (!dioScene || !win || win.hidden || !atlas || !dioramaActive()) return;
-    const t0 = perfNow();
-    const scene = dioScene;
-    const refs = scene.refs;
-    const root = refs && refs.root;
-    if (!root || !root.isConnected) return;
-    const w = scene.w;
-    const h = scene.h;
-    const camState = ensureDioCam();
-    if (!camState.placed) {
-        const f = fitCamera(viewBounds(), camState, w, h);
-        camState.s = f.s;
-        camState.fx = f.fx;
-        camState.fy = f.fy;
-        camState.placed = true;
-    }
-    const cam = cameraAt(camState, w, h);
-    const zw = zoomWalls(cam.s);
-    const sz = cam.s * cam.vz;
-    const selKey = selectedKey || '';
-    const nowKey = scene.nowKey;
-    const wallsMode = ['up', 'cutaway', 'down'].includes(settings().mapDioWalls) ? settings().mapDioWalls : 'cutaway';
-    const wallpaperOn = settings().mapDioWallpaper !== false;
-    const tagsOn = settings().mapDioTags !== false;
-    const reduced = !!settings().reducedMotion;
-
-    // 1. sky + horizon
-    const hy0 = horizonY(cam);
-    paint(refs.sky, dioSkySvg(cam, scene.sky, hy0, w, h, camState.ang));
-
-    // 2. flat layer: one transform, visible ground bounds, ground clip
-    refs.flat.setAttribute('transform', flatMatrix(cam));
-    const gb = visibleGroundRect(cam, hy0);
-    const gAttr = [f1(gb.x), f1(gb.y), f1(gb.w), f1(gb.h)];
-    if (refs.ground) {
-        refs.ground.setAttribute('x', gAttr[0]);
-        refs.ground.setAttribute('y', gAttr[1]);
-        refs.ground.setAttribute('width', gAttr[2]);
-        refs.ground.setAttribute('height', gAttr[3]);
-    }
-    if (refs.tint) {
-        refs.tint.setAttribute('x', gAttr[0]);
-        refs.tint.setAttribute('y', gAttr[1]);
-        refs.tint.setAttribute('width', gAttr[2]);
-        refs.tint.setAttribute('height', gAttr[3]);
-    }
-    if (refs.groundClip) {
-        refs.groundClip.setAttribute('y', f1(hy0));
-        refs.groundClip.setAttribute('height', f1(h - hy0 + 200));
-    }
-    // the mock's horizon fog: drawn over the flat layer's seam, under the stack
-    if (refs.haze) {
-        paint(refs.haze, hy0 > -150
-            ? `<rect x="0" y="${f1(hy0)}" width="${f1(w)}" height="150" fill="url(#dio-fogv)"/>`
-            : '');
-    }
-
-    // 3. culling: a lot draws when its projected box (with walls) touches the screen
-    const lotVis = new Map();
-    for (const lot of scene.lots) {
-        const b = lot.box;
-        const hh = lot.maxHeight * zw;
-        let x0 = Infinity;
-        let x1 = -Infinity;
-        let y0 = Infinity;
-        let y1 = -Infinity;
-        for (const [cx, cy] of [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]) {
-            const p0 = dioProject(cam, cx, cy, 0);
-            const p1 = dioProject(cam, cx, cy, hh);
-            x0 = Math.min(x0, p0[0]);
-            x1 = Math.max(x1, p0[0]);
-            y0 = Math.min(y0, p0[1], p1[1]);
-            y1 = Math.max(y1, p0[1]);
-        }
-        const vis = x0 < w + 80 && x1 > -80 && y0 < h + 100 && y1 > -100;
-        lotVis.set(lot.id, vis);
-        const els = refs.lotEls.get(lot.id);
-        if (els) {
-            const want = vis ? '' : 'none';
-            for (const el of els) if (el.style.display !== want) el.style.display = want;
-        }
-    }
-
-    // 4. selected territory outlines
-    for (const t of scene.territories) {
-        const el = refs.terrByKey.get(t.key);
-        if (el) el.classList.toggle('is-sel', selKey === t.key);
-    }
-
-    // 5. visibility lists + the selected room's projected floor
-    const roomVis = new Map();
-    for (const r of scene.rooms) {
-        if (r.lotId && lotVis.get(r.lotId) === false) {
-            roomVis.set(r, false);
-            continue;
-        }
-        roomVis.set(r, true);
-    }
-    const pinVis = new Map();
-    for (const p of scene.pins) {
-        let vis;
-        if (p.lotId && lotVis.has(p.lotId)) vis = lotVis.get(p.lotId) !== false;
-        else {
-            const q = dioProject(cam, p.x, p.y, 0);
-            vis = q[0] > -60 && q[0] < w + 60 && q[1] > -60 && q[1] < h + 180;
-        }
-        pinVis.set(p, vis);
-    }
-    const selRoom = selKey ? scene.roomByKey.get(selKey) || null : null;
-    let selPoly = null;
-    if (selRoom && roomVis.get(selRoom)) {
-        const q = [[selRoom.x, selRoom.y], [selRoom.x + selRoom.w, selRoom.y], [selRoom.x + selRoom.w, selRoom.y + selRoom.h], [selRoom.x, selRoom.y + selRoom.h]]
-            .map(([x, y]) => dioProject(cam, x, y, 0));
-        selPoly = {
-            x0: Math.min(...q.map(p => p[0])),
-            x1: Math.max(...q.map(p => p[0])),
-            y0: Math.min(...q.map(p => p[1])),
-            y1: Math.max(...q.map(p => p[1])),
-        };
-    }
-
-    // 6. the stand-up stack: rooms and pins in exact painter order
-    const flagged = flagsShown ? dioFlaggedKeys() : null;
-    const ctx = {
-        cam, zw, sz, scene, hm: dioWall, wallsMode, wallpaperOn, selKey, nowKey, selPoly,
-        tint: scene.sky.tint, reduced, hotKey: dioHotKey, flagged, animating: false,
-    };
-    const items = [];
-    for (const r of scene.rooms) {
-        if (roomVis.get(r)) items.push({ kind: 'room', r, x: r.x, y: r.y, w: r.w, h: r.h });
-    }
-    for (const p of scene.pins) {
-        if (pinVis.get(p)) items.push({ kind: 'pin', p, x: p.x - p.r, y: p.y - p.r, w: p.r * 2, h: p.r * 2 });
-    }
-    let stack = '';
-    for (const it of dioOrder(items, cam)) {
-        stack += it.kind === 'pin' ? dioPinSvg(it.p, ctx) : dioRoomSvg(it.r, ctx);
-    }
-    paint(refs.stack, stack);
-
-    // 7. floor hit polygons (data only; clicks resolve geometrically)
-    let hit = '';
-    for (const r of scene.rooms) {
-        if (!roomVis.get(r)) continue;
-        const q = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => dioProject(cam, x, y, 0));
-        hit += `<polygon data-room="${esc(r.key)}" data-node="${esc(r.key)}" points="${q.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}" fill="transparent"/>`;
-    }
-    paint(refs.hit, hit);
-
-    // 8. marks: territory names, tag leaders, room labels, pin labels, tag texts
-    let terrNames = '';
-    for (const t of scene.territories) {
-        const q = dioProject(cam, t.top.x, t.top.y, 0);
-        if (q[0] < -220 || q[0] > w + 220 || q[1] < -80 || q[1] > h + 80) continue;
-        // container names ride the zoom like the 2D chart's (tiny at a far look)
-        if (t.level === 0) {
-            const size = clampNum(42 * cam.s, 6, 64);
-            if (size < 7) continue;
-            terrNames += `<text class="dio-terr-name is-region" x="${f1(q[0])}" y="${f1(q[1])}" text-anchor="middle" font-size="${f1(size)}" stroke-width="${f1(size * 0.06)}">${esc(t.name.toUpperCase())}</text>`;
-        } else {
-            const size = (t.inner ? 8.2 : 12.5) * cam.s;
-            if (size < 6) continue;
-            terrNames += `<text class="dio-terr-name ${t.inner ? 'is-inner' : 'is-site'}" x="${f1(q[0])}" y="${f1(q[1])}" text-anchor="middle" font-size="${f1(size)}" stroke-width="${f1(size * 0.32)}">${esc(t.label)}</text>`;
-        }
-    }
-
-    let roomLabels = '';
-    for (const r of scene.rooms) {
-        if (!roomVis.get(r)) continue;
-        const q = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => dioProject(cam, x, y, 0));
-        const bx0 = Math.min(...q.map(p => p[0]));
-        const bx1 = Math.max(...q.map(p => p[0]));
-        const by0 = Math.min(...q.map(p => p[1]));
-        const by1 = Math.max(...q.map(p => p[1]));
-        const f = fitLabel(r.name, (bx1 - bx0) * 0.7 / cam.s, (by1 - by0) * 0.9 / cam.s);
-        const size = f.size * cam.s;
-        if (size < 5.5) continue;
-        const lh = size * 1.15;
-        const cx = (bx0 + bx1) / 2;
-        const cy = (by0 + by1) / 2 + size * 0.35 - (f.lines.length - 1) * lh / 2;
-        roomLabels += `<text class="mzc-roomlabel" data-thread-room="${esc(r.key)}" x="${f1(cx)}" y="${f1(cy)}" text-anchor="middle" font-size="${f1(size)}" font-weight="600" stroke-width="${f1(size * 0.34)}">${f.lines.map((line, i) => `<tspan x="${f1(cx)}"${i ? ` dy="${f1(lh)}"` : ''}>${esc(line)}</tspan>`).join('')}</text>`;
-    }
-
-    let pinLabels = '';
-    const pinObstacles = [];
-    for (const p of scene.pins) {
-        if (!pinVis.get(p)) continue;
-        const q = dioProject(cam, p.x, p.y, 0);
-        const rad = Math.max(10, p.r * cam.s * 0.9);
-        pinObstacles.push({ x0: q[0] - rad, x1: q[0] + rad, y0: q[1] - rad * 2.1, y1: q[1] + rad * 0.4 });
-        if (!p.showLabel || cam.s <= 0.7) continue;
-        const lines = labelLines(p.name, 16);
-        const size = 10;
-        const baseY = q[1] + rad * 0.4 + 12;
-        const width = Math.max(...lines.map(line => dioTextWidth(line, size, 500, 0))) + 4;
-        for (let li = 0; li < lines.length; li += 1) {
-            pinLabels += `<text class="mzc-pin-label" data-thread-node="${esc(p.key)}" x="${f1(q[0])}" y="${f1(baseY + li * 11)}" text-anchor="middle" font-size="${size}" font-weight="500">${esc(lines[li])}</text>`;
-        }
-        pinObstacles.push({ x0: q[0] - width / 2, x1: q[0] + width / 2, y0: baseY - 9, y1: baseY + (lines.length - 1) * 11 + 4 });
-    }
-
-    let leaders = '';
-    let tagTexts = '';
-    if (tagsOn) {
-        const tagOrder = scene.tags.slice().sort((a, b) => (a.kind === 'site' ? 0 : 1) - (b.kind === 'site' ? 0 : 1));
-        const placed = [];
-        for (const tag of tagOrder) {
-            if (tag.kind === 'inner' && cam.s < 0.8) continue;
-            if (tag.lotId && lotVis.get(tag.lotId) === false) continue;
-            let ax;
-            let ay;
-            if (!tag.roomRefs.length && tag.pinRefs.length) {
-                ax = tag.pinRefs.reduce((sum, p) => sum + p.x, 0) / tag.pinRefs.length;
-                ay = tag.pinRefs.reduce((sum, p) => sum + p.y, 0) / tag.pinRefs.length;
-            } else {
-                ax = tag.box.x + tag.box.w / 2;
-                ay = tag.box.y + tag.box.h / 2;
-            }
-            const A = dioProject(cam, ax, ay, 0);
-            if (A[0] < -80 || A[0] > w + 80 || A[1] < -80 || A[1] > h + 160) continue;
-            let top = A[1];
-            for (const r of tag.roomRefs) {
-                if (!roomVis.get(r)) continue;
-                const z = r.height * zw;
-                for (const [px, py] of [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]]) {
-                    top = Math.min(top, dioProject(cam, px, py, z)[1]);
-                }
-            }
-            for (const p of tag.pinRefs) {
-                if (!pinVis.get(p)) continue;
-                const q = dioProject(cam, p.x, p.y, 0);
-                top = Math.min(top, q[1] - Math.max(10, p.r * cam.s * 0.9) * 2.2);
-            }
-            const site = tag.kind === 'site';
-            const size = site ? 12.5 : 8.6;
-            const ls = site ? 0.05 : 0.16;
-            const text = site ? tag.name : tag.name.toUpperCase();
-            const bw = dioTextWidth(text, size, 650, ls) + 12;
-            const hgt = size + 8;
-            let y = top - (site ? 26 : 16) - hgt;
-            const boxAt = () => ({ x0: A[0] - bw / 2, x1: A[0] + bw / 2, y0: y, y1: y + hgt });
-            for (let k = 0; k < 8 && (placed.some(b => dioBoxHit(boxAt(), b)) || pinObstacles.some(b => dioBoxHit(boxAt(), b))); k += 1) y -= hgt + 4;
-            placed.push(boxAt());
-            const ty = y + hgt / 2 + size * 0.36;
-            const cls = site ? 'site' : 'inner';
-            leaders += `<line class="dio-leader-line is-${cls}" x1="${f1(A[0])}" y1="${f1(y + hgt)}" x2="${f1(A[0])}" y2="${f1(A[1])}"/><ellipse class="dio-leader-ring is-${cls}" cx="${f1(A[0])}" cy="${f1(A[1])}" rx="4" ry="2"/><circle class="dio-leader-dot is-${cls}" cx="${f1(A[0])}" cy="${f1(A[1])}" r="1.6"/>`;
-            tagTexts += `<text class="dio-tag is-${cls}" x="${f1(A[0])}" y="${f1(ty)}" text-anchor="middle" font-size="${size}">${esc(text)}</text>`;
-        }
-    }
-    paint(refs.marks, `${terrNames}${leaders}${roomLabels}${pinLabels}${tagTexts}`);
-    threadsOverlay?.syncDiorama({
-        atlas,
-        layout,
-        scene,
-        cam,
-        thread: threadsUi?.activeThread() || null,
-        last: threadsUi?.activeLast() || null,
-        inside: !!insideKey,
-    });
-
-    // 9. compass, slider readouts, and keep animating while walls settle
-    syncDioValues();
-    if (ctx.animating) dioRequestFrame();
-    if (PERF_DEBUG && perfNow() - t0 > 24) perfLog('diorama.frame', perfNow() - t0, `(rooms=${scene.rooms.length} pins=${scene.pins.length})`);
-}
-
-/* ---------- the diorama's input ---------- */
-
-function dioEventPoint(event) {
-    const r = els.chart.getBoundingClientRect();
-    const w = dioScene ? dioScene.w : 1;
-    const h = dioScene ? dioScene.h : 1;
-    return {
-        x: (event.clientX - r.left) * (w / Math.max(1, r.width)),
-        y: (event.clientY - r.top) * (h / Math.max(1, r.height)),
-        sx: w / Math.max(1, r.width),
-        sy: h / Math.max(1, r.height),
-    };
-}
-
-function dioPanBy(dx, dy) {
-    const cam = ensureDioCam();
-    const prev = { fx: cam.fx, fy: cam.fy };
-    const dims = dioScene ? { w: dioScene.w, h: dioScene.h } : dioStageSize();
-    const c = cameraAt(cam, dims.w, dims.h);
-    const a = dioUnproject(c, 0, 0);
-    const b = dioUnproject(c, -dx, -dy);
-    cam.fx += b[0] - a[0];
-    cam.fy += b[1] - a[1];
-    cam.placed = true;
-    clampFocus(cam, viewBounds(), prev);
-}
-
-function dioZoomAt(cx, cy, factor) {
-    const cam = ensureDioCam();
-    const prev = { fx: cam.fx, fy: cam.fy };
-    const dims = dioScene ? { w: dioScene.w, h: dioScene.h } : dioStageSize();
-    const fitS = fitCamera(viewBounds(), cam, dims.w, dims.h).s;
-    const next = clampNum(cam.s * factor, zoomFloor(fitS), ZOOM_MAX);
-    if (!Number.isFinite(next) || next === cam.s) return;
-    const c = cameraAt(cam, dims.w, dims.h);
-    const g = dioUnproject(c, cx, cy, cam.s);
-    cam.s = next;
-    const c2 = cameraAt(cam, dims.w, dims.h);
-    const h = dioUnproject(c2, cx, cy, next);
-    cam.fx += g[0] - h[0];
-    cam.fy += g[1] - h[1];
-    cam.placed = true;
-    clampFocus(cam, viewBounds(), prev);
-}
-
-/** What is under a screen point: a pin (upright disc or its shadow), a room floor, or a territory. */
-function dioPickAt(clientX, clientY) {
-    if (!dioScene) return null;
-    const rect = els.chart.getBoundingClientRect();
-    const sx = (clientX - rect.left) * (dioScene.w / Math.max(1, rect.width));
-    const sy = (clientY - rect.top) * (dioScene.h / Math.max(1, rect.height));
-    const camState = ensureDioCam();
-    const cam = cameraAt(camState, dioScene.w, dioScene.h);
-    let best = null;
-    let bestD = Infinity;
-    for (const pin of dioScene.pins) {
-        const q = dioProject(cam, pin.x, pin.y, 0);
-        const rad = Math.max(10, pin.r * cam.s * 0.9);
-        const cy = q[1] - rad * 1.1;
-        const d = Math.hypot(sx - q[0], sy - cy);
-        if (d <= rad * 1.05 && d < bestD) {
-            bestD = d;
-            best = pin.key;
-        }
-    }
-    if (best) return { kind: 'pin', key: best };
-    const [gx, gy] = dioUnproject(cam, sx, sy);
-    for (const r of dioScene.rooms) {
-        if (gx >= r.x && gx <= r.x + r.w && gy >= r.y && gy <= r.y + r.h) return { kind: 'room', key: r.key };
-    }
-    const el = document.elementFromPoint(clientX, clientY);
-    const nodeEl = el && el.closest ? el.closest('[data-node]') : null;
-    if (nodeEl && nodeEl.dataset && nodeEl.dataset.node) return { kind: 'territory', key: nodeEl.dataset.node };
-    return null;
-}
-
-function dioSetHot(key) {
-    if (key === dioHotKey) return;
-    const prev = dioHotKey;
-    dioHotKey = key;
-    const root = dioRootEl;
-    if (!root) return;
-    const toggle = (k, on) => {
-        if (!k) return;
-        let sel;
-        try {
-            sel = `.mzc-roomimg[data-room="${CSS.escape(k)}"]`;
-        } catch {
-            return;
-        }
-        root.querySelectorAll(sel).forEach(el => el.classList.toggle('is-hot', on));
-    };
-    toggle(prev, false);
-    toggle(key, true);
-}
-
-function dioStartPinch() {
-    const ids = [...dioPointers.keys()].slice(0, 2);
-    const a = dioPointers.get(ids[0]);
-    const b = dioPointers.get(ids[1]);
-    if (!a || !b) return null;
-    const rect = els.chart.getBoundingClientRect();
-    const sxScale = dioScene.w / Math.max(1, rect.width);
-    const syScale = dioScene.h / Math.max(1, rect.height);
-    const ax = (a.clientX - rect.left) * sxScale;
-    const ay = (a.clientY - rect.top) * syScale;
-    const bx = (b.clientX - rect.left) * sxScale;
-    const by = (b.clientY - rect.top) * syScale;
-    return {
-        mode: 'pinch',
-        ids,
-        prevDist: Math.hypot(bx - ax, by - ay) || 1,
-        prevAngle: Math.atan2(by - ay, bx - ax) * 180 / Math.PI,
-        prevMid: { x: (ax + bx) / 2, y: (ay + by) / 2 },
-    };
-}
-
-function dioPinchMove() {
-    const g = dioGesture;
-    if (!g || g.mode !== 'pinch' || !dioScene) return;
-    const a = dioPointers.get(g.ids[0]);
-    const b = dioPointers.get(g.ids[1]);
-    if (!a || !b) return;
-    const rect = els.chart.getBoundingClientRect();
-    const w = dioScene.w;
-    const h = dioScene.h;
-    const sxScale = w / Math.max(1, rect.width);
-    const syScale = h / Math.max(1, rect.height);
-    const ax = (a.clientX - rect.left) * sxScale;
-    const ay = (a.clientY - rect.top) * syScale;
-    const bx = (b.clientX - rect.left) * sxScale;
-    const by = (b.clientY - rect.top) * syScale;
-    const dist = Math.hypot(bx - ax, by - ay) || 1;
-    const angDeg = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
-    const mid = { x: (ax + bx) / 2, y: (ay + by) / 2 };
-    const cam = ensureDioCam();
-    const prevFocus = { fx: cam.fx, fy: cam.fy };
-    const camBefore = cameraAt(cam, w, h);
-    const fitS = fitCamera(viewBounds(), cam, w, h).s;
-    const g0 = dioUnproject(camBefore, g.prevMid.x, g.prevMid.y, cam.s);
-    let dAng = angDeg - g.prevAngle;
-    while (dAng > 180) dAng -= 360;
-    while (dAng < -180) dAng += 360;
-    cam.ang = (((cam.ang + dAng) % 360) + 360) % 360;
-    cam.s = clampNum(cam.s * (dist / g.prevDist), zoomFloor(fitS), ZOOM_MAX);
-    const camAfter = cameraAt(cam, w, h);
-    const g1 = dioUnproject(camAfter, g.prevMid.x, g.prevMid.y, cam.s);
-    cam.fx += g0[0] - g1[0];
-    cam.fy += g0[1] - g1[1];
-    const dmsx = mid.x - g.prevMid.x;
-    const dmsy = mid.y - g.prevMid.y;
-    if (dmsx || dmsy) {
-        const camNow = cameraAt(cam, w, h);
-        const p0 = dioUnproject(camNow, 0, 0);
-        const p1 = dioUnproject(camNow, -dmsx, -dmsy);
-        cam.fx += p1[0] - p0[0];
-        cam.fy += p1[1] - p0[1];
-    }
-    cam.placed = true;
-    clampFocus(cam, viewBounds(), prevFocus);
-    g.prevDist = dist;
-    g.prevAngle = angDeg;
-    g.prevMid = mid;
-    syncDioValues();
-    dioRequestFrame();
-}
-
-let dioSuppressClick = 0;
-
-function onDioPointerDown(event) {
-    if (!dioramaActive() || !dioScene) return;
-    const root = dioRootEl;
-    if (!root) return;
-    dioCancelAnim();
-    try {
-        root.setPointerCapture(event.pointerId);
-    } catch { /* the pointer went away mid-gesture */ }
-    dioPointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
-    if (event.pointerType === 'touch' && dioPointers.size >= 2) {
-        dioGesture = dioStartPinch();
-        dioSuppressClick = performance.now() + 400;
-        return;
-    }
-    let mode = 'pan';
-    if (event.pointerType !== 'touch') {
-        if (event.button === 2 || event.altKey) mode = 'rotate';
-        else if (event.button === 1) mode = 'tilt';
-    }
-    const selectable = event.pointerType === 'touch' || (event.button === 0 && !event.altKey);
-    dioGesture = {
-        mode,
-        pointerId: event.pointerId,
-        lastX: event.clientX,
-        lastY: event.clientY,
-        moved: 0,
-        button: event.button,
-        touch: event.pointerType === 'touch',
-        selectable,
-    };
-    if (mode !== 'pan' || event.button === 1) event.preventDefault();
-}
-
-function onDioPointerMove(event) {
-    if (!dioramaActive() || !dioScene) return;
-    const prev = dioPointers.get(event.pointerId);
-    if (prev) {
-        prev.clientX = event.clientX;
-        prev.clientY = event.clientY;
-    }
-    const g = dioGesture;
-    if (!g) {
-        if (event.pointerType !== 'touch') {
-            const pick = dioPickAt(event.clientX, event.clientY);
-            dioSetHot(pick && pick.kind === 'room' ? pick.key : '');
-        }
-        return;
-    }
-    if (g.mode === 'pinch') {
-        dioPinchMove();
-        return;
-    }
-    if (g.pointerId !== event.pointerId) return;
-    const dx0 = event.clientX - g.lastX;
-    const dy0 = event.clientY - g.lastY;
-    g.lastX = event.clientX;
-    g.lastY = event.clientY;
-    g.moved += Math.abs(dx0) + Math.abs(dy0);
-    const pt = dioEventPoint(event);
-    const dx = dx0 * pt.sx;
-    const dy = dy0 * pt.sy;
-    const cam = ensureDioCam();
-    if (g.mode === 'rotate') {
-        cam.ang = (((cam.ang + dx * 0.4) % 360) + 360) % 360;
-    } else if (g.mode === 'tilt') {
-        cam.elev = clampNum(cam.elev - dy * 0.25, TILT_MIN, TILT_MAX);
-    } else {
-        dioPanBy(dx, dy);
-    }
-    syncDioValues();
-    dioRequestFrame();
-}
-
-function onDioPointerUp(event) {
-    const wasDown = dioPointers.has(event.pointerId);
-    dioPointers.delete(event.pointerId);
-    const g = dioGesture;
-    if (!wasDown) return;
-    if (g && g.mode === 'pinch') {
-        if (dioPointers.size < 2) {
-            if (dioPointers.size === 1) {
-                // one finger still down: keep panning, never click on lift
-                const [id, p] = [...dioPointers.entries()][0];
-                dioGesture = { mode: 'pan', pointerId: id, lastX: p.clientX, lastY: p.clientY, moved: 99, button: 0, touch: true, selectable: false };
-            } else {
-                dioGesture = null;
-            }
-        }
-        return;
-    }
-    if (!g || g.pointerId !== event.pointerId) {
-        if (!dioPointers.size) dioGesture = null;
-        return;
-    }
-    dioGesture = null;
-    if (!g.selectable) return;
-    if (g.moved >= (g.touch ? 8 : 4)) return;
-    if (g.touch && performance.now() < dioSuppressClick) return;
-    if (event.type === 'pointercancel') return;
-    const pick = dioPickAt(event.clientX, event.clientY);
-    select(pick && pick.key ? pick.key : null, false);
-}
-
-function onDioWheel(event) {
-    if (!dioramaActive() || !dioScene) return;
-    event.preventDefault();
-    dioCancelAnim();
-    const pt = dioEventPoint(event);
-    const factor = Math.exp(-event.deltaY * 0.0012);
-    dioZoomAt(pt.x, pt.y, factor);
-    syncDioValues();
-    dioRequestFrame();
-}
-
-function bindDioramaChart(root) {
-    if (!root || dioBoundRoot === root) return;
-    dioBoundRoot = root;
-    dioPointers.clear();
-    dioGesture = null;
-    root.addEventListener('contextmenu', event => event.preventDefault());
-    root.addEventListener('pointerdown', onDioPointerDown);
-    root.addEventListener('pointermove', onDioPointerMove);
-    root.addEventListener('pointerup', onDioPointerUp);
-    root.addEventListener('pointercancel', onDioPointerUp);
-    root.addEventListener('pointerleave', () => {
-        if (!dioPointers.size) dioSetHot('');
-    });
-    root.addEventListener('wheel', onDioWheel, { passive: false });
-}
-
-/** drawChart's diorama arm: static scene once, then a camera frame. */
-function drawDioramaChart() {
-    if (win.hidden || !atlas || !layout) return;
-    const t0 = perfNow();
-    const dims = dioStageSize();
-    const width = els.stage.clientWidth || dims.w;
-    const height = els.stage.clientHeight || dims.h;
-    const cam = ensureDioCam();
-    if (!view.placed || !cam.placed) {
-        const f = fitCamera(viewBounds(), cam, width, height);
-        cam.s = f.s;
-        cam.fx = f.fx;
-        cam.fy = f.fy;
-        cam.placed = true;
-        view.placed = true;
-    }
-    const key = dioMakeSceneKey(width, height);
-    const existing = els.chart.querySelector('.mzc.mzc-dio');
-    if (!existing || existing !== dioRootEl || dioSceneKey !== key || !dioScene) {
-        const tBuild = perfNow();
-        const scene = dioBuildScene(width, height, key);
-        const wrote = paint(els.chart, scene.svg);
-        dioRootEl = els.chart.querySelector('.mzc.mzc-dio');
-        dioScene = scene;
-        dioSceneKey = key;
-        if (dioRootEl) {
-            dioCollectRefs(scene, dioRootEl);
-            bindDioramaChart(dioRootEl);
-            if (wrote) {
-                // a rebuilt root starts its wall tweens at the target
-                dioWall.clear();
-            }
-        }
-        if (PERF_DEBUG) perfLog('diorama.static', perfNow() - tBuild, `(rooms=${scene.rooms.length} pins=${scene.pins.length} lots=${scene.lots.length} wrote=${wrote ? 1 : 0} chars=${scene.svg.length})`);
-    }
-    dioFrame();
-    if (PERF_DEBUG) perfLog('drawDiorama.total', perfNow() - t0, `(size=${width}x${height})`);
-}
-
-/* LAB-DIORAMA: end diorama block */
 
 function drawChart() {
     if (win.hidden || !atlas) return;
-    // LAB-DIORAMA: the diorama is its own renderer; Node/Floorplan and the
-    // vehicle deck keep the chart path untouched
-    if (dioramaActive()) {
-        drawDioramaChart();
+    if (diorama.active()) {
+        diorama.drawChart();
         return;
     }
     const t0 = perfNow();
@@ -4201,9 +2906,9 @@ function deckBar() {
 }
 
 function applyTransform() {
-    // LAB-DIORAMA: the diorama's frame paints the world from the camera
-    if (dioramaActive()) {
-        dioRequestFrame();
+    // the diorama's frame paints the world from the camera
+    if (diorama.active()) {
+        diorama.requestFrame();
         return;
     }
     const chart = els.chart.querySelector('.mzc');
@@ -4317,13 +3022,9 @@ function glideTo(target, ms = 420) {
 }
 
 function zoomBy(direction) {
-    // LAB-DIORAMA: the diorama's zoom buttons glide the camera's scale
-    if (dioramaActive()) {
-        const cam = ensureDioCam();
-        const dims = dioStageSize();
-        const fitS = fitCamera(viewBounds(), cam, dims.w, dims.h).s;
-        const next = clampNum(cam.s * (direction > 0 ? 1.35 : 1 / 1.35), zoomFloor(fitS), ZOOM_MAX);
-        dioGlideTo({ s: next });
+    // the diorama's zoom buttons glide the camera's scale
+    if (diorama.active()) {
+        diorama.zoomBy(direction);
         return;
     }
     const width = els.stage.clientWidth / 2;
@@ -4379,7 +3080,7 @@ function bindChart() {
         image.addEventListener('error', () => image.remove());
     });
 
-    /* LAB-FLOORPLAN: hovering a room's pin brings its picture to full
+    /* hovering a room's pin brings its picture to full
        colour (2.3) - one delegated class toggle, no re-render. The fills
        layer is pointer-events none, so the pin above the picture names it.
        Touch screens have no hover: now and selected carry there. */
@@ -4507,10 +3208,9 @@ function select(key, panThere) {
     if (panThere && selectedKey) {
         const item = anchorOf(selectedKey);
         if (item) {
-            if (dioramaActive()) {
-                // LAB-DIORAMA: a rail/card pick glides the camera to the place
-                const cam = ensureDioCam();
-                dioGlideTo({ fx: item.ax, fy: item.ay, s: Math.max(cam.s, item.pin ? 1.4 : 0.9) });
+            if (diorama.active()) {
+                // a rail/card pick glides the camera to the place
+                diorama.panToItem(item);
             } else {
                 glideTo(centerTarget(item.ax, item.ay, Math.max(view.s, item.pin ? 1.4 : 0.9)));
             }
@@ -4918,16 +3618,16 @@ function wireDial() {
     if (!dial) return;
 
     const applyAngle = angle => {
-        const cam = ensureDioCam();
+        const cam = diorama.ensureCam();
         cam.ang = normAngle(angle);
-        syncDioValues();
-        dioRequestFrame();
+        diorama.syncValues();
+        diorama.requestFrame();
     };
 
     dial.addEventListener('pointerdown', event => {
-        if (event.button > 0 || !dioramaActive()) return;
+        if (event.button > 0 || !diorama.active()) return;
         event.stopPropagation();
-        dioCancelTurn();
+        diorama.cancelTurn();
         const rect = dial.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
@@ -4936,7 +3636,7 @@ function wireDial() {
             x: cx,
             y: cy,
             last: pointerAngle(cx, cy, event.clientX, event.clientY),
-            ang: (dioCam || ensureDioCam()).ang,
+            ang: diorama.ensureCam().ang,
         };
         dial.classList.add('is-drag');
         try { dial.setPointerCapture(event.pointerId); } catch { /* the pointer went away */ }
@@ -4961,14 +3661,14 @@ function wireDial() {
     dial.addEventListener('lostpointercapture', endDrag);
 
     dial.addEventListener('dblclick', event => {
-        if (!dioramaActive()) return;
+        if (!diorama.active()) return;
         event.preventDefault();
-        dioCancelTurn();
+        diorama.cancelTurn();
         applyAngle(DIAL_RESET);
     });
 
     dial.addEventListener('keydown', event => {
-        if (!dioramaActive()) return;
+        if (!diorama.active()) return;
         let step = 0;
         if (event.key === 'ArrowRight' || event.key === 'ArrowUp') step = 5;
         else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') step = -5;
@@ -4976,8 +3676,8 @@ function wireDial() {
         event.preventDefault();
         event.stopPropagation();
         if (event.shiftKey) step *= 3;
-        dioCancelTurn();
-        const cam = ensureDioCam();
+        diorama.cancelTurn();
+        const cam = diorama.ensureCam();
         applyAngle(cam.ang + step);
     });
 }
@@ -5012,12 +3712,16 @@ function wireWin() {
             view.placed = false;
             renderWin();
         } else if (button.dataset.mzMapMode !== undefined) {
-            // LAB-DIORAMA: the three mode tabs; Floorplan and Diorama share
+            // the three mode tabs; Floorplan and Diorama share
             // one layout (the cache key stays plan-on), so ensure() keeps it.
             const next = button.dataset.mzMapMode;
             if (['node', 'floorplan', 'diorama'].includes(next)) {
                 closePopover(false);
-                if (next !== 'diorama') dioCancelAnim();
+                if (next !== 'diorama') {
+                    diorama.cancelAnim();
+                    if (terrainCanvas) terrainCanvas.hidden = true;
+                }
+                diorama.invalidateTerrain();
                 settings().mapMode = next;
                 saveSettings();
                 ensure();
@@ -5031,13 +3735,36 @@ function wireWin() {
             settings().mapTerrainAnim = !settings().mapTerrainAnim;
             saveSettings();
             syncLookChips();
-            terrainDirty = true;
-            scheduleTerrain();
+            if (diorama.active()) diorama.requestFrame();
+            else {
+                terrainDirty = true;
+                scheduleTerrain();
+            }
+        } else if (button.hasAttribute('data-mz-map-weather')) {
+            settings().mapTerrainWeather = settings().mapTerrainWeather === false;
+            saveSettings();
+            syncLookChips();
+            if (diorama.active()) diorama.requestFrame();
+            else {
+                terrainDirty = true;
+                scheduleTerrain();
+            }
+        } else if (button.dataset.mzGround !== undefined) {
+            if (MAP_GROUNDS.includes(button.dataset.mzGround)) {
+                settings().mapGround = button.dataset.mzGround;
+                saveSettings();
+                syncLookChips();
+                if (diorama.active()) diorama.requestFrame();
+                else {
+                    terrainDirty = true;
+                    scheduleTerrain();
+                }
+            }
         } else if (button.dataset.mzMapLayer) {
             const layer = button.dataset.mzMapLayer;
             if (layer === 'trails') trails = !trails;
             else if (layer === 'flags') flagsShown = !flagsShown;
-            else if (layer === 'fog' && settings().mapTerrain !== 'flat') {
+            else if (layer === 'fog' && (mapMode() === 'diorama' || settings().mapTerrain !== 'flat')) {
                 settings().mapTerrainFog = !settings().mapTerrainFog;
                 saveSettings();
             }
@@ -5047,47 +3774,37 @@ function wireWin() {
         } else if (button.dataset.mzMapZoom) {
             zoomBy(Number(button.dataset.mzMapZoom));
         } else if (button.hasAttribute('data-mz-map-fit')) {
-            if (dioramaActive()) {
-                // LAB-DIORAMA: Fit frames the projected world, keeping angle and tilt
-                const cam = ensureDioCam();
-                const dims = dioStageSize();
-                dioGlideTo(fitCamera(viewBounds(), cam, dims.w, dims.h));
+            if (diorama.active()) {
+                // Fit frames the projected world, keeping angle and tilt
+                diorama.fit();
             } else {
                 glideTo(fitTarget());
             }
         } else if (button.hasAttribute('data-mz-map-now')) {
             const item = (insideKey ? activeLayout().anchor(derived?.nowId || '') : nowAnchor()) || null;
             if (item) {
-                if (dioramaActive()) {
-                    const cam = ensureDioCam();
-                    dioGlideTo({ fx: item.ax, fy: item.ay, s: Math.max(cam.s, 1.3) });
+                if (diorama.active()) {
+                    diorama.panToNow(item);
                 } else {
                     glideTo(centerTarget(item.ax, item.ay, Math.max(view.s, 1.3)));
                 }
             }
         } else if (button.dataset.mzDioTurn !== undefined) {
-            // LAB-DIORAMA: the eased 45 degree turn
-            dioTurnBy(Number(button.dataset.mzDioTurn) || 0);
-        } else if (button.dataset.mzGround !== undefined) {
-            // the Style popover's ground swatches: same values as the select
-            if (MAP_GROUNDS.includes(button.dataset.mzGround)) {
-                settings().mapGround = button.dataset.mzGround;
-                saveSettings();
-                renderWin();
-            }
+            // the eased 45 degree turn
+            diorama.turnBy(Number(button.dataset.mzDioTurn) || 0);
         } else if (button.dataset.mzDioWalls !== undefined) {
             if (['up', 'cutaway', 'down'].includes(button.dataset.mzDioWalls)) {
                 settings().mapDioWalls = button.dataset.mzDioWalls;
                 saveSettings();
                 syncLookChips();
-                dioRequestFrame();
+                diorama.requestFrame();
             }
         } else if (button.dataset.mzDioToggle !== undefined) {
             if (button.dataset.mzDioToggle === 'wallpaper') settings().mapDioWallpaper = settings().mapDioWallpaper === false;
             else if (button.dataset.mzDioToggle === 'tags') settings().mapDioTags = settings().mapDioTags === false;
             saveSettings();
             syncLookChips();
-            dioRequestFrame();
+            diorama.requestFrame();
         }
     });
 
@@ -5137,17 +3854,14 @@ function wireWin() {
         else closeMapWin();
     });
 
-    // LAB-DIORAMA: the camera dock's tilt slider drives the camera live
+    // the camera dock's tilt slider drives the camera live
     els.dio?.addEventListener('input', event => {
         const input = event.target.closest('[data-mz-dio="elev"]');
         if (!input) return;
-        const cam = ensureDioCam();
-        dioCancelAnim();
-        cam.elev = clampNum(Number(input.value), TILT_MIN, TILT_MAX);
-        dioRequestFrame();
+        diorama.setTilt(Number(input.value));
     });
 
-    // LAB-DIORAMA: Q / E turn 15 degrees while the map is open and not typing
+    // Q / E turn 15 degrees while the map is open and not typing
     window.addEventListener('keydown', event => {
         if (!win || win.hidden || mapMode() !== 'diorama' || insideKey) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -5155,10 +3869,10 @@ function wireWin() {
         if (target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (event.key === 'q' || event.key === 'Q') {
             event.preventDefault();
-            dioTurnBy(-15);
+            diorama.turnBy(-15);
         } else if (event.key === 'e' || event.key === 'E') {
             event.preventDefault();
-            dioTurnBy(15);
+            diorama.turnBy(15);
         }
     });
 }

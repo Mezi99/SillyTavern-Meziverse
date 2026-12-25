@@ -14,8 +14,6 @@ import {
     fitCamera,
     flatMatrix,
     flattenWorld,
-    groundLabel,
-    groundTileFor,
     horizonY,
     order,
     project,
@@ -446,22 +444,6 @@ test('mapiso: fit and zoom bounds frame the projected world and keep 0.3 reachab
     assert.equal(zoomWalls(0.5), 0);
     assert.equal(zoomWalls(1.1), 1);
     assert.ok(zoomWalls(0.8) > 0 && zoomWalls(0.8) < 1);
-});
-
-test('mapiso: groundTileFor follows the scene weatherTag unless the user picked a tile', () => {
-    assert.equal(groundTileFor('', 'auto'), 'sunny');
-    assert.equal(groundTileFor('clear', 'auto'), 'sunny');
-    assert.equal(groundTileFor('sunny', 'auto'), 'sunny');
-    assert.equal(groundTileFor('rain', 'auto'), 'rain');
-    assert.equal(groundTileFor('snow', 'auto'), 'snow');
-    assert.equal(groundTileFor('blizzard', 'auto'), 'snow');
-    assert.equal(groundTileFor('scorching', 'auto'), 'scorching');
-    assert.equal(groundTileFor('freezing', 'auto'), 'freezing');
-    assert.equal(groundTileFor('rain', 'snow'), 'snow');
-    assert.equal(groundTileFor('snow', 'grass'), 'snow', 'an old ground pick falls back to the weatherTag');
-    assert.equal(groundTileFor('', 'nonsense'), 'sunny');
-    assert.equal(groundLabel('rain'), 'Rain');
-    assert.equal(groundLabel('auto'), 'Auto');
 });
 
 test('mapiso: the sky palette gets warmer with warmth and darker with night', () => {

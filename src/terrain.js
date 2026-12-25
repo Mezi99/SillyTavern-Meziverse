@@ -8,7 +8,7 @@
  * answers the pure questions the renderer asks (what the sky is doing at
  * this hour and where the story has earned the fog to part).
  *
- * The GL half (shader source, the controller) joins in the next step. It
+ * The GL half (shader sources in terrainshaders.js, the controller below)
  * consumes exactly what is defined here and adds nothing to it.
  *
  * The record - `chatMetadata.meziverse.terrain` - is deliberately plain
@@ -27,6 +27,16 @@
  */
 
 import { hashFold, trailWalks, walkSegments } from './mapdata.js';
+import { dioramaRegionRadii } from './mapstage.js';
+import { TERRAIN_FS, TERRAIN_VS } from './terrainshaders.js';
+
+const PERF_DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mzmapperf');
+const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+const perfLog = (label, ms, extra = '') => {
+    if (!PERF_DEBUG) return;
+    const tail = extra ? ` ${extra}` : '';
+    console.debug(`[Meziverse map][perf] ${label}: ${ms.toFixed(1)}ms${tail}`);
+};
 
 /* ---------- numbers ---------- */
 
@@ -440,19 +450,20 @@ export function roadCurves(layout, atlas, derived, walks = null) {
 }
 
 /* ---------- fog of war: what the story has earned ----------
- * The fog is analytic now - the shader's pin loop breathes the clearings
- * (see TERRAIN_FS). What remains here is the towns' source selection. */
+ * The fog is analytic now - the light shader's pin loop breathes the
+ * clearings. What remains here is the towns' source selection. */
 
 /* ---------- the renderer ----------
  *
- * One fullscreen triangle, one fragment shader: the terrain IS the map's
- * own layout seen as land. The territory blobs become the landmasses
- * (regionField reproduces the exact seeded outlines the SVG draws), the
- * journey legs become roads and clearings in the fog. Everything the story
- * knows about itself is analytic: towns (townField), roads (roadField) and
- * the fog's clearings are evaluated per pixel from small uniform arrays -
- * the mockup's model, so every edge stays crisp at any zoom and no loop
- * grows with the story beyond a fixed cap (view-culled every frame).
+ * One fullscreen triangle. The bake pass evaluates the world height, towns,
+ * road distance and region id once per texel into a float texture; the light
+ * pass reads those fields every frame and shades the land. A device without
+ * float render targets falls back to the live-field shader. The terrain IS
+ * the map's own layout seen as land: the territory blobs become the
+ * landmasses (regionField reproduces the exact seeded outlines the SVG draws),
+ * the journey legs become roads and clearings in the fog. Everything the
+ * story knows about itself is analytic: towns (townField), roads (roadDist)
+ * and fog clearings (the light pass pin loop).
  *
  * Adapted from the mockup's shader (MapPlanA) and Abyssal Garden's look
  * techniques - caustics, hillshading, the adaptive pixel budget. Ink is
@@ -474,199 +485,6 @@ const randomFrom = seed => {
         return s / 4294967296;
     };
 };
-
-const TERRAIN_VS = `#version 300 es
-in vec2 a;void main(){gl_Position=vec4(a,0.,1.);}`;
-
-const TERRAIN_FS = `#version 300 es
-precision highp float;
-#define MAXR 24
-#define MAXP 48
-#define MAXT 20
-#define MAXL 64
-#define SIG 28.
-out vec4 fragColor;
-uniform vec2 uRes,uCenter,uSeedV;
-uniform float uZ,uScale,uTime,uOct,uFog,uFogOnly,uNight;
-uniform vec3 uAcc,uSea,uShallow,uTownC,uTint,uSun;
-uniform int uNR;
-uniform vec4 uReg[MAXR],uRegB[MAXR],uRegP[MAXR];
-uniform vec3 uRC[MAXR*3];
-uniform vec4 uPin[MAXP],uTer[MAXT],uLand[MAXP],uLeg[MAXL];
-uniform int uNP,uNT,uNLand,uNL;
-uniform float uRelief,uWater,uForest,uTowns;
-
-float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p,float oct){float a=.5,s=0.,n=0.;for(int i=0;i<8;i++){if(float(i)>=oct)break;s+=a*vn(p);n+=a;p=p*2.03+vec2(17.1,31.7);a*=.5;}return s/n;}
-float ss(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3.-2.*t);}
-
-/* the same radial blob the SVG draws, as a field: positive inside */
-void regionField(vec2 p,out float S,out int rid){
-  float best=-1e4;int bi=0;
-  for(int i=0;i<MAXR;i++){if(i>=uNR)break;
-    vec4 r=uReg[i],b=uRegB[i];vec2 q=p-r.xy;q.y/=.9;
-    float t=atan(q.y,q.x);
-    float k=1.+b.w*(sin(2.*t+b.x)*.42+sin(3.*t+b.y)*.26+sin(5.*t+b.z)*.16+sin(7.*t+b.x+b.y)*.10+sin(11.*t+b.z-b.x)*.06);
-    float d=r.z*k-length(q);
-    if(d>best){best=d;bi=i;}
-  }
-  rid=bi;S=.5+best/(2.*SIG);
-}
-
-/* where the towns are: the mockup's field, verbatim - pin gaussians and
-   city/plot discs, MAX-combined so stacking never grows the town */
-float townField(vec2 p){
-  float t=0.;
-  for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];if(q.z>.5){float d=length(p-q.xy);float wob=(vn(p*.05+q.xy*.013)-.5)*q.z*.45;d=max(d+wob,0.);t=max(t,exp(-d*d/(q.z*q.z))*.95);}}
-  for(int i=0;i<MAXT;i++){if(i>=uNT)break;vec4 q=uTer[i];float d=length(p-q.xy);t=max(t,(1.-ss(.15*q.z,q.z,d))*q.w);}
-  return t;
-}
-/* the places-hull: an organic patch of land at every place the story put on
-   the map (each leaf and lot). The land EXPANDS to contain them - a place is
-   never in the sea, and the land grows with the story (uncapped locations
-   are free). A noise-wobbled edge, so no land is a perfect circle. */
-float landHull(vec2 p){
-  float t=0.;
-  for(int i=0;i<MAXP;i++){if(i>=uNLand)break;vec4 q=uLand[i];if(q.z>.5){
-    float d=length(p-q.xy);
-    float wob=(vn(p*.035+q.xy*.01)-.5)*q.z*.55;
-    t=max(t,1.-ss(.55,1.,(d+wob)/q.z));
-  }}
-  return t;
-}
-float segD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);return length(pa-ba*h);}
-float roadField(vec2 p,float w,float aa){
-  vec2 wp=p+(vec2(vn(p*.045),vn(p*.045+9.))-.5)*16.;
-  float d=1e4;
-  for(int i=0;i<MAXL;i++){if(i>=uNL)break;d=min(d,segD(wp,uLeg[i].xy,uLeg[i].zw));}
-  return 1.-ss(w*.5,w*.5+aa,d);
-}
-
-/* land height, 0.30 is the sea line */
-float elev(vec2 p,float towns,float oct,out float landV,out int rid,out float mount){
-  float S;regionField(p,S,rid);
-  vec2 sp=p+uSeedV;
-  float wob=(fbm(sp*.016,min(oct,3.))-.5)*.6;
-  if(oct>4.5)wob+=(fbm(sp*.05+5.,4.)-.5)*.09;
-  float land=max(S+wob,landHull(p));landV=land;
-  vec4 P=uRegP[rid];
-  float rug=clamp(P.x*uRelief,0.,1.5);
-  vec2 q=sp+(vec2(fbm(sp*.012+3.,3.),fbm(sp*.012+9.,3.))-.5)*60.;
-  float n=fbm(q*.011,oct);
-  float rd=1.-abs(fbm(q*.013+2.,3.)*2.-1.);rd*=rd;
-  float rd2=1.-abs(fbm(q*.03+4.,min(oct,5.))*2.-1.);
-  float massif=ss(.38,.66,fbm(q*.0065+7.,3.)+.2*(rug-.4));
-  mount=(rd*.75+rd2*.25)*massif;
-  float inland=ss(.55,1.05,land),isLand=ss(.46,.54,land);
-  float rel=(mount*rug*.6+(n-.5)*.22)*inland*(1.-.9*towns);
-  float h=.30*ss(-.1,.5,land)+isLand*(.012+.05*inland+rel);
-  float lk=fbm(sp*.017+31.,3.);
-  float lake=1.-ss(.0,.07,lk-(.235+P.z*uWater*.13));
-  h-=lake*.12*inland*(1.-towns)*(1.-mount);
-  return h;
-}
-
-float caus(vec2 uv,float t){ /* tiling caustic, after Abyssal Garden's water */
-  vec2 p=uv*6.2831853,i=p;float c=0.;
-  for(int n=1;n<=4;n++){float tt=t*(1.-3.5/float(n));i=p+vec2(cos(tt-i.x)+sin(tt+i.y),sin(tt-i.y)+cos(tt+i.x));float s=sin(i.x+tt),k=cos(i.y+tt);c+=abs(s*k)/(1.25*sqrt(s*s+k*k)+1e-4);}
-  c=1.17-pow(c/4.,1.4);return pow(abs(c),8.);
-}
-vec2 vor(vec2 p){vec2 i=floor(p),f=fract(p);float d1=9.,d2=9.,id=0.;
-  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 o=vec2(float(x),float(y)),c=i+o;vec2 r=o+.12+.76*vec2(h21(c),h21(c+17.3))-f;float d=dot(r,r);if(d<d1){d2=d1;d1=d;id=h21(c+5.1);}else if(d<d2)d2=d;}
-  return vec2(sqrt(d2)-sqrt(d1),id);}
-float lines(float v,float w){float g=abs(fract(v-.5)-.5)/(fwidth(v)*w+1e-5);return 1.-min(g,1.);}
-
-void main(){
-  vec2 px=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
-  vec2 p=uCenter+(px-.5*uRes)/uScale;
-  vec2 sp=p+uSeedV;
-  float px1=1./uScale;
-  float t=uTime;
-
-  /* the story: towns, roads and fog are all analytic now */
-  float towns=townField(p);
-
-  float landV,mountV;int rid;
-  float h0=elev(p,towns,uOct,landV,rid,mountV);
-  float eps=2.*px1;float d1,d2;int r2;float m2;
-  float hx=elev(p+vec2(eps,0),towns,min(uOct,6.),d1,r2,m2);
-  float hy=elev(p+vec2(0,eps),towns,min(uOct,6.),d2,r2,m2);
-  vec2 g=vec2(hx-h0,hy-h0)/eps;
-  float shadeK=70.*clamp(uRelief,.2,1.6);
-  vec3 nrm=normalize(vec3(-g.x*shadeK,-g.y*shadeK,1.));
-  vec3 lightDir=normalize(vec3(uSun.x*.8-.45,-uSun.y*.8-.45,max(uSun.z,.15)+.55));
-  float sh=clamp(dot(nrm,lightDir),0.,1.);
-  float isWater=1.-ss(.296,.304,h0);
-  /* the road: the mockup's field, verbatim - a fine hand-trodden line
-     along the very walks the dotted trail draws. It keeps a screen-space
-     floor: the mockup's delicacy up close, still visible at fit on a
-     travel world */
-  float roadW=max(1.5*clamp(uTowns,.3,1.4),px1*1.4);
-  float roadAA=max(px1*.9,roadW*.32);
-  /* no water mask: the road follows the walked trail, and the trail does
-     not stop at the water's edge either */
-  float road=roadField(p,roadW,roadAA)*step(.01,uTowns);
-  vec4 P=uRegP[rid];
-  vec3 Lc=uRC[rid*3],Fc=uRC[rid*3+1],Hc=uRC[rid*3+2];
-  /* the map's ink: the derived sage leaned lightly on this region's own land */
-  vec3 ink=mix(uAcc,clamp(Lc*1.2,0.,1.),.25);
-  float hh=h0-.30;
-  float fm=ss(.46,.62,fbm(sp*.028+11.,uOct)+(P.y*uForest-.5)*.55)*(1.-ss(.14,.26,hh))*(1.-ss(.1,.4,towns));
-  float tw=ss(.32,.46,towns)*uTowns;
-  float zf=ss(.55,1.5,uZ);
-
-  /* the ink look: dark land, accent contour lines, a lit shore */
-  vec3 land=mix(vec3(.07,.13,.125),vec3(.15,.25,.225),ss(0.,.3,hh));
-  land=mix(land,Lc*.32+vec3(.03),.22);
-  land=mix(land,Fc*.30+vec3(.02),fm*.45);
-  land*=.72+.6*sh;
-  land*=.95+.1*vn(sp*.1)+.05*(vn(sp*.45)-.5)*zf;
-  float lv=hh*10.;
-  float cl=lines(lv,1.0)*(1.-isWater)*ss(.01,.03,hh)*zf;
-  float idx=lines(lv/4.,1.2)*(1.-isWater)*ss(.01,.03,hh);
-  land+=ink*(cl*.09+idx*.15);
-  vec2 vv=tw>.01?vor(sp/15.):vec2(1.,.5);float blk=vv.y;float street=1.-ss(.0,.11,vv.x);
-  vec3 tc=uTownC*(.36+.1*mix(.5,blk,zf))*(1.-.3*street*zf);
-  land=mix(land,tc,tw*.8);
-  land=mix(land,ink*.9,road*.55);
-  vec3 wat=mix(uSea*.9,uShallow*.6,ss(.10,.30,h0));
-  wat+=ink*caus(sp*.012,t*.5+3.)*.06*ss(.12,.30,h0)*(1.-.6*uNight);
-  vec3 col=mix(wat,land,1.-isWater);
-  float glow=exp(-abs(h0-.30)*60.);
-  col+=ink*glow*.14;
-  float cs=1.-min(abs(h0-.30)/(fwidth(h0)*1.1+1e-5),1.);
-  col=mix(col,ink*.9,cs*.5);
-
-  /* the sky: the story's hour over the land */
-  col*=uTint;
-
-  /* fog of war: clouds over everything the story has not earned */
-  float fogA=0.;
-  vec3 fogC=vec3(0.);
-  if(uFog>.5){
-    float cn=fbm(sp*.014+vec2(t*.6,t*.25),4.);
-    /* the mockup's fog, verbatim: every pin breathes its own hole in the
-       cloud (200 now / 160 stopped / 112 passed), and the drift bends the
-       rim before the edge is cut - so the edges swirl like cloud edges */
-    float rev=0.;
-    for(int i=0;i<MAXP;i++){if(i>=uNP)break;vec4 q=uPin[i];float d=length(p-q.xy)+(cn-.5)*70.;rev=max(rev,1.-ss(.52*q.w,q.w,d));}
-    float cloud=.8+.4*fbm(sp*.02+vec2(-t*.8,t*.3)+7.,5.);
-    fogC=vec3(.05,.075,.082)*cloud;
-    fogA=(1.-rev)*.88;
-  }
-
-
-  if(uFogOnly>.5){
-    /* the flat chart keeps its own ground: the veil alone rides above it */
-    fragColor=vec4(fogC,fogA);
-    return;
-  }
-
-  col=mix(col,fogC,fogA);
-  col+=(h21(gl_FragCoord.xy)-.5)/255.;
-  fragColor=vec4(col,1.);
-}`;
 
 const hexToRgb = hex => {
     const n = parseInt(String(hex || '').replace('#', ''), 16) || 0;
@@ -710,17 +528,26 @@ export function mapInk(record) {
     return rgbToHex(mix.map(v => v * 1.8 + 42));
 }
 
+/* ---------- the GL controller ---------- */
+
+const MAX_PIN = 48;
+const MAX_TER = 20;
+const MAX_LAND = 48;
+const MAX_LEG = 64;
+
 /**
- * The GL controller: one per map window, thrown away on context loss and
- * quietly rebuilt. Everything it draws is decoration - the map above it
- * keeps every click and never learns it exists.
+ * The terrain renderer: one per map window, thrown away on context loss and
+ * quietly rebuilt. Everything it draws is decoration - the map above it keeps
+ * every click and never learns it exists.
+ *
+ * Single live pass: the shader evaluates height, towns, lakes, roads, weather
+ * and sky per fragment for the frame's camera. No bake targets, no float
+ * textures, no async compile pipeline.
  *
  * @param {HTMLCanvasElement} canvas where the land goes
  * @param {{quality?:number}} [opts] initial quality tier index
  */
 export function createTerrain(canvas, { quality = 2 } = {}) {
-    /* alpha so the flat chart can keep its own ground and wear only the fog
-       veil above it - straight (un-premultiplied) alpha keeps that veil honest */
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
     if (!gl) return null;
 
@@ -736,10 +563,16 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
     const U = {};
     try {
         prog = gl.createProgram();
-        gl.attachShader(prog, compile(gl.VERTEX_SHADER, TERRAIN_VS));
-        gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, TERRAIN_FS));
+        const vs = compile(gl.VERTEX_SHADER, TERRAIN_VS);
+        const fs = compile(gl.FRAGMENT_SHADER, TERRAIN_FS);
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
         gl.linkProgram(prog);
         if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+        gl.detachShader(prog, vs);
+        gl.detachShader(prog, fs);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
     } catch (error) {
         console.error('[Meziverse] terrain shader:', error);
         return null;
@@ -749,22 +582,22 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'a');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const aLoc = gl.getAttribLocation(prog, 'a');
     const uniformCount = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
     for (let i = 0; i < uniformCount; i += 1) {
         const info = gl.getActiveUniform(prog, i);
-        U[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(prog, info.name);
+        if (info) U[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(prog, info.name);
     }
 
     /* scene state, set by updateScene and then read frame after frame */
     let scene = null;
-    const pinBuf = new Float32Array(48 * 4);
-    const terBuf = new Float32Array(20 * 4);
-    const landBuf = new Float32Array(48 * 4);
-    const legBuf = new Float32Array(64 * 4);
-    let qIndex = Math.max(0, Math.min(TERRAIN_QUALITY.length - 1, quality));
+    let disposed = false;
+    const pinBuf = new Float32Array(MAX_PIN * 4);
+    const terBuf = new Float32Array(MAX_TER * 4);
+    const landBuf = new Float32Array(MAX_LAND * 4);
+    const legBuf = new Float32Array(MAX_LEG * 4);
+    let qIndex = clamp(Number.isFinite(quality) ? quality : 2, 0, TERRAIN_QUALITY.length - 1);
+
     /* Session-only quality guard: a GPU timer (when the driver exposes one)
        watches what frames really cost. After warm-up, three genuinely slow
        frames in a row step the tier down for this session only - it is never
@@ -775,38 +608,105 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
     let slowStreak = 0;
     let warm = 4;
 
-    /**
-     * A new story (or record): rebuild the uniform arrays. Rare - only when
-     * the atlas or the record changes.
-     *
-     * @param {object} sceneIn
-     * @param {object} sceneIn.layout `layoutAtlas` output
-     * @param {object} sceneIn.atlas `buildAtlas` output
-     * @param {object} [sceneIn.derived] `deriveLegs` output
-     * @param {Array<object>} [sceneIn.walks] `trailWalks` output - the map's
-     *        own walks, so the roads and corridors follow the dotted trail
-     * @param {object} [sceneIn.record] the terrain record (see the module doc)
-     */
-    const updateScene = ({ layout, atlas, derived = null, walks = null, record = null }) => {
-        const roots = (layout.roots || []).slice(0, 24);
+    function setSceneUniforms() {
+        if (!scene) return;
+        gl.uniform4fv(U.uReg, scene.reg);
+        gl.uniform4fv(U.uRegB, scene.regB);
+        gl.uniform4fv(U.uRegP, scene.regP);
+        gl.uniform3fv(U.uRC, scene.rc);
+        gl.uniform1i(U.uNR, scene.nRegions);
+        gl.uniform3fv(U.uSea, scene.sea);
+        gl.uniform3fv(U.uShallow, scene.shallow);
+        gl.uniform3fv(U.uTownC, scene.town);
+        gl.uniform2f(U.uSeedV, scene.seed[0], scene.seed[1]);
+        gl.uniform1f(U.uRelief, 1.6);
+        gl.uniform1f(U.uWater, 2.0);
+        gl.uniform1f(U.uForest, 1.6);
+        gl.uniform1f(U.uTowns, 1.4);
+    }
+
+    function fillSceneBuffers(Uu, rect, caps) {
+        const x0 = rect.x0;
+        const x1 = rect.x1;
+        const y0 = rect.y0;
+        const y1 = rect.y1;
+        let np = 0;
+        for (const pin of scene.pins) {
+            if (np >= caps.pin) break;
+            if (pin.ax < x0 || pin.ax > x1 || pin.ay < y0 || pin.ay > y1) continue;
+            pinBuf.set([pin.ax, pin.ay, pin.size, pin.r], np * 4);
+            np += 1;
+        }
+        let nt = 0;
+        for (const ter of scene.ters) {
+            if (nt >= caps.ter) break;
+            if (ter.ax + ter.r < x0 || ter.ax - ter.r > x1 || ter.ay + ter.r < y0 || ter.ay - ter.r > y1) continue;
+            terBuf.set([ter.ax, ter.ay, ter.r, ter.w], nt * 4);
+            nt += 1;
+        }
+        let nlh = 0;
+        for (const lh of scene.land) {
+            if (nlh >= caps.land) break;
+            if (lh.ax + lh.r < x0 || lh.ax - lh.r > x1 || lh.ay + lh.r < y0 || lh.ay - lh.r > y1) continue;
+            landBuf.set([lh.ax, lh.ay, lh.r, 1], nlh * 4);
+            nlh += 1;
+        }
+        const visible = scene.legs.filter(pts => pts.some(([qx, qy]) => qx > x0 && qx < x1 && qy > y0 && qy < y1));
+        const per = Math.max(1, Math.floor(caps.leg / Math.max(1, visible.length)));
+        let nl = 0;
+        for (const pts of visible) {
+            const emit = (a, b) => {
+                if (nl >= caps.leg) return;
+                legBuf.set([a[0], a[1], b[0], b[1]], nl * 4);
+                nl += 1;
+            };
+            const n = pts.length - 1;
+            if (n <= 0) continue;
+            const stride = Math.max(1, Math.ceil(n / per));
+            let prev = 0;
+            for (let i = stride; i < n; i += stride) {
+                emit(pts[prev], pts[i]);
+                prev = i;
+            }
+            emit(pts[prev], pts[n]);
+        }
+        gl.uniform4fv(Uu.uPin, pinBuf);
+        gl.uniform1i(Uu.uNP, np);
+        gl.uniform4fv(Uu.uTer, terBuf);
+        gl.uniform1i(Uu.uNT, nt);
+        gl.uniform4fv(Uu.uLand, landBuf);
+        gl.uniform1i(Uu.uNLand, nlh);
+        gl.uniform4fv(Uu.uLeg, legBuf);
+        gl.uniform1i(Uu.uNL, nl);
+    }
+
+    function buildScene(input) {
+        const { layout, atlas, derived = null, walks = null, record = null, mode = '', extent = 0 } = input || {};
+        const roots = ((layout && layout.roots) || []).slice(0, 24);
         const reg = new Float32Array(24 * 4);
         const regB = new Float32Array(24 * 4);
         const regP = new Float32Array(24 * 4);
         const rc = new Float32Array(24 * 9);
+        const dioramaMode = mode === 'diorama';
+        const dioramaRadii = dioramaMode ? dioramaRegionRadii(roots, record, extent) : null;
         roots.forEach((root, i) => {
             const fold = root.n.fold;
             const region = (record && record.regions && record.regions[fold])
                 || { ...ratiosFromText([], fold), colors: paletteFromSamples([], fold) };
             const rand = randomFrom(hashFold(fold));
-            reg.set([root.ax, root.ay, root.r, 0], i * 4);
+            const radius = dioramaRadii ? (dioramaRadii[i]?.radius ?? root.r) : root.r;
+            reg.set([root.ax, root.ay, radius, 0], i * 4);
             regB.set([rand() * 6, rand() * 6, rand() * 6, 0.32], i * 4);
             regP.set([region.rugged, region.forest, region.water, 0], i * 4);
             (region.colors || []).slice(0, 3).forEach((color, k) => rc.set(hexToRgb(color), i * 9 + k * 3));
         });
         const towns = townSources(layout, atlas, derived);
         const rec = record || {};
-        scene = {
-            reg, regB, regP, rc,
+        return {
+            reg,
+            regB,
+            regP,
+            rc,
             nRegions: roots.length,
             pins: towns.pins,
             ters: towns.ters,
@@ -817,15 +717,18 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             town: hexToRgb(rec.town || '#b9b2a4'),
             seed: [(rec.seed || 0) * 91.7 + 3.1, (rec.seed || 0) * 53.3 + 8.9],
         };
-        gl.uniform4fv(U.uReg, scene.reg);
-        gl.uniform4fv(U.uRegB, scene.regB);
-        gl.uniform4fv(U.uRegP, scene.regP);
-        gl.uniform3fv(U.uRC, scene.rc);
-        gl.uniform1i(U.uNR, scene.nRegions);
-        gl.uniform3fv(U.uSea, scene.sea);
-        gl.uniform3fv(U.uShallow, scene.shallow);
-        gl.uniform3fv(U.uTownC, scene.town);
-        gl.uniform2f(U.uSeedV, scene.seed[0], scene.seed[1]);
+    }
+
+    /**
+     * A new story (or record): rebuild the uniform arrays and upload the
+     * scene uniforms. Rare - only when the atlas/layout/record changes.
+     */
+    const updateScene = (input) => {
+        if (disposed) return;
+        scene = buildScene(input);
+        if (!scene) return;
+        gl.useProgram(prog);
+        setSceneUniforms();
         warm = 4;
         slowStreak = 0;
     };
@@ -836,9 +739,9 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
      */
     const draw = ({
         width, height, dpr = 1, tx = 0, ty = 0, s = 1, interact = false,
-        time = 0, sky = null, fog = false, fogOnly = false, acc = '#77c2aa',
+        time = 0, sky = null, fog = false, acc = '#77c2aa', iso = null, weather = null,
     }) => {
-        if (!scene) return;
+        if (disposed || !scene) return false;
         const q = TERRAIN_QUALITY[qIndex];
         /* full resolution at rest; while the hand is moving the land draws
            at 0.6 so pans and zooms stay fluid, and the caller's idle timer
@@ -851,85 +754,95 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             canvas.width = w;
             canvas.height = h;
         }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, w, h);
+        gl.useProgram(prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        if (aLoc >= 0) {
+            gl.enableVertexAttribArray(aLoc);
+            gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
+        }
+
         const skyNow = sky || { tint: [1, 1, 1], sun: [0, 0, 1], night: 0 };
+        const isIso = !!(iso && iso.cam);
+        const sx = Math.max(0.01, s);
+        const zoom = isIso ? Math.max(0.01, Number(iso.cam.s) || 0.01) : sx;
         gl.uniform2f(U.uRes, w, h);
-        gl.uniform2f(U.uCenter, (width / 2 - tx) / s, (height / 2 - ty) / s);
-        gl.uniform1f(U.uScale, s * (w / Math.max(1, width)));
-        gl.uniform1f(U.uZ, s);
         gl.uniform1f(U.uTime, time);
-        gl.uniform1f(U.uOct, Math.min(q.oct, Math.max(3, Math.round(3 + Math.log2(Math.max(0.5, s)) * 1.5 + (q.oct - 4) / 2))));
+        gl.uniform1f(U.uOct, Math.min(q.oct, Math.max(3, Math.round(3 + Math.log2(Math.max(0.5, zoom)) * 1.5 + (q.oct - 4) / 2))));
         gl.uniform1f(U.uFog, fog ? 1 : 0);
-        gl.uniform1f(U.uFogOnly, fogOnly ? 1 : 0);
         gl.uniform1f(U.uNight, skyNow.night || 0);
         gl.uniform3fv(U.uTint, skyNow.tint);
         gl.uniform3fv(U.uSun, skyNow.sun);
         gl.uniform3fv(U.uAcc, hexToRgb(acc));
+        const wx = weather || {};
+        gl.uniform1f(U.uWet, Number(wx.wet) || 0);
+        gl.uniform1f(U.uSnow, Number(wx.snow) || 0);
+        gl.uniform1f(U.uDry, Number(wx.dry) || 0);
+        gl.uniform1f(U.uIce, Number(wx.ice) || 0);
+        gl.uniform1f(U.uMist, Number(wx.mist) || 0);
+        gl.uniform1f(U.uCloud, Number(wx.cloud) || 0);
+        gl.uniform1f(U.uWind, Number(wx.wind) || 0);
+        if (isIso) {
+            const cam = iso.cam;
+            const cs = Math.max(0.0001, cam.s);
+            const sy = Math.max(0.05, cam.sy);
+            gl.uniformMatrix2fv(U.uM, false, new Float32Array([
+                cam.ca / cs, -cam.sa / cs,
+                cam.sa / (cs * sy), cam.ca / (cs * sy),
+            ]));
+            gl.uniform2f(U.uCenter, cam.fx, cam.fy);
+            gl.uniform1f(U.uMode, 1);
+            gl.uniform1f(U.uCss, 1 / Math.max(1e-6, k));
+            gl.uniform1f(U.uScale, cam.s * (w / Math.max(1, width)));
+            gl.uniform1f(U.uZ, cam.s);
+            gl.uniform1f(U.uHy, Math.max(0, Number(iso.horizon) || 0));
+            gl.uniform1f(U.uHzL, Math.max(40, Number.isFinite(iso.hazeL) ? iso.hazeL : height * 0.16));
+            gl.uniform1f(U.uHzA, Number.isFinite(iso.hazeA) ? iso.hazeA : 0.95);
+            const haze = Array.isArray(iso.haze) && iso.haze.length === 3 ? iso.haze : [0.62, 0.68, 0.70];
+            gl.uniform3f(U.uHaze, haze[0], haze[1], haze[2]);
+        } else {
+            gl.uniformMatrix2fv(U.uM, false, new Float32Array([1, 0, 0, 1]));
+            gl.uniform2f(U.uCenter, (width / 2 - tx) / sx, (height / 2 - ty) / sx);
+            gl.uniform1f(U.uMode, 0);
+            gl.uniform1f(U.uCss, 1);
+            gl.uniform1f(U.uScale, s * (w / Math.max(1, width)));
+            gl.uniform1f(U.uZ, s);
+            gl.uniform1f(U.uHy, 0);
+            gl.uniform1f(U.uHzL, 1);
+            gl.uniform1f(U.uHzA, 0);
+            gl.uniform3f(U.uHaze, 0.62, 0.68, 0.70);
+        }
+        setSceneUniforms();
 
-        /* the story's towns: analytic, so all that matters is which ones the
-           window shows - culled to the view, capped per tier */
-        const sx = Math.max(0.01, s);
-        const cx = (width / 2 - tx) / sx;
-        const cy = (height / 2 - ty) / sx;
-        const x0 = cx - width / 2 / sx - 120, x1 = cx + width / 2 / sx + 120;
-        const y0 = cy - height / 2 / sx - 120, y1 = cy + height / 2 / sx + 120;
+        let x0;
+        let x1;
+        let y0;
+        let y1;
+        if (isIso) {
+            const c = iso.cull;
+            if (c && [c.x0, c.x1, c.y0, c.y1].every(Number.isFinite)) {
+                x0 = c.x0 - 120;
+                x1 = c.x1 + 120;
+                y0 = c.y0 - 120;
+                y1 = c.y1 + 120;
+            } else {
+                x0 = iso.cam.fx - 1e5;
+                x1 = iso.cam.fx + 1e5;
+                y0 = iso.cam.fy - 1e5;
+                y1 = iso.cam.fy + 1e5;
+            }
+        } else {
+            const cx = (width / 2 - tx) / sx;
+            const cy = (height / 2 - ty) / sx;
+            x0 = cx - width / 2 / sx - 120;
+            x1 = cx + width / 2 / sx + 120;
+            y0 = cy - height / 2 / sx - 120;
+            y1 = cy + height / 2 / sx + 120;
+        }
         const pinCap = qIndex >= 2 ? 48 : qIndex === 1 ? 36 : 24;
         const terCap = qIndex >= 2 ? 20 : qIndex === 1 ? 14 : 10;
-        let np = 0, nt = 0, nlh = 0;
-        for (const pin of scene.pins) {
-            if (np >= pinCap) break;
-            if (pin.ax < x0 || pin.ax > x1 || pin.ay < y0 || pin.ay > y1) continue;
-            pinBuf.set([pin.ax, pin.ay, pin.size, pin.r], np * 4);
-            np += 1;
-        }
-        for (const ter of scene.ters) {
-            if (nt >= terCap) break;
-            if (ter.ax + ter.r < x0 || ter.ax - ter.r > x1 || ter.ay + ter.r < y0 || ter.ay - ter.r > y1) continue;
-            terBuf.set([ter.ax, ter.ay, ter.r, ter.w], nt * 4);
-            nt += 1;
-        }
-        for (const lh of scene.land) {
-            if (nlh >= 48) break;
-            if (lh.ax + lh.r < x0 || lh.ax - lh.r > x1 || lh.ay + lh.r < y0 || lh.ay - lh.r > y1) continue;
-            landBuf.set([lh.ax, lh.ay, lh.r, 1], nlh * 4);
-            nlh += 1;
-        }
-        gl.uniform4fv(U.uPin, pinBuf);
-        gl.uniform1i(U.uNP, np);
-        gl.uniform4fv(U.uTer, terBuf);
-        gl.uniform1i(U.uNT, nt);
-        gl.uniform4fv(U.uLand, landBuf);
-        gl.uniform1i(U.uNLand, nlh);
-        /* the roads: culled like the towns, with a per-road share of the
-           segment budget - a close-up road runs smooth, an overview samples
-           coarser, and every road reaches its node exactly */
-        const visible = scene.legs.filter(pts => pts.some(([qx, qy]) => qx > x0 && qx < x1 && qy > y0 && qy < y1));
-        const legMax = legBuf.length / 4;
-        const per = Math.max(1, Math.floor(legMax / Math.max(1, visible.length)));
-        let nl = 0;
-        for (const pts of visible) {
-            const emit = (a, b) => {
-                if (nl >= legMax) return;
-                legBuf.set([a[0], a[1], b[0], b[1]], nl * 4);
-                nl += 1;
-            };
-            const n = pts.length - 1;
-            const stride = Math.max(1, Math.ceil(n / per));
-            let prev = 0;
-            for (let i = stride; i < n; i += stride) {
-                emit(pts[prev], pts[i]);
-                prev = i;
-            }
-            emit(pts[prev], pts[n]);
-        }
-        gl.uniform4fv(U.uLeg, legBuf);
-        gl.uniform1i(U.uNL, nl);
-        /* the mockup's slider maxima as the fixed baseline: the look at the
-           strength the user liked - sliders can return as settings later */
-        gl.uniform1f(U.uRelief, 1.6);
-        gl.uniform1f(U.uWater, 2.0);
-        gl.uniform1f(U.uForest, 1.6);
-        gl.uniform1f(U.uTowns, 1.4);
+        fillSceneBuffers(U, { x0, x1, y0, y1 }, { pin: pinCap, ter: terCap, land: 48, leg: MAX_LEG });
 
         /* harvest the previous frame's GPU time before starting this one */
         if (timerExt && timerQuery && timerOut && gl.getQueryParameter(timerQuery, gl.QUERY_RESULT_AVAILABLE)) {
@@ -953,6 +866,7 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
             gl.endQuery(timerExt.TIME_ELAPSED_EXT);
             timerOut = true;
         }
+        return true;
     };
 
     return {
@@ -960,11 +874,15 @@ export function createTerrain(canvas, { quality = 2 } = {}) {
         updateScene,
         draw,
         dispose() {
-            gl.deleteProgram(prog);
-            gl.deleteBuffer(buffer);
-            if (timerQuery) gl.deleteQuery(timerQuery);
+            if (disposed) return;
+            disposed = true;
+            try {
+                gl.deleteProgram(prog);
+                gl.deleteBuffer(buffer);
+                if (timerQuery) gl.deleteQuery(timerQuery);
+            } catch { /* context may already be gone */ }
         },
         get quality() { return qIndex; },
-        setQuality(index) { qIndex = Math.max(0, Math.min(TERRAIN_QUALITY.length - 1, index)); warm = 4; slowStreak = 0; },
+        setQuality(index) { qIndex = clamp(Number(index) || 0, 0, TERRAIN_QUALITY.length - 1); warm = 4; slowStreak = 0; },
     };
 }

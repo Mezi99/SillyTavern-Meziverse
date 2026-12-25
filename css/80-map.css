@@ -17,7 +17,7 @@
     --mzc-halo: var(--mz-surface-solid);
     --mzc-trail: var(--mz-accent);
     --mzc-flag: var(--mz-flag);
-    /* LAB-FLOORPLAN: the ground and floor families (3.1). The mix puts the
+    /* the ground and floor families (3.1). The mix puts the
        dark skin at the designer's judged hexes; every other skin follows
        from its own surface. The lightness ordering is the rule: site ground
        quietest and cool, the building's ground darker and warm, the bare
@@ -76,11 +76,8 @@
 .mzc-plot { fill: var(--mzc-land-3); stroke: color-mix(in srgb, var(--mz-accent) 30%, transparent); }
 .mzc-mobile { fill: color-mix(in srgb, var(--mz-accent) 7%, var(--mzc-land-3)); stroke: color-mix(in srgb, var(--mz-accent) 45%, transparent); stroke-dasharray: 9 6; }
 /* the land is a shader under the chart: over it the SVG is pure overlay -
-   outlines and names only, the ground already painted. Over the flat chart
-   with fog on, the same ground steps aside (the stage paints it) so the
-   veil alone rides above it. */
-.mzc.has-terrain .mzc-ground,
-.mzc.has-veil .mzc-ground { fill: none; }
+   outlines and names only, the ground already painted. */
+.mzc.has-terrain .mzc-ground { fill: none; }
 /* the land keeps its own colours: no theme wash over the terrain, and the
    structural lines are light tints of the land itself (--mzc-tint, set per
    territory from the record). The theme accent stays reserved for state. */
@@ -193,7 +190,7 @@
 .mzc-pin.is-passed .mzc-pin-ring { stroke-width: 1px; stroke-opacity: .55; }
 .mzc-pin.is-passed .mzc-pin-label { font-size: 8px; }
 .mzc-pin-label { fill: var(--mz-text); font-size: 9px; font-weight: 500; pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3.2px; stroke-linejoin: round; stroke-opacity: .85; }
-/* LAB-FLOORPLAN: a room's label and chip gate on the zoom like a pin's -
+/* a room's label and chip gate on the zoom like a pin's -
    one type system, indoor and outdoor alike */
 .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel) { opacity: 0; transition: opacity var(--mz-dur) var(--mz-ease); }
 .mzc[data-zoom="2"] .mzc-pin.lv3 :is(.mzc-pin-label, .mzc-roomlabel), .mzc[data-zoom="2"] .mzc-pin.lv2 :is(.mzc-pin-label, .mzc-roomlabel),
@@ -510,8 +507,8 @@
 #mz-root[data-mz-motion="reduced"] .mzc-ping, #mz-root[data-mz-motion="reduced"] .mzc-leg.is-last { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mzc-ping, .mzc-leg.is-last { animation: none; } .mzc-world { transition: none; } }
 
-/* ---------- LAB-FLOORPLAN: lots and floor plans (APPROVED v2.17.5 - the map's
-   Floorplan mode; these rules live only in that mode) ----------
+/* ---------- lots and floor plans (the map's Floorplan mode; these rules
+   live only in that mode) ----------
    The plate and its fine dotted outline, hairline walls, picture-filled
    rooms, door swings and dotted trails. Theme tokens only; the mock's
    parchment values guide the alphas. The plan draws whole at every zoom,
@@ -586,7 +583,7 @@
 .mzc-roomlabel { fill: #f1ebdd; font-weight: 600; letter-spacing: .2px; paint-order: stroke; stroke: #0c0a08; stroke-opacity: .88; stroke-linejoin: round; pointer-events: none; }
 .mzc-roomlabel.is-pic { fill: #fff; }
 
-/* LAB-FLOORPLAN: a room's picture rests muted; the story's room, the
+/* a room's picture rests muted; the story's room, the
    selected room and a hovered room show it as it is. Saturation only -
    never dimmed, never tinted. Outdoor pins stay full colour. Full colour
    is saturate(1), never filter:none - one rendering path keeps the label
@@ -609,7 +606,7 @@
 .mzc-alignlots text { fill: #e33; font-size: 10px; paint-order: stroke; stroke: var(--mzc-halo); stroke-width: 3px; }
 
 
-/* ---------- LAB-DIORAMA (APPROVED v2.18.0 - the map's Diorama mode): the diorama's own canvas ---------- */
+/* ---------- the diorama stage ---------- */
 
 .mzc-dio { cursor: grab; background: transparent; }
 .mzc-dio.is-panning { cursor: grabbing; }
@@ -621,6 +618,24 @@
 .dio-lotglow { pointer-events: none; }
 .dio-pin { opacity: 1; }
 .dio-pin.is-passed { opacity: .9; }
+/* all containers stay on the stage as outline-only territories (the terrain
+   stays clean: no fill washes, no extra rings); line weight/dash reads the
+   containment level, tinted from the root region like the 2D chart */
+.dio-terr-outline { fill: none; stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 62%, transparent); stroke-width: 1.2px; stroke-opacity: .78; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dio-terr-outline.is-region { stroke-width: 1.7px; stroke-dasharray: 11 6; stroke-opacity: .68; }
+.dio-terr-outline.is-city { stroke-width: 1.3px; stroke-dasharray: 6 5; stroke-opacity: .8; }
+.dio-terr-outline.is-plot { stroke-width: 1px; stroke-dasharray: 2.5 4; stroke-opacity: .82; }
+.dio-terr-outline.is-mobile { stroke-width: 1.1px; stroke-dasharray: 8 5; stroke-opacity: .8; }
+.dio-terr-outline.is-sel { stroke: var(--mz-accent); stroke-width: 2px; stroke-dasharray: none; stroke-opacity: 1; }
+.dio-terr-pinring { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 12%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 78%, transparent); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
+.dio-terr-pin { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 88%, white); stroke: rgba(8, 10, 12, .65); stroke-width: .8px; vector-effect: non-scaling-stroke; }
+.dio-terr-leader { fill: none; stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 62%, transparent); stroke-width: 1px; stroke-opacity: .8; vector-effect: non-scaling-stroke; }
+.dio-terr-name { pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-linejoin: round; stroke-opacity: .72; }
+.dio-terr-name.is-region { fill: var(--mzc-name); letter-spacing: .3em; opacity: .55; }
+.dio-terr-name.is-city { fill: color-mix(in srgb, var(--mz-text) 90%, transparent); letter-spacing: .12em; opacity: .9; }
+.dio-terr-name.is-site { fill: color-mix(in srgb, var(--mz-text) 94%, transparent); letter-spacing: .04em; }
+.dio-terr-name.is-inner { fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); letter-spacing: .14em; }
+.dio-terr-name.is-sel { opacity: 1; }
 .dio-tag { fill: var(--mz-text); font-weight: 650; stroke: rgba(8, 10, 12, .92); pointer-events: none; }
 .dio-tag.is-site { letter-spacing: .05em; stroke-width: 4px; }
 .dio-tag.is-inner { fill: var(--mz-accent); letter-spacing: .16em; stroke-width: 3px; }
@@ -630,23 +645,14 @@
 .dio-leader-line.is-inner, .dio-leader-ring.is-inner { stroke: var(--mz-accent); }
 .dio-leader-dot.is-site { fill: var(--mz-text); }
 .dio-leader-dot.is-inner { fill: var(--mz-accent); }
-.dio-region-name { font-size: 28px; font-weight: 600; letter-spacing: .32em; opacity: .5; }
+.is-dio-vehicle { pointer-events: none; }
+.is-dio-vehicle.is-now .mzc-pin-ring { stroke: var(--mz-accent); stroke-width: 2.4px; }
+.is-dio-vehicle.is-sel .mzc-pin-ring { stroke: var(--mz-text); stroke-width: 2.6px; }
 .mzc-dio .mzc-lot-name { opacity: 1; }
 
-/* LAB-DIORAMA: container blobs become quiet washes over the tile ground and
-   their names scale with the zoom like the 2D chart's (upright, screen space) */
-.mzc-dio .mzc-terr { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 14%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 45%, transparent); stroke-opacity: .85; stroke-width: 1.2px; stroke-dasharray: 4 4; }
-.mzc-dio .mzc-terr.is-dirt { fill: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 10%, transparent); stroke: color-mix(in srgb, var(--mzc-tint, var(--mz-accent)) 40%, transparent); }
-.dio-terr-name { pointer-events: none; paint-order: stroke; stroke: var(--mzc-halo); stroke-linejoin: round; stroke-opacity: .7; }
-.dio-terr-name.is-region { fill: var(--mzc-name); font-weight: 600; letter-spacing: .3em; opacity: .55; }
-.dio-terr-name.is-site { fill: color-mix(in srgb, var(--mz-text) 94%, transparent); font-weight: 650; letter-spacing: .05em; }
-.dio-terr-name.is-inner { fill: color-mix(in srgb, var(--mz-accent) 92%, transparent); font-weight: 650; letter-spacing: .16em; }
-.dio-region-name { display: none; }
-
-/* LAB-DIORAMA: the flat layer stays out of the pointer's way except the
-   territory blobs, which keep their click-to-select like the 2D chart */
+/* the flat layer stays out of the pointer's way (the diorama's clicks are
+   resolved geometrically by the stage) */
 .dio-flatwrap * { pointer-events: none; }
-.mzc-dio .dio-flatwrap .mzc-terr { pointer-events: visiblePainted; cursor: pointer; }
 
 .mzc-dio .dio-haze { pointer-events: none; }
 

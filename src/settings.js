@@ -6,7 +6,7 @@
  */
 
 import { castKey, ctx } from './st.js';
-import { GROUND_KINDS } from './mapiso.js';
+import { WEATHER_PRESETS } from './terrainweather.js';
 import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
 
 const DEFAULTS = {
@@ -157,18 +157,21 @@ const DEFAULTS = {
     // still frame; reduced motion is always still.
     mapTerrainAnim: true,
     // Fog of war: the clouds part along the journey trail and around the
-    // places the story stood still in. Works on both looks - over Flat it
-    // is a veil on the plain chart.
+    // places the story stood still in. Works on the terrain in all three
+    // modes; Flat has no land (and no weather).
     mapTerrainFog: true,
     // Sky / day-night: the land follows the scene's own hour - dawn light,
-    // day, dusk, night tint. The Ink land only; the flat chart stays itself.
+    // day, dusk, night tint. Node/Floorplan Ink and Diorama; Flat stays itself.
     mapTerrainSky: true,
-    // LAB-DIORAMA (APPROVED v2.18.0): the map's mode - 'node' (classic),
-    // 'floorplan' (the approved v2.17.5 room plans) or 'diorama' (the
-    // Floorplan world seen as a tilted, rotatable tabletop model). Replaces
-    // the old boolean mapPlan; settings() migrates it on load.
+    // Weather on the land: rain, storm, snow, blizzard, fog, overcast, wind
+    // and the climate tags shape the ground material / moving light. Off
+    // zeroes every weather group.
+    mapTerrainWeather: true,
+    // The map's mode - 'node' (classic), 'floorplan' (the room plans) or
+    // 'diorama' (the Floorplan world seen as a tilted, rotatable tabletop
+    // model). Replaces the old boolean mapPlan; settings() migrates it on load.
     mapMode: 'node',
-    // LAB-DIORAMA: the diorama's own look chips. Walls: 'cutaway' drops the
+    // The diorama's own look chips. Walls: 'cutaway' drops the
     // walls facing the viewer to a low lip, 'up' raises every wall, 'down'
     // leaves every wall at the lip. Wallpaper puts the room's picture on
     // its walls; name tags float the lot names above the plates.
@@ -177,11 +180,10 @@ const DEFAULTS = {
     mapDioTags: true,
     // How many times the diorama gesture hint has shown (first three entries).
     mapDioHints: 0,
-    // LAB-DIORAMA: the tile ground under the diorama - 'auto' follows the
-    // latest scene's weatherTag, or one of the weatherTag ground kinds.
-    // Tile size is world pixels per repeating tile.
+    // Ground weather override: 'auto' follows the latest scene's weatherTag,
+    // or one of the weather presets overrides it. (mapGroundSize is retired
+    // and its stored value is ignored.)
     mapGround: 'auto',
-    mapGroundSize: 256,
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,
@@ -282,7 +284,7 @@ export function settings() {
     delete store.meziverse.mapPlanStyle;
     delete store.meziverse.mapPlanLook;
 
-    // LAB-DIORAMA: the old boolean Floorplan switch became the map mode.
+    // The old boolean Floorplan switch became the map mode.
     // true was Floorplan, anything else Node; the old key goes.
     if (Object.prototype.hasOwnProperty.call(store.meziverse, 'mapPlan')) {
         store.meziverse.mapMode = store.meziverse.mapPlan === true ? 'floorplan' : 'node';
@@ -296,7 +298,7 @@ export function settings() {
 }
 
 /**
- * The map's mode: 'node', 'floorplan' or 'diorama' (LAB-DIORAMA). Unknown
+ * The map's mode: 'node', 'floorplan' or 'diorama'. Unknown
  * values read as Node, the classic map.
  */
 export function mapMode() {
@@ -304,21 +306,13 @@ export function mapMode() {
     return value === 'floorplan' || value === 'diorama' ? value : 'node';
 }
 
-/** LAB-DIORAMA: the tile ground choices; 'auto' follows the scene's weatherTag. */
-export const MAP_GROUNDS = ['auto', ...GROUND_KINDS];
+/** Ground weather choices; 'auto' follows the scene's weatherTag. */
+export const MAP_GROUNDS = ['auto', ...WEATHER_PRESETS];
 
-/** The chosen diorama ground: a weatherTag tile name, or 'auto'. */
+/** The chosen ground weather override, or 'auto'. */
 export function mapGroundChoice() {
     const value = settings().mapGround;
     return MAP_GROUNDS.includes(value) ? value : 'auto';
-}
-
-/** The diorama's tile size in world pixels (the repeating tile's width). */
-export const MAP_GROUND_SIZES = [128, 192, 256, 384, 512];
-
-export function mapGroundSize() {
-    const value = Number(settings().mapGroundSize);
-    return MAP_GROUND_SIZES.includes(value) ? value : 256;
 }
 
 /** How many times the diorama hint toast has shown (first three entries only). */
