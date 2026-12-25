@@ -236,10 +236,8 @@ void main(){
   float towns=townField(p);
   float landV,mountV;int rid;
   float h0=elev(p,towns,uOct,landV,rid,mountV);
-  float eps=2.*px1;float d1,d2;int r2;float m2;
-  float hx=elev(p+vec2(eps,0.),towns,min(uOct,6.),d1,r2,m2);
-  float hy=elev(p+vec2(0.,eps),towns,min(uOct,6.),d2,r2,m2);
-  vec2 g=vec2(hx-h0,hy-h0)/eps;
+  mat2 Jm=mat2(dFdx(p),dFdy(p));
+  vec2 g=inverse(transpose(Jm))*vec2(dFdx(h0),dFdy(h0));
   float roadW=max(1.5*clamp(uTowns,.3,1.4),px1*1.4);
   float roadAA=max(px1*.9,roadW*.32);
   float road=roadField(p,roadW,roadAA)*step(.01,uTowns);
