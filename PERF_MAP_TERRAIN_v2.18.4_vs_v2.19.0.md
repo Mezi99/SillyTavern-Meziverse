@@ -7,7 +7,78 @@ Branches compared:
 
 Diorama was intentionally not timed: on v2.18.4 its ground is pre-rendered tiles (instant), on v2.19.0 it uses the new terrain engine. Node and Floorplan are the like-for-like terrain comparison; Diorama follows the new baked path.
 
+## Step 2 - live revert (current build, `f141d49`)
+
+After the baked engine was measured below, terrain creation was reverted to the original single-pass live shader on `MapAddons_Module` @ `f141d49`, while keeping Diorama terrain, weather groups, roads, lake tuning, outlines/labels/vehicles and the other fixes. This is the current build. `main` remains v2.18.4 at `3afdf07`.
+
+Setup is the same as the test below, with these run conditions: same chat at test time (**37-38 messages / 34 observations / 2 regions**), stage **974 x 833 CSS px** (the browser window was wider than in the earlier baked test). High = 3 runs, Medium = 2 runs, fresh reload each run. Both branches now use `terrain.create` (synchronous compile + GL setup) + first `drawTerrain.frame`; there is no bake phase.
+
+### High quality (`mapTerrainQ = 2`)
+
+Canvas: **974 x 833** on both branches (one v2.19.0 Floorplan run auto-stepped down to 828 x 708 via the session quality guard; see notes).
+
+| Mode | Version | Ready | Setup / compile | Update scene | First frame | Steady draw P50 | Steady draw P95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Node | v2.18.4 | 2705.8 (2618.2-2812.9) | 881.8 (722.4-960.1) | 2.5 (1.8-2.6) | 14.6 (13.0-26.9) | 5.8 (5.7-6.0) | 7.6 (7.1-7.9) |
+| Node | v2.19.0 | 3239.6 (2945.7-3456.8) | 1128.7 (1023.3-1190.6) | 2.0 (1.9-3.4) | 183.7 (172.7-227.1) | 5.8 (5.2-6.0) | 7.5 (6.4-8.3) |
+| Floorplan | v2.18.4 | 2670.5 (2590.4-2838.4) | 810.9 (725.7-831.8) | 1.9 (1.8-35.3) | 25.3 (12.4-49.4) | 5.7 (5.4-6.0)* | 6.6 (6.4-6.6) |
+| Floorplan | v2.19.0 | 2885.0 (2081.3-3782.3) | 826.8 (48.1-1255.2) | 2.5 (2.0-3.8) | 231.0 (199.2-315.2) | 5.8 (5.7-6.4) | 9.3 (6.7-10.2) |
+
+Per-run (High):
+
+| Version | Mode | Run | Ready | Create/compile | Update scene | First frame | Draw P50 | Draw P95 | Canvas |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| v2.18.4 | Node | 1 | 2812.9 | 960.1 | 2.5 | 26.9 | 5.7 | 7.6 | 974x833 |
+| v2.18.4 | Node | 2 | 2618.2 | 722.4 | 1.8 | 13.0 | 5.8 | 7.1 | 974x833 |
+| v2.18.4 | Node | 3 | 2705.8 | 881.8 | 2.6 | 14.6 | 6.0 | 7.9 | 974x833 |
+| v2.18.4 | Floorplan | 1 | 2838.4 | 725.7 | 1.9 | 12.4 | 5.7 | 6.6 | 974x833 |
+| v2.18.4 | Floorplan | 2 | 2590.4 | 810.9 | 35.3 | 49.4 | 5.4 | 6.6 | 974x833 |
+| v2.18.4 | Floorplan | 3 | 2670.5 | 831.8 | 1.8 | 25.3 | 5.7 | 6.4 | 974x833 |
+| v2.19.0 | Node | 1 | 3239.6 | 1190.6 | 3.4 | 227.1 | 5.8 | 7.5 | 974x833 |
+| v2.19.0 | Node | 2 | 3456.8 | 1128.7 | 1.9 | 183.7 | 5.2 | 6.4 | 974x833 |
+| v2.19.0 | Node | 3 | 2945.7 | 1023.3 | 2.0 | 172.7 | 6.0 | 8.3 | 974x833 |
+| v2.19.0 | Floorplan | 1 | 2885.0 | 826.8 | 2.5 | 199.2 | 5.7 | 6.7 | 974x833 |
+| v2.19.0 | Floorplan | 2 | 2081.3 | 48.1 | 2.0 | 315.2 | 6.4 | 9.3 | 974x833 |
+| v2.19.0 | Floorplan | 3 | 3782.3 | 1255.2 | 3.8 | 231.0 | 5.8 | 10.2 | 828x708 (auto stepped down) |
+
+### Medium quality (`mapTerrainQ = 1`)
+
+Canvas: **828 x 708** on both branches.
+
+| Mode | Version | Ready | Setup / compile | Update scene | First frame | Steady draw P50 | Steady draw P95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Node | v2.18.4 | 2669.2 (2572.4 / 2766.0) | 804.5 (767.7 / 841.3) | 2.0 (1.9 / 2.0) | 10.1 (8.8 / 11.4) | 5.7 (5.7 / 5.6) | 7.2 (7.5 / 6.9) |
+| Node | v2.19.0 | 2454.3 (1926.2 / 2982.3) | 575.4 (23.8 / 1126.9) | 2.0 (1.9 / 2.1) | 245.4 (266.5 / 224.2) | 6.2 (5.8 / 6.6) | 8.4 (7.9 / 8.9) |
+| Floorplan | v2.18.4 | 2630.0 (2717.0 / 2543.0) | 764.2 (786.7 / 741.7) | 2.3 (2.8 / 1.8) | 34.1 (36.4 / 31.7) | 5.7 (5.5 / 5.9) | 6.9 (6.6 / 7.2) |
+| Floorplan | v2.19.0 | 2970.6 (3006.0 / 2935.2) | 924.0 (1000.0 / 847.9) | 2.0 (1.9 / 2.0) | 206.7 (214.2 / 199.2) | 6.7 (7.2 / 6.2) | 9.8 (11.8 / 7.7) |
+
+Per-run (Medium):
+
+| Version | Mode | Run | Ready | Create/compile | Update scene | First frame | Draw P50 | Draw P95 |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| v2.18.4 | Node | 1 | 2766.0 | 841.3 | 2.0 | 11.4 | 5.6 | 6.9 |
+| v2.18.4 | Node | 2 | 2572.4 | 767.7 | 1.9 | 8.8 | 5.7 | 7.5 |
+| v2.18.4 | Floorplan | 1 | 2543.0 | 741.7 | 1.8 | 31.7 | 5.9 | 7.2 |
+| v2.18.4 | Floorplan | 2 | 2717.0 | 786.7 | 2.8 | 36.4 | 5.5 | 6.6 |
+| v2.19.0 | Node | 1 | 2982.3 | 1126.9 | 2.1 | 224.2 | 6.6 | 8.9 |
+| v2.19.0 | Node | 2 | 1926.2 | 23.8 | 1.9 | 266.5 | 5.8 | 7.9 |
+| v2.19.0 | Floorplan | 1 | 2935.2 | 847.9 | 2.0 | 199.2 | 6.2 | 7.7 |
+| v2.19.0 | Floorplan | 2 | 3006.0 | 1000.0 | 1.9 | 214.2 | 7.2 | 11.8 |
+
+\* v2.18.4 Floorplan High P50 range above: one run 5.7, one 5.4, one 5.7.
+
+### Step 2 findings
+
+1. **The ~2.4 s bake penalty is gone.** High Node ready dropped from ~4.9 s (baked) to **3.24 s** median (`main` 2.71 s); Floorplan **2.89 s** vs `main` 2.67 s. The remaining gap is roughly +0.2 to +0.5 s, not the +2.4 s bake cost.
+2. **Compile is still the old 3x-`elev()` cost.** v2.19.0 synchronous `terrain.create` is **0.83-1.13 s** (medians; one cached 48 ms / 23.8 ms outlier) vs `main` **0.73-0.88 s**. The extended weather/iso/lake shader is slightly larger, and both still inline three copies of `elev()`. Step 3 (single `elev()` + derivative gradient) targets this directly.
+3. **Steady draw is the same as main.** High P50 **5.8 ms both**; Medium P50 **~5.7-6.7 ms** on both. Per-frame feel is back to old per-pixel terrain quality/cost.
+4. **First-frame total is higher on v2.19.0** (High 173-227 ms vs main 13-27 ms Node, 12-49 ms Floorplan). The steady draw itself is only ~11-12 ms on that first frame; the extra time is the one-time chart repaint (`terrainShown` -> `renderWin`) plus the larger shader. It is included in Ready, not in later frames.
+5. **Medium does not lower compile** (both modes ~0.85-1.0 s at 2-run mean, same as High); it only lowers canvas to 828 x 708. One High Floorplan run auto-stepped down to 828 x 708 via the inherited GPU timer guard.
+6. **Candidate optimization validated next:** Step 3 will replace the three `elev()` calls with one `elev()` + screen-space derivative gradient; Step 4 will re-run this same matrix to measure the compile/draw drop and compare visuals by eye.
+
 ## Test setup
+
+> Historical reference: the sections below record the earlier **baked** engine (`9c69291`) measured before the live revert. Step 2 above is the current live-revert build (`f141d49`).
 
 - Same SillyTavern clone, same browser (in-app Chromium), same open chat: **35 messages / 31 observations / 38 nodes (33 map places), 2 regions**.
 - Probe: `?mzmapperf=1`; console `[Meziverse map][perf]` timings collected directly from the page.
