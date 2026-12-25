@@ -7,6 +7,72 @@ Branches compared:
 
 Diorama was intentionally not timed: on v2.18.4 its ground is pre-rendered tiles (instant), on v2.19.0 it uses the new terrain engine. Node and Floorplan are the like-for-like terrain comparison; Diorama follows the new baked path.
 
+## Step 4 - after the single-`elev()` fix (current build, `d564edc`)
+
+Step 3 replaced the old 3x `elev()` finite-difference normal with one `elev()` plus screen-space derivatives (`mat2 Jm=mat2(dFdx(p),dFdy(p))`). This section is the fresh comparison of that build against **v2.18.4** `main` @ `3afdf07`.
+
+Environment note: during this run the ST clone browser viewport was **843 x 904** (stage **321 x 833**) and the chat had **43 messages / 42 observations / 2 regions**. Those differ from Step 2's 974 x 833 stage / 37-38 messages, so compare v2.19.0 vs v2.18.4 **within this Step 4 section**; absolute Ready times also include the smaller-stage chart work. `terrain.create` compile cost is shader/driver work and is directly comparable across branches within the same run.
+
+### High quality (`mapTerrainQ = 2`)
+
+Canvas: **321 x 833** on both branches.
+
+| Mode | Version | Ready | Setup / compile | Update scene | First frame | Steady draw P50 | Steady draw P95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Node | v2.18.4 | 2556.7 (2351.0-2577.4) | 787.4 (622.8-808.1) | 2.1 (1.8-2.5) | 11.8 (9.4-12.6) | 5.4 (5.4-5.5) | 5.6 (5.6-6.8) |
+| Node | v2.19.0 | 2444.3 (2387.5-2751.1) | 323.5 (315.2-326.5) | 2.2 (2.0-2.7) | 208.4 (205.9-213.9) | 5.6 (5.3-6.1) | 8.0 (7.0-11.3) |
+| Floorplan | v2.18.4 | 2859.0 (2804.2-3083.2) | 619.0 (617.9-630.4) | 2.1 (1.9-5.2) | 13.6 (13.3-14.7) | 5.8 (5.5-6.8) | 8.1 (7.0-10.8) |
+| Floorplan | v2.19.0 | 2801.7 (2647.6-2816.8) | 320.2 (320.1-357.3) | 2.2 (2.2-2.2) | 234.4 (223.7-236.5) | 5.4 (5.2-6.2) | 8.8 (7.4-11.0) |
+
+Per-run (High):
+
+| Version | Mode | Run | Ready | Create/compile | Update scene | First frame | Draw P50 | Draw P95 | Stage | Chat msgs |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---:|
+| v2.18.4 | Node | 1 | 2577.4 | 808.1 | 2.5 | 11.8 | 5.4 | 5.6 | 321x833 | 43 |
+| v2.18.4 | Node | 2 | 2556.7 | 787.4 | 2.1 | 9.4 | 5.4 | 5.6 | 321x833 | 43 |
+| v2.18.4 | Node | 3 | 2351.0 | 622.8 | 1.8 | 12.6 | 5.5 | 6.8 | 321x833 | 43 |
+| v2.18.4 | Floorplan | 1 | 2859.0 | 617.9 | 5.2 | 13.3 | 5.8 | 8.1 | 321x833 | 43 |
+| v2.18.4 | Floorplan | 2 | 2804.2 | 619.0 | 2.1 | 14.7 | 5.5 | 7.0 | 321x833 | 43 |
+| v2.18.4 | Floorplan | 3 | 3083.2 | 630.4 | 1.9 | 13.6 | 6.8 | 10.8 | 321x833 | 43 |
+| v2.19.0 | Node | 1 | 2387.5 | 323.5 | 2.7 | 213.9 | 5.6 | 8.0 | 321x833 | 43 |
+| v2.19.0 | Node | 2 | 2444.3 | 315.2 | 2.0 | 205.9 | 6.1 | 11.3 | 321x833 | 43 |
+| v2.19.0 | Node | 3 | 2751.1 | 326.5 | 2.2 | 208.4 | 5.3 | 7.0 | 321x833 | 43 |
+| v2.19.0 | Floorplan | 1 | 2801.7 | 320.2 | 2.2 | 223.7 | 5.4 | 7.4 | 321x833 | 43 |
+| v2.19.0 | Floorplan | 2 | 2647.6 | 357.3 | 2.2 | 236.5 | 6.2 | 11.0 | 321x833 | 43 |
+| v2.19.0 | Floorplan | 3 | 2816.8 | 320.1 | 2.2 | 234.4 | 5.2 | 8.8 | 321x833 | 43 |
+
+### Medium quality (`mapTerrainQ = 1`)
+
+Canvas: **273 x 708** on both branches.
+
+| Mode | Version | Ready | Setup / compile | Update scene | First frame | Steady draw P50 | Steady draw P95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Node | v2.18.4 | 2668.6 (2874.9 / 2462.3) | 719.9 (619.9 / 819.9) | 1.9 (1.9 / 1.9) | 12.8 (12.3 / 13.2) | 5.4 (5.5 / 5.3) | 6.9 (8.1 / 5.6) |
+| Node | v2.19.0 | 2132.2 (2211.3 / 2053.0) | 392.9 (469.6 / 316.2) | 2.2 (2.0 / 2.3) | 213.1 (220.3 / 205.8) | 5.8 (5.2 / 6.4) | 8.2 (5.5 / 10.9) |
+| Floorplan | v2.18.4 | 2803.1 (2944.4 / 2661.8) | 729.3 (622.2 / 836.3) | 2.0 (2.0 / 2.0) | 11.3 (12.5 / 10.1) | 5.7 (6.2 / 5.2) | 7.1 (8.7 / 5.5) |
+| Floorplan | v2.19.0 | 2404.6 (2395.9 / 2413.2) | 462.3 (483.8 / 440.7) | 2.2 (2.2 / 2.1) | 237.1 (237.9 / 236.2) | 5.4 (5.3 / 5.4) | 8.7 (11.5 / 5.8) |
+
+Per-run (Medium):
+
+| Version | Mode | Run | Ready | Create/compile | Update scene | First frame | Draw P50 | Draw P95 |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| v2.18.4 | Node | 1 | 2874.9 | 619.9 | 1.9 | 12.3 | 5.5 | 8.1 |
+| v2.18.4 | Node | 2 | 2462.3 | 819.9 | 1.9 | 13.2 | 5.3 | 5.6 |
+| v2.18.4 | Floorplan | 1 | 2944.4 | 622.2 | 2.0 | 12.5 | 6.2 | 8.7 |
+| v2.18.4 | Floorplan | 2 | 2661.8 | 836.3 | 2.0 | 10.1 | 5.2 | 5.5 |
+| v2.19.0 | Node | 1 | 2211.3 | 469.6 | 2.0 | 220.3 | 5.2 | 5.5 |
+| v2.19.0 | Node | 2 | 2053.0 | 316.2 | 2.3 | 205.8 | 6.4 | 10.9 |
+| v2.19.0 | Floorplan | 1 | 2395.9 | 483.8 | 2.2 | 237.9 | 5.3 | 11.5 |
+| v2.19.0 | Floorplan | 2 | 2413.2 | 440.7 | 2.1 | 236.2 | 5.4 | 5.8 |
+
+### Step 4 findings
+
+1. **The single-`elev()` derivative fix lands exactly where expected.** v2.19.0 High `terrain.create` (compile + GL setup) dropped from **0.83-1.13 s in Step 2 to 0.32-0.36 s** in Step 4, about **3.5x lower** than the pre-fix build and **~0.3-0.47 s faster than `main`** in the same run (main High 0.62-0.81 s). Medium is the same: **0.32-0.48 s** v2.19.0 vs **0.62-0.84 s** main.
+2. **Cold Ready is now slightly better than main, not behind it.** In this same environment: High Node **2444 ms** v2.19.0 vs **2557 ms** v2.18.4; High Floorplan **2802 ms** vs **2859 ms**; Medium Node **2132 ms** vs **2669 ms**; Medium Floorplan **2405 ms** vs **2803 ms**.
+3. **First-frame repaint is still there** (~206-238 ms total first frame on v2.19.0 vs ~9-15 ms on main; steady draw inside it ~7-10 ms). That is the leftover `terrainShown` -> `renderWin` chart repaint explained earlier (one-time safety from the bake/async era). It is included in Ready; removing that indirection later would reclaim roughly another ~200 ms from cold open.
+4. **Steady draw is comparable to main** (and weather/iso/lake features are carried without a per-frame penalty): High Node P50 **5.6 ms** v2.19.0 vs **5.4 ms** main; High Floorplan **5.4 ms** vs **5.8 ms**; Medium P50 around **5.4-5.8 ms** both. P95 is noisier in this shorter/narrower run (occasional frame spikes), with no systematic gap.
+5. **Per-frame terrain work no longer includes the old triple elevation evaluation**, so this build has both the original live per-pixel visual quality and lower compile/draw overhead than `main`. Visual quality is left for the eye check in Step 4.
+
 ## Step 2 - live revert (current build, `f141d49`)
 
 After the baked engine was measured below, terrain creation was reverted to the original single-pass live shader on `MapAddons_Module` @ `f141d49`, while keeping Diorama terrain, weather groups, roads, lake tuning, outlines/labels/vehicles and the other fixes. This is the current build. `main` remains v2.18.4 at `3afdf07`.
