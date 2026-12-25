@@ -39,6 +39,19 @@ float roadDist(vec2 p){
 float roadField(vec2 p,float w,float aa){return 1.-ss(w*.5,w*.5+aa,roadDist(p));}
 `;
 
+/* Inland lake tuning: one block so the look is easy to tune or revert.
+   The old (v2.18.4) values were scale .017, base .235, water .13, width .07,
+   depth .12 - which put a lake in most noise lows of every water-rated region.
+   Now lakes are rarer, larger and mostly only in the wettest land. */
+export const INLAND_LAKE = {
+    scale: 0.008,          // noise frequency: lower = fewer, larger lakes
+    thresholdBase: 0.16,   // minimum fbm low for a lake
+    thresholdWater: 0.055, // extra threshold per region water ratio (times uWater)
+    transition: 0.06,      // softness of the lake edge
+    depth: 0.10,           // how deep a lake carves below the land height
+};
+const lakeNum = value => String(Math.round(Number(value) * 100000) / 100000);
+
 const FIELDS = `
 ${ROADS}/* the same radial blob the SVG draws, as a field: positive inside */
 void regionField(vec2 p,out float S,out int rid){
@@ -93,9 +106,9 @@ float elev(vec2 p,float towns,float oct,out float landV,out int rid,out float mo
   float inland=ss(.55,1.05,land),isLand=ss(.46,.54,land);
   float rel=(mount*rug*.6+(n-.5)*.22)*inland*(1.-.9*towns);
   float h=.30*ss(-.1,.5,land)+isLand*(.012+.05*inland+rel);
-  float lk=fbm(sp*.017+31.,3.);
-  float lake=1.-ss(.0,.07,lk-(.235+P.z*uWater*.13));
-  h-=lake*.12*inland*(1.-towns)*(1.-mount);
+  float lk=fbm(sp*${lakeNum(INLAND_LAKE.scale)}+31.,3.);
+  float lake=1.-ss(.0,${lakeNum(INLAND_LAKE.transition)},lk-(${lakeNum(INLAND_LAKE.thresholdBase)}+P.z*uWater*${lakeNum(INLAND_LAKE.thresholdWater)}));
+  h-=lake*${lakeNum(INLAND_LAKE.depth)}*inland*(1.-towns)*(1.-mount);
   return h;
 }
 `;
