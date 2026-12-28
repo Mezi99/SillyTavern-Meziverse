@@ -75,6 +75,7 @@ let queued = false;
    layout by (atlas, depth). Everything is thrown away and rebuilt - cheap,
    and never stale. */
 let atlas = null;
+let atlasFromTags = false;   // true only when the atlas came from real scene tags, not stamps
 let derived = null;
 let layout = null;
 let layoutDepth = null;
@@ -183,9 +184,10 @@ const svg = name => `<svg class="ico" aria-hidden="true"><use href="#mz-i-${name
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 /* the alignment guard: ?mzmapdebug=1 draws red outlines over the land */
-const ALIGN_DEBUG = new URLSearchParams(location.search).has('mzmapdebug');
+const PAGE_SEARCH = typeof location !== 'undefined' ? location.search : '';
+const ALIGN_DEBUG = new URLSearchParams(PAGE_SEARCH).has('mzmapdebug');
 /* perf probe: ?mzmapperf=1 logs timing to console (no behavior change) */
-const PERF_DEBUG = new URLSearchParams(location.search).has('mzmapperf');
+const PERF_DEBUG = new URLSearchParams(PAGE_SEARCH).has('mzmapperf');
 const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 const perfLog = (label, ms, extra = '') => {
     if (!PERF_DEBUG) return;
@@ -724,6 +726,21 @@ function chatSignature() {
     return signature;
 }
 
+/**
+ * The current atlas when it was built from real scene tags and still matches
+ * the open chat exactly; null when absent, stamp-only or stale. The prompt
+ * injection reuses it instead of rebuilding the same atlas at generation start.
+ */
+export function freshTagAtlas() {
+    if (!atlas || !atlasFromTags) return null;
+    try {
+        if (lastSignature !== chatSignature()) return null;
+    } catch {
+        return null;
+    }
+    return atlas;
+}
+
 /** The nodes a journey can land on - the layout gives each a real pin (a
     hub) so trails never end on an unmarked blob centre. */
 function landingsFrom(derived) {
@@ -764,6 +781,7 @@ function ensure() {
         let t0 = perfNow();
         let obs = extractObservations(messages, { persona: personaName() });
         const tExtract = perfNow() - t0;
+        const fromTags = obs.length > 0;
         // No tags in the story: the drawn backgrounds still name their places.
         let tStamp = 0;
         if (!obs.length) {
@@ -773,6 +791,7 @@ function ensure() {
         }
         t0 = perfNow();
         atlas = obs.length ? buildAtlas(obs, { verdicts: mapVerdicts() }) : null;
+        atlasFromTags = fromTags && !!atlas;
         const tAtlas = perfNow() - t0;
         t0 = perfNow();
         derived = atlas ? deriveLegs(atlas) : null;

@@ -10,7 +10,8 @@ import { whenReady } from './src/st.js';
 import { mount, open, isOpen, applyMusic } from './src/overlay.js';
 import { initBackgrounds } from './src/bgchain.js';
 import { initMusic } from './src/music.js';
-import { initMap } from './src/map.js';
+import { initMap, freshTagAtlas } from './src/map.js';
+import { initMapPrompt } from './src/mapinject.js';
 import { initSceneReview } from './src/scenereview.js';
 import { addLauncher, addDrawerBlock } from './src/launcher.js';
 
@@ -23,6 +24,7 @@ async function boot() {
     initBackgrounds({ isOpen });
     initMusic({ isOpen, onPickChange: applyMusic });
     initMap({ isOpen });
+    initMapPrompt({ isOpen, cachedTagAtlas: freshTagAtlas });
     initSceneReview({ isOpen });
     addLauncher(open);
     addDrawerBlock(open);

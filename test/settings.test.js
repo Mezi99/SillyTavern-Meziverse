@@ -10,8 +10,9 @@ import {
     DEFAULT_PORTRAIT_PROMPT,
     DEFAULT_PORTRAIT_NEGATIVE,
     DEFAULT_PORTRAIT_STYLE,
+    DEFAULT_TAG_RULES,
 } from '../src/prompts.js';
-import { addMapDioHint, castFramedOn, castVisibleOn, dialogueFaceMode, mapDioHintsSeen, mapGroundChoice, mapMode, setCastFramed, setCastVisible, settings } from '../src/settings.js';
+import { addMapDioHint, castFramedOn, castVisibleOn, dialogueFaceMode, mapDioHintsSeen, mapGroundChoice, mapMode, mapPromptDepth, mapPromptOn, mapPromptOrder, setCastFramed, setCastVisible, settings, tagRulesText, DEFAULT_MAP_PROMPT_DEPTH, DEFAULT_MAP_PROMPT_ORDER } from '../src/settings.js';
 import { DEFAULT_PORTRAIT_FRAME } from '../src/prompts.js';
 
 /** Runs `fn` with a SillyTavern stub carrying the given meziverse settings. */
@@ -222,6 +223,30 @@ test('maphud: the diorama hint counter starts at zero and only grows', () => {
     });
     withStore({ mapDioHints: 'nonsense' }, () => {
         assert.equal(mapDioHintsSeen(), 0, 'a broken counter reads as zero');
+    });
+});
+
+test('chat prompt: map data is on by default, rules ride the shipped default, depth/order tune within range', () => {
+    withStore({}, () => {
+        assert.equal(mapPromptOn(), true, 'Send map data starts on');
+        assert.equal(tagRulesText(), DEFAULT_TAG_RULES);
+        assert.equal(mapPromptDepth(), DEFAULT_MAP_PROMPT_DEPTH);
+        assert.equal(mapPromptOrder(), DEFAULT_MAP_PROMPT_ORDER);
+    });
+    withStore({ mapPrompt: false, tagRulesText: 'My own rules.', mapPromptDepth: 4, mapPromptOrder: 10 }, () => {
+        assert.equal(mapPromptOn(), false, 'the switch can turn map data off');
+        assert.equal(tagRulesText(), 'My own rules.', 'dev edits are used as written');
+        assert.equal(mapPromptDepth(), 4);
+        assert.equal(mapPromptOrder(), 10);
+    });
+    withStore({ tagRulesText: '   ', mapPromptDepth: 'nonsense', mapPromptOrder: -20 }, () => {
+        assert.equal(tagRulesText(), DEFAULT_TAG_RULES, 'blank rules fall back to the shipped default');
+        assert.equal(mapPromptDepth(), DEFAULT_MAP_PROMPT_DEPTH);
+        assert.equal(mapPromptOrder(), 0, 'order clamps into 0-99');
+    });
+    withStore({ mapPromptDepth: 500, mapPromptOrder: 500 }, () => {
+        assert.equal(mapPromptDepth(), 100, 'depth clamps into 0-100');
+        assert.equal(mapPromptOrder(), 99, 'order clamps into 0-99');
     });
 });
 

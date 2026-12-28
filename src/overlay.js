@@ -7,7 +7,7 @@
  */
 
 import { chatMessages, currentChatId, errorText, imageGenerationStatus, on, sendUserMessage, stopGeneration, clickComposerControl, clickOptionsMenu, hasParentChat, stComposer, stDefaultBackground } from './st.js';
-import { settings, saveSettings, avatarsOn, cutoutOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, mapMode, mapGroundChoice, MAP_GROUNDS, DEV_EXTRAS } from './settings.js';
+import { settings, saveSettings, avatarsOn, cutoutOn, entryOn, modeOn, bgAutoOn, bgImagesOn, weatherFxOn, indoorFxOn, weatherStrength, weatherDistortOn, skyBodiesOn, sceneHeaderStyle, speechFxOn, dialogueFaceMode, musicOn, musicAutoOn, musicDjOn, musicKey, musicPickMode, mapOn, mapMiniOn, mapMode, mapGroundChoice, MAP_GROUNDS, mapPromptOn, mapPromptDepth, mapPromptOrder, tagRulesText, DEFAULT_MAP_PROMPT_DEPTH, DEFAULT_MAP_PROMPT_ORDER, DEV_EXTRAS } from './settings.js';
 import { weatherLabel } from './terrainweather.js';
 import { getLastDjRequest } from './musicdj.js';
 import {
@@ -22,7 +22,7 @@ import {
     uiOpened,
 } from './bgchain.js';
 import { sceneUrl, isNoPicture } from './backgrounds.js';
-import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES } from './prompts.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
 import { getLastPortraitRequest, mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
@@ -36,6 +36,7 @@ import { mountMusic, musicUiClosed, musicUiOpened, refreshMusic } from './music.
 import { mountConnections } from './connections.js';
 import { nearestListedStyle } from './portraitdata.js';
 import { mountMap, mapUiClosed, mapUiOpened, refreshMap, isMapWinOpen, openMapWin, closeMapWin, terrainRecordView, writeTerrainRecord, reseedTerrainRecord, rederiveTerrainRecord } from './map.js';
+import { mapPromptTokenEstimate } from './mapinject.js';
 import { closeLibrary, isLibraryOpen, libraryUiClosed, mountLibrary, primeSprites, refreshLibrary } from './library.js';
 import {
     closeSceneReview,
@@ -48,7 +49,7 @@ import {
 import { closeCard, closeDock, isCardOpen, isDockOpen, mountDock, renderDock } from './dock.js';
 import { interceptToastr, notify } from './notify.js';
 
-export const VERSION = '2.19.0';
+export const VERSION = '2.20.0';
 
 const PANE_DEFAULT = 300;
 const LOG_W_DEFAULT = 720;
@@ -546,6 +547,14 @@ const FRAME_HTML = `
                     <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Minimap" data-mz-action="map-mini"><i></i></button>
                 </div>
                 <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Send map data</b><button type="button" class="mz-hint" data-tip="Adds the known locations list and the Current location line to the chat prompt while Map is on." aria-label="Adds the known locations list and the Current location line to the chat prompt while Map is on.">i</button></span>
+                    <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Send map data" data-mz-action="map-prompt"><i></i></button>
+                </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Map prompt cost</b></span>
+                    <span class="mz-set-note" data-mz="map-prompt-tokens">~0 tokens</span>
+                </div>
+                <div class="mz-set-row">
                     <span class="mz-set-label"><b>Depth</b><button type="button" class="mz-hint" data-tip="Deeper spots fold into their place." aria-label="Deeper spots fold into their place.">i</button></span>
                     <div class="mz-step">
                         <button type="button" data-mz-step="map-depth" data-dir="-1" aria-label="Show fewer levels">\u2212</button>
@@ -609,6 +618,24 @@ const FRAME_HTML = `
                 </div>
             </div>
         </div>
+        ${DEV_EXTRAS ? `
+        <div class="mz-set-group" data-mz-pane="image" data-mz-section="chat-prompt">
+            <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('sliders')}<h3>Chat prompt (dev)</h3>${svg('chevdown')}</button></div>
+            <div class="mz-set-card">
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Injection depth</b><button type="button" class="mz-hint" data-tip="SillyTavern extension-prompt depth. 0 places the block after the last chat message." aria-label="SillyTavern extension-prompt depth. 0 places the block after the last chat message.">i</button></span>
+                    <input class="mz-select" type="number" min="0" max="100" step="1" data-mz="map-prompt-depth" aria-label="Injection depth">
+                </div>
+                <div class="mz-set-row">
+                    <span class="mz-set-label"><b>Order</b><button type="button" class="mz-hint" data-tip="Sort key for extension prompts at the same depth and role (0-99). 90 sorts after ST's Author's Note; lower values sort earlier." aria-label="Sort key for extension prompts at the same depth and role (0-99). 90 sorts after ST's Author's Note; lower values sort earlier.">i</button></span>
+                    <input class="mz-select" type="number" min="0" max="99" step="1" data-mz="map-prompt-order" aria-label="Injection order key">
+                </div>
+                <div class="mz-adv-field">
+                    <div class="mz-adv-label"><span>Tag rules <button type="button" class="mz-hint" data-tip="The scene and speech tag instructions sent with every story reply while Meziverse is open. Remove the copy from your Author's Note when using this." aria-label="The scene and speech tag instructions sent with every story reply while Meziverse is open. Remove the copy from your Author's Note when using this.">i</button></span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="tag-rules-reset">Restore default</button></div>
+                    <textarea class="mz-textarea" rows="8" data-mz="tag-rules" aria-label="Tag rules"></textarea>
+                </div>
+            </div>
+        </div>` : ''}
 
         <div class="mz-set-group" data-mz-pane="mode" data-mz-section="mode-main">
             <div class="mz-set-title"><button class="mz-set-fold" type="button" data-mz-setfold aria-expanded="false">${svg('layers')}<h3>Meziverse mode</h3>${svg('chevdown')}</button><button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Meziverse mode" data-mz-action="mode"><i></i></button></div>
@@ -798,6 +825,10 @@ export function mount() {
         narrValue: root.querySelector('[data-mz="narr-value"]'),
         fontSelect: root.querySelector('[data-mz="font"]'),
         mapGround: root.querySelector('[data-mz="map-ground"]'),
+        mapPromptTokens: root.querySelector('[data-mz="map-prompt-tokens"]'),
+        tagRules: root.querySelector('[data-mz="tag-rules"]'),
+        mapPromptDepth: root.querySelector('[data-mz="map-prompt-depth"]'),
+        mapPromptOrder: root.querySelector('[data-mz="map-prompt-order"]'),
         paneOpacity: root.querySelector('[data-mz="pane-opacity"]'),
         paneOpacityValue: root.querySelector('[data-mz="pane-opacity-value"]'),
         paneBlur: root.querySelector('[data-mz="pane-blur"]'),
@@ -1612,6 +1643,13 @@ export function applyMusic() {
     refreshMusic();
 }
 
+/** Refreshes the Send map data readout without rebuilding the whole Map sync. */
+function refreshMapPromptCost() {
+    if (!els.mapPromptTokens) return;
+    const on = mapOn() && mapPromptOn();
+    els.mapPromptTokens.textContent = on ? `~${mapPromptTokenEstimate().toLocaleString('en-US')} tokens` : 'Off';
+}
+
 /** Syncs the Map settings rows with the settings, then refreshes the map. */
 function applyMap() {
     for (const button of root.querySelectorAll('[data-mz-action="map"]')) {
@@ -1622,6 +1660,14 @@ function applyMap() {
         button.classList.toggle('is-on', mapMiniOn());
         button.setAttribute('aria-checked', String(mapMiniOn()));
     }
+    for (const button of root.querySelectorAll('[data-mz-action="map-prompt"]')) {
+        button.classList.toggle('is-on', mapPromptOn());
+        button.setAttribute('aria-checked', String(mapPromptOn()));
+    }
+    refreshMapPromptCost();
+    if (els.tagRules && document.activeElement !== els.tagRules) els.tagRules.value = tagRulesText();
+    if (els.mapPromptDepth && document.activeElement !== els.mapPromptDepth) els.mapPromptDepth.value = String(mapPromptDepth());
+    if (els.mapPromptOrder && document.activeElement !== els.mapPromptOrder) els.mapPromptOrder.value = String(mapPromptOrder());
 
     const depthValue = root.querySelector('[data-mz="map-depth-value"]');
     if (depthValue) {
@@ -3325,6 +3371,16 @@ function wireActions() {
                 applyMap();
                 saveSettings();
                 break;
+            case 'map-prompt':
+                settings().mapPrompt = !settings().mapPrompt;
+                applyMap();
+                saveSettings();
+                break;
+            case 'tag-rules-reset':
+                settings().tagRulesText = DEFAULT_TAG_RULES;
+                applyMap();
+                saveSettings();
+                break;
             case 'scenes-open':
                 // The top-bar Scenes pill works the same way as Library's.
                 if (isSceneReviewOpen()) closeSceneReview();
@@ -3459,6 +3515,31 @@ function wireActions() {
 
     els.mapGround?.addEventListener('change', () => {
         settings().mapGround = MAP_GROUNDS.includes(els.mapGround.value) ? els.mapGround.value : 'auto';
+        applyMap();
+        saveSettings();
+    });
+
+    els.tagRules?.addEventListener('input', () => {
+        settings().tagRulesText = els.tagRules.value;
+        saveSettings();
+    });
+
+    els.mapPromptDepth?.addEventListener('change', () => {
+        const raw = els.mapPromptDepth.value.trim();
+        const n = Number(raw);
+        settings().mapPromptDepth = raw !== '' && Number.isFinite(n)
+            ? Math.max(0, Math.min(100, Math.trunc(n)))
+            : DEFAULT_MAP_PROMPT_DEPTH;
+        applyMap();
+        saveSettings();
+    });
+
+    els.mapPromptOrder?.addEventListener('change', () => {
+        const raw = els.mapPromptOrder.value.trim();
+        const n = Number(raw);
+        settings().mapPromptOrder = raw !== '' && Number.isFinite(n)
+            ? Math.max(0, Math.min(99, Math.trunc(n)))
+            : DEFAULT_MAP_PROMPT_ORDER;
         applyMap();
         saveSettings();
     });
@@ -3637,6 +3718,7 @@ function wireEvents() {
             refresh(true);
             refreshMenu();
             closeMenu();
+            if (frame?.classList.contains('is-settings-open')) refreshMapPromptCost();
         }
     });
     on('CHAT_CREATED', () => {
@@ -3644,6 +3726,7 @@ function wireEvents() {
             refresh(true);
             refreshMenu();
             closeMenu();
+            if (frame?.classList.contains('is-settings-open')) refreshMapPromptCost();
         }
     });
     on('CHAT_RENAMED', () => {
@@ -3666,7 +3749,13 @@ function wireEvents() {
         setGenerating(true);
         startWatch();
     });
-    on('GENERATION_ENDED', () => { if (isOpen()) setGenerating(false); });
-    on('GENERATION_STOPPED', () => { if (isOpen()) setGenerating(false); });
+    on('GENERATION_ENDED', () => {
+        if (isOpen()) setGenerating(false);
+        if (frame?.classList.contains('is-settings-open')) refreshMapPromptCost();
+    });
+    on('GENERATION_STOPPED', () => {
+        if (isOpen()) setGenerating(false);
+        if (frame?.classList.contains('is-settings-open')) refreshMapPromptCost();
+    });
     on('GROUP_WRAPPER_FINISHED', () => { if (isOpen()) setGenerating(false); });
 }

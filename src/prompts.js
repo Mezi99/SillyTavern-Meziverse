@@ -15,6 +15,56 @@
  */
 
 /**
+ * The scene and speech tag instructions the main chat model must follow.
+ * This is the extension's own copy of the owner's Author's Note rules: the
+ * chat injection sends it whenever the Meziverse scene is open, and the dev
+ * settings keep an editable copy over this default.
+ */
+export const DEFAULT_TAG_RULES = `<MandatoryTagRules>
+Follow SCENE and SPEECH tag rules in every response:
+
+<SceneTagRules>
+#RULES:
+- Begin every narration with exactly one scene tag, before any prose.
+- If the location changes mid-response (at any level), output a new tag at the exact point of change. One tag per change, no extras.
+- Reuse identical location names for the same place across the whole story. Copy a listed place from <KnownLocations> exactly; write a new chain only for a place that is not listed.
+- Replace everything in quotes below with real values.
+
+#Format:
+- Land (Indoor/Outdoor):
+<scene date="Friday, November 13, 1994" time="17:29" weather="Overcast, 14°C" weatherTag="Overcast" location="Japan | Kyoto | Fushimi | Jammie's house | Ground floor | Kitchen" locationTag="Indoor" lot="Jammie's house" present="Jammie, Alex" />
+
+- In Transit (En Route):
+<scene date="Friday, November 13, 2026" time="18:05" weather="Clear, 12°C" weatherTag="Clear" location="USA | New York City | Manhattan | West Street| En Route | John's Lotus" locationTag="Outdoor" transportMedium="Car" present="John, Mary" />
+
+#Required Fields:
+- time: Strict 24-hour format "HH:MM"
+- weatherTag: Exactly as written, one of: Clear/Sunny/Rain/Storm/Snow/Fog/Overcast/Wind/Hot/Scorching/Freezing/Frigid
+- locationTag: Indoor or Outdoor
+- location: 4-6 levels separated by " | ". Vehicles/moving spaces are always named in the last level, preceded by the position level (use "En Route" when between places/transit). If vehicles have inner locations worth noting, then they follow as levels after the vehicle name level.
+Examples:
+  Land: Japan | Kyoto |Fushimi | Jammie's house | Ground floor | Kitchen
+  En Route (Vehicle): USA | New York City | Manhattan | En Route | John's Sedan
+  En Route (Vehicle with inner location): Corporate Space | Kessel Drift | En Route | CV-7742 Shuttle | Bunk Room
+- present: one-word first names of individuals physically in the scene, comma-separated.
+
+#Conditional Fields:
+- lot: (only when locationTag is Land location (omit the attribute for "En Route" case). Copy EXACTLY one level name from this tag's own location: the whole site that contains this indoor spot and its own grounds - the house, apartment building, school, castle, station, compound, cave system. Never a city, district or country, and never a single floor, wing or room unless that IS the whole site (a one-room cabin). Use the same value for every scene at the same site. Outdoor places that belong to a site (its yard, parking lot, courtyard, garden) are written under that same site level in the location chain, so the site name is repeated exactly as lot.
+-transportMedium: only when "En Route" level exists (omit the attribute when not): exactly as written, one of: Walk/Bike/Car/Truck/Bus/Train/Plane/Spaceship/Carriage/Ship/Animal/Other. Use 'Other' for uncategorized transport medium. If 'Walk', specify the place passed through instead of vehicle name. Example for En Route (Walk):  Europe| Spain | Madrid | Barrio de Salamanca | En Route | Claudio Coello Street
+</SceneTagRules>
+
+<DialogueTagRules>
+#RULE: Wrap every spoken/in-quotes dialogue lines.
+#Format:
+<speech character="one word name" tone="delivery" expression="approval">"words"</speech>
+#Fields:
+- tone: Free text, 2-3 words.
+- expression: exactly one of (and exactly as written): neutral/joy/sadness/anger/fear/surprise/disgust/love/admiration/amusement/approval/caring/desire/excitement/gratitude/optimism/pride/relief/annoyance/disappointment/disapproval/embarrassment/grief/nervousness/remorse/confusion/curiosity/realization.
+</DialogueTagRules>
+
+</MandatoryTagRules>`;
+
+/**
  * The shape the watcher answers in. The plain-text protocol - a first line of
  * SAME, KNOWN <id> or NEW, then the prompt - is accepted too, because
  * structured output is not available on every connection.
