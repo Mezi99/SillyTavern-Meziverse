@@ -104,6 +104,31 @@ export function on(eventName, handler) {
     return true;
 }
 
+/**
+ * Sets (or clears with an empty value) one SillyTavern extension prompt in
+ * chat, at the given depth, as a system role, excluded from World Info scans.
+ * The numeric values are verified against SillyTavern 1.19.0:
+ * `extension_prompt_types.IN_CHAT = 1`, `extension_prompt_roles.SYSTEM = 0`
+ * (the enums themselves are not exposed on the context snapshot).
+ *
+ * @param {string} key
+ * @param {string} value
+ * @param {number} [depth]
+ * @returns {boolean} whether ST offered the API
+ */
+export function setExtensionPrompt(key, value, depth = 0) {
+    const context = ctx();
+    if (!context || typeof context.setExtensionPrompt !== 'function') return false;
+    const safeDepth = Number.isFinite(Number(depth)) ? Math.max(0, Math.trunc(Number(depth))) : 0;
+    try {
+        context.setExtensionPrompt(String(key), String(value ?? ''), 1, safeDepth, false, 0);
+        return true;
+    } catch (error) {
+        console.warn('[Meziverse] could not set the extension prompt', error);
+        return false;
+    }
+}
+
 /** The open chat's file id, or null when no chat is open. */
 export function currentChatId() {
     const context = ctx();

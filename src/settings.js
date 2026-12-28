@@ -7,7 +7,7 @@
 
 import { castKey, ctx } from './st.js';
 import { WEATHER_PRESETS } from './terrainweather.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -146,6 +146,16 @@ const DEFAULTS = {
     // default; a narrow screen always falls back to the full-frame layout.
     sceneWinPos: null,
     sceneWinSize: null,
+    // The known-locations block fed into ST's outgoing chat prompt while Map
+    // is on - an extra switch beside the Map master, on by default.
+    mapPrompt: true,
+    // Chat-prompt injection tuning (DEV_EXTRAS only; a release build ignores
+    // stored values and uses the defaults). `tagRulesText` is the editable
+    // copy of the scene/speech tag instructions, always sent while the scene
+    // is open; depth and order move that one injection block in ST's prompt.
+    tagRulesText: DEFAULT_TAG_RULES,
+    mapPromptDepth: 0,
+    mapPromptOrder: 90,
     // The map's land: 'ink' paints the story's terrain under the chart,
     // 'flat' is the plain chart. The map window's Land chips edit this.
     mapTerrain: 'ink',
@@ -345,8 +355,38 @@ export function addMapDioHint() {
  */
 export const DEV_EXTRAS = true;
 
+/** The shipped injection values: a public release uses these regardless of stored dev tuning. */
+export const DEFAULT_MAP_PROMPT_DEPTH = 0;
+export const DEFAULT_MAP_PROMPT_ORDER = 90;
+
 export function modeOn() {
     return DEV_EXTRAS && settings().mode !== false;
+}
+
+/** Whether the known-locations block is sent while Map is on. */
+export function mapPromptOn() {
+    return settings().mapPrompt !== false;
+}
+
+/** The scene/speech tag instructions sent with every story generation while open. */
+export function tagRulesText() {
+    if (!DEV_EXTRAS) return DEFAULT_TAG_RULES;
+    const text = settings().tagRulesText;
+    return typeof text === 'string' && text.trim() ? text : DEFAULT_TAG_RULES;
+}
+
+/** ST extension-prompt depth for the injection (0 = after the last message). */
+export function mapPromptDepth() {
+    if (!DEV_EXTRAS) return DEFAULT_MAP_PROMPT_DEPTH;
+    const n = Number(settings().mapPromptDepth);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.trunc(n))) : DEFAULT_MAP_PROMPT_DEPTH;
+}
+
+/** ST extension-prompt key order (0-99; 90 sorts after ST's Author's Note key). */
+export function mapPromptOrder() {
+    if (!DEV_EXTRAS) return DEFAULT_MAP_PROMPT_ORDER;
+    const n = Number(settings().mapPromptOrder);
+    return Number.isFinite(n) ? Math.max(0, Math.min(99, Math.trunc(n))) : DEFAULT_MAP_PROMPT_ORDER;
 }
 
 /** Whether the cast strip draws avatars. Off: no posters, no initials. */
