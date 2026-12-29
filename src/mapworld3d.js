@@ -176,6 +176,48 @@ function mixHexSrgb(a, b, t) {
     return hexOfRgb(mixRgb(rgbOf(a), rgbOf(b), t));
 }
 
+/** Convex hull (monotone chain) of [x, y] points, counter-clockwise. */
+function convexHull(points) {
+    const pts = points.slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    if (pts.length <= 2) return pts;
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lower = [];
+    for (const p of pts) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+        lower.push(p);
+    }
+    const upper = [];
+    for (let i = pts.length - 1; i >= 0; i -= 1) {
+        const p = pts[i];
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+        upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    return lower.concat(upper);
+}
+
+/** SVG path for a smooth closed curve through projected [x, y] points. */
+function smoothClosedPath(pts) {
+    if (!pts || pts.length < 3) return '';
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const first = mid(pts[0], pts[1]);
+    let d = `M${first[0].toFixed(1)} ${first[1].toFixed(1)}`;
+    for (let i = 1; i <= pts.length; i += 1) {
+        const p = pts[i % pts.length];
+        const q = pts[(i + 1) % pts.length];
+        const m = mid(p, q);
+        d += `Q${p[0].toFixed(1)} ${p[1].toFixed(1)} ${m[0].toFixed(1)} ${m[1].toFixed(1)}`;
+    }
+    return `${d}Z`;
+}
+
+/** SVG polyline path for projected [x, y] points. */
+function openPath(pts) {
+    if (!pts || !pts.length) return '';
+    return pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('');
+}
+
 /* ---------- the stage ---------- */
 
 /**
@@ -218,6 +260,9 @@ export function createWorld3d(host) {
     let contextLabels = [];   // { el, x, y, z, id, priority }
     let territoryLabels = []; // { el, x, y, z, key, priority }
     let labelNodes = [];      // every positioned label for the frame loop
+    let mapmarksEl = null;    // svg overlay: territory loops + journey trails
+    let trailShapes = [];     // { el, pts: [{x,y,z}] }
+    let territoryShapes = []; // { el, pts: [[x,y]], level }
     let worldMeta = null;     // { name, genre, era, summary, time, weather }
 
     /* camera state (same fields as mapiso's) */
@@ -312,6 +357,7 @@ export function createWorld3d(host) {
             rootEl.innerHTML = `
                 <canvas class="mzc-w3d-canvas" aria-hidden="true"></canvas>
                 <div class="mzc-w3d-vignette" aria-hidden="true"></div>
+                <svg class="mz-w3d-mapmarks" aria-hidden="true"></svg>
                 <div class="mzc-w3d-labels"></div>
                 <div class="mz-w3d-hud" data-mz-w3d-hud>
                     <span class="mz-w3d-hud-dot" aria-hidden="true"></span>
@@ -329,6 +375,7 @@ export function createWorld3d(host) {
                 </aside>
                 <div class="mz-w3d-loading" data-mz-w3d="loading">Building the world\u2026</div>`;
             canvas = rootEl.querySelector('.mzc-w3d-canvas');
+            mapmarksEl = rootEl.querySelector('.mz-w3d-mapmarks');
             labelsEl = rootEl.querySelector('.mzc-w3d-labels');
             cardEl = rootEl.querySelector('.mz-w3d-card');
             jsonEl = rootEl.querySelector('.mz-w3d-json');
@@ -1913,6 +1960,21 @@ export function createWorld3d(host) {
             if (c.trees && !c.outdoor) addTreesAround(c, c.x, c.y, Math.max(c.halfW, c.halfD) + 20, c.trees);
         }
 
+        /* the current map place: an accent ring on the ground around its pad */
+        for (const p of data.places) {
+            if (!p.isNow) continue;
+            const inner = Math.max(28, Math.max(p.halfW, p.halfD) + 14);
+            const ringGeo = new THREE.RingGeometry(inner, inner + 4.2, 64);
+            const ringMat = new THREE.MeshBasicMaterial({
+                color: new THREE.Color(world.palette.accent),
+                transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false,
+            });
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            ring.position.set(p.x, p.y, GROUND_Z + 0.3);
+            ring.renderOrder = 2;
+            root.add(ring);
+        }
+
         /* far landmarks */
         for (const l of data.landmarks) {
             const color = l.color || world.palette.accent;
@@ -2383,15 +2445,24 @@ export function createWorld3d(host) {
 
     /* ---------- overlay: labels, territory names, HUD ---------- */
 
+    const territoryTint = (world, level) => (level === 0 ? liftHexSrgb(world.palette.sky, 0.32)
+        : level === 1 ? liftHexSrgb(world.materials.trim, 0.1)
+            : level === 2 ? liftHexSrgb(world.materials.trim, 0.22)
+                : liftHexSrgb(world.palette.accent, 0.34));
+
     function buildOverlay(data) {
         if (!labelsEl) return;
         placeLabels = [];
         contextLabels = [];
         territoryLabels = [];
         labelNodes = [];
+        trailShapes = [];
+        territoryShapes = [];
+        const atlas = host.atlas();
+        const world = data.world;
         const frag = document.createDocumentFragment();
 
-        // story places: prioritise now, selected and visited
+        // story places: photo medallion + name; prioritise now, selected and visited
         const story = data.places.slice().sort((a, b) => (b.isNow ? 1e6 : 0) + (b.isSelected ? 5e5 : 0) + b.visits * 10 + b.stops * 25 - ((a.isNow ? 1e6 : 0) + (a.isSelected ? 5e5 : 0) + a.visits * 10 + a.stops * 25));
         for (const p of story.slice(0, 64)) {
             const el = document.createElement('button');
@@ -2399,18 +2470,38 @@ export function createWorld3d(host) {
             el.className = `mz-w3d-label is-place${p.isNow ? ' is-now' : ''}${p.isSelected ? ' is-sel' : ''}${p.style.landmark ? ' is-landmark' : ''}`;
             el.dataset.w3dNode = p.key;
             el.dataset.w3dId = p.id;
-            const dot = document.createElement('i');
-            dot.setAttribute('aria-hidden', 'true');
-            const span = document.createElement('span');
-            span.textContent = p.name;
-            el.append(dot, span);
+            const nameEl = document.createElement('span');
+            nameEl.className = 'mz-w3d-name';
+            nameEl.textContent = p.name;
+            const pin = document.createElement('span');
+            pin.className = 'mz-w3d-pin';
+            pin.setAttribute('aria-hidden', 'true');
+            const initial = (p.name || '?').trim().charAt(0).toUpperCase() || '?';
+            const node = atlas?.nodes?.[p.id] || null;
+            const thumb = node && typeof host.thumbOf === 'function' ? host.thumbOf(node) : '';
+            if (thumb) {
+                const img = document.createElement('img');
+                img.alt = '';
+                img.loading = 'lazy';
+                img.src = thumb;
+                img.addEventListener('error', () => {
+                    img.remove();
+                    pin.classList.add('is-glyph');
+                    pin.textContent = initial;
+                });
+                pin.append(img);
+            } else {
+                pin.classList.add('is-glyph');
+                pin.textContent = initial;
+            }
+            el.append(nameEl, pin);
             el.title = p.style.note ? `${p.name} \u2014 ${p.style.note}` : p.name;
             frag.append(el);
             const zTop = GROUND_Z + (p.plan ? p.height + 7 : p.height + roofHeightFor(p.style.roof, p.halfW * 2, p.halfD * 2, p.height) + 3);
             const lbl = {
-                el, x: p.x, y: p.y, z: zTop, key: p.key, kind: 'place', isNow: p.isNow, isSelected: p.isSelected,
-                budget: p.isNow ? 1000 : p.isSelected ? 940 : 400 + Math.min(200, p.visits * 4 + p.stops * 3) + (p.style.landmark ? 40 : 0),
-                boxW: Math.max(52, Math.min(190, p.name.length * 6.5 + 26)), boxH: 21,
+                el, x: p.x, y: p.y, z: zTop, key: p.key, id: p.id, kind: 'place', isNow: p.isNow, isSelected: p.isSelected,
+                baseBudget: 400 + Math.min(200, p.visits * 4 + p.stops * 3) + (p.style.landmark ? 40 : 0),
+                boxW: Math.max(56, Math.min(200, p.name.length * 6.6 + 26)), boxH: 52,
             };
             placeLabels.push(lbl);
             labelNodes.push(lbl);
@@ -2433,37 +2524,115 @@ export function createWorld3d(host) {
             const lbl = {
                 el, x: c.x, y: c.y, z: GROUND_Z + c.height + roofHeightFor(c.roof, c.halfW * 2, c.halfD * 2, c.height) + 3,
                 id: c.id, kind: 'context',
-                budget: 330 - c.dist * 9,
+                baseBudget: 330 - c.dist * 9,
                 boxW: Math.max(48, Math.min(180, c.name.length * 6.2 + 26)), boxH: 21,
             };
             contextLabels.push(lbl);
             labelNodes.push(lbl);
         }
 
-        // container names (region / city) as quiet pills
-        for (const t of (data.territories || []).slice(0, 12)) {
+        // hierarchy labels: region, city, area/neighbourhood with a ground-anchor ring
+        for (const t of (data.territories || []).slice(0, 18)) {
+            const level = Math.min(3, t.level ?? 0);
             const el = document.createElement('div');
-            el.className = `mz-w3d-terr${t.level === 0 ? ' is-region' : ''}`;
+            el.className = `mz-w3d-terr is-level-${level}`;
             el.dataset.w3dTerr = t.id;
-            el.textContent = t.name;
+            el.style.color = territoryTint(world, level);
+            const nameEl = document.createElement('span');
+            nameEl.className = 'mz-w3d-terr-name';
+            nameEl.textContent = t.name;
+            const ring = document.createElement('span');
+            ring.className = 'mz-w3d-terr-ring';
+            ring.setAttribute('aria-hidden', 'true');
+            el.append(nameEl, ring);
             frag.append(el);
             const lbl = {
-                el, x: t.x, y: t.y, z: 8, key: t.id, kind: 'terr',
-                budget: 200 + (t.level === 0 ? 10 : 0),
-                boxW: Math.max(50, Math.min(210, t.name.length * (t.level === 0 ? 8.4 : 7.2) + 26)), boxH: 19,
+                el, x: t.x, y: t.y, z: 8, key: t.id, id: t.id, kind: 'terr', level,
+                baseBudget: 360 + (level === 0 ? 30 : level === 1 ? 20 : level === 2 ? 10 : 0),
+                boxW: Math.max(46, Math.min(260, t.name.length * (level === 0 ? 9.5 : level === 1 ? 7.8 : 7) + 26)),
+                boxH: level === 0 ? 30 : 24,
             };
             territoryLabels.push(lbl);
             labelNodes.push(lbl);
         }
 
         labelsEl.replaceChildren(frag);
+
+        /* territory boundary loops + journey trails on the SVG layer */
+        if (mapmarksEl) {
+            mapmarksEl.replaceChildren();
+            const SVGNS = 'http://www.w3.org/2000/svg';
+            const atlasNodes = atlas?.nodes || {};
+            for (const t of data.territories || []) {
+                if ((t.level ?? 0) < 2) continue;
+                const corners = [];
+                for (const p of data.places) {
+                    let at = atlasNodes[p.id];
+                    let under = false;
+                    while (at) {
+                        if (at.id === t.id) { under = true; break; }
+                        at = at.parentId ? atlasNodes[at.parentId] : null;
+                    }
+                    if (!under) continue;
+                    const pad = Math.max(48, Math.min(125, (p.halfW || 36) + 36));
+                    corners.push([p.x - pad, p.y - pad * 0.82], [p.x + pad, p.y - pad * 0.82], [p.x + pad, p.y + pad * 0.82], [p.x - pad, p.y + pad * 0.82]);
+                }
+                if (corners.length < 8) continue;
+                const hull = convexHull(corners);
+                if (hull.length < 3) continue;
+                const path = document.createElementNS(SVGNS, 'path');
+                path.setAttribute('class', `w3d-terr-loop is-level-${Math.min(3, t.level ?? 0)}`);
+                path.style.stroke = territoryTint(world, Math.min(3, t.level ?? 0));
+                mapmarksEl.appendChild(path);
+                territoryShapes.push({ el: path, pts: hull, level: t.level ?? 0 });
+            }
+            const derived = host.derived?.() || null;
+            if (derived) {
+                const placePos = new Map(data.places.map(p => [p.id, p]));
+                const placeOf = data.structure?.placeOf || {};
+                const seen = new Set();
+                let count = 0;
+                for (const leg of derived.legs || []) {
+                    if (count >= 48) break;
+                    const aId = placeOf[leg.a] || leg.a;
+                    const bId = placeOf[leg.b] || leg.b;
+                    const A = placePos.get(aId);
+                    const B = placePos.get(bId);
+                    if (!A || !B || A === B) continue;
+                    const key = aId < bId ? `${aId}|${bId}` : `${bId}|${aId}`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    const dx = B.x - A.x;
+                    const dy = B.y - A.y;
+                    const len = Math.hypot(dx, dy);
+                    if (len < 20) continue;
+                    const hash = hashStr(key);
+                    const bow = (hash % 2 ? 1 : -1) * len * (0.1 + (hash % 8) * 0.012);
+                    const mx = (A.x + B.x) / 2 + (-dy / len) * bow;
+                    const my = (A.y + B.y) / 2 + (dx / len) * bow;
+                    const pts = [];
+                    for (let i = 0; i <= 16; i += 1) {
+                        const u = i / 16;
+                        const x = (1 - u) ** 2 * A.x + 2 * (1 - u) * u * mx + u ** 2 * B.x;
+                        const y = (1 - u) ** 2 * A.y + 2 * (1 - u) * u * my + u ** 2 * B.y;
+                        pts.push({ x, y, z: Math.max(0, data.zAt(x, y)) + 1.6 });
+                    }
+                    const path = document.createElementNS(SVGNS, 'path');
+                    path.setAttribute('class', 'w3d-trail');
+                    mapmarksEl.appendChild(path);
+                    trailShapes.push({ el: path, pts });
+                    count += 1;
+                }
+            }
+        }
+
         worldMeta = {
-            name: data.world.name,
-            genre: data.world.genre,
-            era: data.world.era,
-            summary: data.world.summary,
-            time: data.world.atmosphere.time,
-            weather: data.world.atmosphere.weather,
+            name: world.name,
+            genre: world.genre,
+            era: world.era,
+            summary: world.summary,
+            time: world.atmosphere.time,
+            weather: world.atmosphere.weather,
             places: data.places.length,
             context: data.context.length,
         };
@@ -2514,25 +2683,32 @@ export function createWorld3d(host) {
 
     function updateLabels(c, w, h) {
         const tagsOn = settings().mapDioTags !== false;
+        const selKey = host.selectedKey?.() || '';
+        for (const lbl of placeLabels) {
+            const sel = !!selKey && lbl.key === selKey;
+            if (sel !== !!lbl.isSelected) {
+                lbl.isSelected = sel;
+                lbl.el.classList.toggle('is-sel', sel);
+            }
+        }
         const active = [];
         for (const lbl of labelNodes) {
             const [sx, sy] = positionOf(lbl, c);
             const off = sx < -140 || sx > w + 140 || sy < -90 || sy > h + 130;
             let hide = off;
-            if (lbl.kind === 'terr') hide = off || c.s < 0.16 || !tagsOn;
-            else if (lbl.kind === 'place') hide = off || (!tagsOn && !lbl.isNow && !lbl.isSelected) || (c.s < 0.14 && !lbl.isNow && !lbl.isSelected);
-            else if (lbl.kind === 'context') hide = off || c.s < 0.18 || !tagsOn;
+            if (lbl.kind === 'terr') hide = off || c.s < 0.05 || !tagsOn;
+            else if (lbl.kind === 'place') hide = off || (!tagsOn && !lbl.isNow && !lbl.isSelected) || (c.s < 0.07 && !lbl.isNow && !lbl.isSelected);
+            else if (lbl.kind === 'context') hide = off || c.s < 0.09 || !tagsOn;
             if (hide) {
                 if (lbl.shown !== false) { lbl.el.style.display = 'none'; lbl.shown = false; }
                 continue;
             }
-            const anchorY = lbl.kind === 'terr' ? 0.5 : 1;
             const bx0 = sx - lbl.boxW / 2;
-            const by1 = lbl.kind === 'terr' ? sy + lbl.boxH / 2 : sy - 2;
+            const by1 = lbl.kind === 'terr' ? sy : sy - 2;
             const by0 = by1 - lbl.boxH;
-            let budget = lbl.budget;
+            let budget = lbl.isNow ? 1000 : lbl.isSelected ? 940 : (lbl.baseBudget || 0);
             if (lbl.kind === 'context' && cardFor && lbl.id === cardFor) budget = 5000;
-            active.push({ lbl, sx, sy, x0: bx0, x1: bx0 + lbl.boxW, y0: by0, y1: by1, budget, anchorY });
+            active.push({ lbl, sx, sy, x0: bx0, x1: bx0 + lbl.boxW, y0: by0, y1: by1, budget });
         }
         // declutter: higher-budget labels keep their spot, the rest fold away
         active.sort((a, b) => b.budget - a.budget);
@@ -2544,14 +2720,62 @@ export function createWorld3d(host) {
                 if (item.x0 < b.x1 + 5 && item.x1 > b.x0 - 5 && item.y0 < b.y1 + 3 && item.y1 > b.y0 - 3) { collide = true; break; }
             }
             const lbl = item.lbl;
+            let dy = 0;
+            if (collide && lbl.kind === 'terr') {
+                // region / area names slide upward or downward to avoid the pins
+                for (const step of [-1, 1, -2, 2, -3, 3, -4, 4]) {
+                    const shift = step * (lbl.boxH + 5);
+                    const ny0 = item.y0 + shift;
+                    const ny1 = item.y1 + shift;
+                    if (ny0 < 6 || ny1 > h - 6) continue;
+                    if (!placed.some(b => item.x0 < b.x1 + 5 && item.x1 > b.x0 - 5 && ny0 < b.y1 + 3 && ny1 > b.y0 - 3)) {
+                        collide = false;
+                        dy = shift;
+                        break;
+                    }
+                }
+            }
             if (collide) {
                 if (lbl.shown !== false) { lbl.el.style.display = 'none'; lbl.shown = false; }
                 continue;
             }
-            placed.push(item);
+            placed.push({ ...item, y0: item.y0 + dy, y1: item.y1 + dy });
             if (lbl.shown !== true) { lbl.el.style.display = ''; lbl.shown = true; }
-            const anchor = item.anchorY === 0.5 ? 'translate(-50%, -50%)' : 'translate(-50%, -100%)';
-            lbl.el.style.transform = `translate(${Math.round(item.sx)}px, ${Math.round(item.sy)}px) ${anchor}`;
+            lbl.el.style.transform = `translate(${Math.round(item.sx)}px, ${Math.round(item.sy + dy)}px) translate(-50%, -100%)`;
+        }
+    }
+
+    function updateSvgOverlay(c, w, h) {
+        if (!mapmarksEl) return;
+        const tagsOn = settings().mapDioTags !== false;
+        const loopsOn = tagsOn && c.s >= 0.15;
+        for (const shape of territoryShapes) {
+            if (!loopsOn) {
+                if (shape.el.style.display !== 'none') shape.el.style.display = 'none';
+                continue;
+            }
+            const q = shape.pts.map(([x, y]) => project(c, x, y, 1.0));
+            let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+            for (const [sx, sy] of q) {
+                if (sx < minX) minX = sx; if (sx > maxX) maxX = sx;
+                if (sy < minY) minY = sy; if (sy > maxY) maxY = sy;
+            }
+            if (maxX < -40 || minX > w + 40 || maxY < -40 || minY > h + 40) {
+                if (shape.el.style.display !== 'none') shape.el.style.display = 'none';
+                continue;
+            }
+            shape.el.style.display = '';
+            shape.el.setAttribute('d', smoothClosedPath(q));
+        }
+        const trailsOn = typeof host.trails === 'function' ? host.trails() !== false : true;
+        for (const trail of trailShapes) {
+            if (!trailsOn || !trail.pts.length) {
+                if (trail.el.style.display !== 'none') trail.el.style.display = 'none';
+                continue;
+            }
+            const q = trail.pts.map(p => project(c, p.x, p.y, p.z));
+            trail.el.style.display = '';
+            trail.el.setAttribute('d', openPath(q));
         }
     }
 
@@ -2616,6 +2840,7 @@ export function createWorld3d(host) {
         if (activeScene.fx.rain || activeScene.fx.snow || activeScene.fx.water) animateFx(0.033, nowSec);
         renderer.render(scene, camera);
         updateLabels(c, w, h);
+        updateSvgOverlay(c, w, h);
         syncValues();
     }
 
@@ -3083,6 +3308,9 @@ export function createWorld3d(host) {
         disposeScene();
         hideCard();
         if (jsonEl) jsonEl.hidden = true;
+        trailShapes = [];
+        territoryShapes = [];
+        if (mapmarksEl) mapmarksEl.replaceChildren();
     }
 
     function syncValuesWhenVisible() {
