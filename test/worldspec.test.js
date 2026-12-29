@@ -222,6 +222,38 @@ test('mergeWorldSpec resolves inner-location aliases to the enclosing map place'
     assert.deepEqual(Object.keys(removed.places), ['n12']);
 });
 
+test('mergeWorldSpec accepts new context only around newly appeared map places and pins now anchors', () => {
+    const base = {
+        world: { name: 'W' },
+        places: { n4: { kind: 'school' } },
+        context: {
+            c1: { id: 'c1', name: 'Old Neighbour', at: 'now', dir: 'e', dist: 2 },
+        },
+    };
+    const delta = {
+        context: {
+            c2: { name: 'New Lot Deli', at: 'n14', dir: 'n', dist: 2 },
+            c3: { name: 'Old Lot Deli', at: 'n4', dir: 's', dist: 2 },
+            c4: { name: 'New Lot Park', at: 'now', dir: 'w', dist: 3 },
+        },
+    };
+    // a new lot n14 appeared: context around it (including "now" -> n14) is kept; around existing n4 is refused
+    const withNewLot = mergeWorldSpec(base, delta, {
+        mode: 'turn', knownIds: ['n4', 'n14'], newPlaceIds: ['n14'], nowPlaceId: 'n14', now: 10,
+    });
+    assert.deepEqual(Object.keys(withNewLot.context).sort(), ['c1', 'c2', 'c4']);
+    assert.equal(withNewLot.context.c2.at, 'n14');
+    assert.equal(withNewLot.context.c4.at, 'n14');
+    assert.equal(withNewLot.context.c1.at, 'n14', 'existing "now" context is pinned to the current map place');
+
+    // no new lot: no new context accepted at all
+    const noNewLot = mergeWorldSpec(base, delta, {
+        mode: 'turn', knownIds: ['n4'], newPlaceIds: [], nowPlaceId: 'n4', now: 11,
+    });
+    assert.deepEqual(Object.keys(noNewLot.context), ['c1']);
+    assert.equal(noNewLot.context.c1.at, 'n4');
+});
+
 test('mergeWorldSpec is defensive: junk answers change nothing harmful', () => {
     const base = { world: { name: 'Keep' }, places: { n1: { floors: 3 } }, context: { c1: { name: 'C' } } };
     const same = mergeWorldSpec(base, null, { mode: 'turn', now: 9 });

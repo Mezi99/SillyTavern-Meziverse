@@ -303,11 +303,15 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
 
 const indoorTag = value => (value === 'indoor' ? 'indoor' : value === 'outdoor' ? 'outdoor' : 'location');
 
-function placeBlock(place) {
+const contextLines = context => Object.values(context || {})
+    .map(c => `${c.id} | ${c.name} | ${c.kind} | at ${c.at} ${c.dir} ${c.dist} | ${c.description}`)
+    .join('\n');
+
+function placeBlock(place, isNew = false) {
     const lines = [];
     const title = place.kind === 'lot' ? 'Lot' : 'Place';
     const headerNow = place.isNow && !(place.nowInside && place.nowInside.length) ? ' [NOW]' : '';
-    lines.push(`- ${place.id} | ${title}: ${place.name}${headerNow}`);
+    lines.push(`- ${place.id} | ${title}: ${place.name}${headerNow}${isNew ? ' [NEW]' : ''}`);
     if (place.kind === 'lot') {
         for (const inner of place.inner || []) {
             lines.push(`    ${indoorTag(inner.indoor)}: ${inner.chainText}${inner.isNow ? ' [NOW]' : ''}`);
@@ -336,9 +340,18 @@ export function buildMapAgentPrompt({ mode, story, last, snapshot, world, travel
     const current = resolveWorldSpec(world);
     const parts = [];
 
+    // on a turn, map places missing from the stored world are the new lots/places
+    const storedPlaces = world && world.places && typeof world.places === 'object' ? world.places : {};
+    const newIds = mode === 'turn'
+        ? new Set((snapshot?.knownIds || places.map(place => place.id)).filter(id => !storedPlaces[id]))
+        : new Set();
+    const newList = places.filter(place => newIds.has(place.id));
+
     parts.push(`<task>${mode === 'rebuild'
-        ? 'REBUILD the whole world from the story and the map places below. Write the world block, one "places" entry for every map place id in <mapPlaces> (each Lot and other Place - never their inner locations), and 8 to 18 context places around them (neighbour buildings, shops, landmarks - each with a 1-2 sentence description).'
-        : 'TURN update: describe only what changed in the latest turn - the current map place if it is new or its look needs a correction (if the story is inside a lot, that lot is the current map place), the weather or time of day if it shifted, and up to 3 new context places that came into view. Keep every existing id. Never write places entries for floors, wings, rooms or other inner locations.'}</task>`);
+        ? 'REBUILD the whole world from the story and the map places below. Write the world block, one "places" entry for every map place id in <mapPlaces> (each Lot and other Place - never their inner locations), and add 4 to 6 context places around each map place (neighbour buildings, shops, landmarks - each with a 1-2 sentence description; they are the only surrounding buildings on the map).'
+        : newList.length
+            ? `TURN update: these map places just appeared this turn: ${newList.map(place => `${place.id} (${place.name})`).join(', ')}. Write one "places" entry for each, and add 4 to 6 context places around each new map place only. Also update the weather/time of day if it shifted, and correct the current map place's look only if the turn gives a reason. Keep every existing id. Do not add context places around existing map places. Never write places entries for floors, wings, rooms or other inner locations.`
+            : 'TURN update: no new map places appeared this turn. Do NOT add new context places and do not write new places entries. Update only what actually changed: the weather/time of day if it shifted, or the current map place\'s look if this turn gives a concrete reason (a new room or floor inside an existing lot is only an inner location - never write a places or context entry for it). Keep every existing id. Never write places entries for floors, wings, rooms or other inner locations.'}</task>`);
 
     const nowLines = [];
     const meta = [
@@ -362,7 +375,8 @@ export function buildMapAgentPrompt({ mode, story, last, snapshot, world, travel
         'Write one "places" entry for every map place listed below (the id after "-").',
         'The indented lines are inner locations inside that lot: context only - never make places entries for floors, wings, rooms or attachments.',
     ];
-    for (const place of places) mapLines.push(placeBlock(place));
+    if (newIds.size) mapLines.push('[NEW] marks map places that appeared this turn.');
+    for (const place of places) mapLines.push(placeBlock(place, newIds.has(place.id)));
     if (snapshot?.knownOnly?.length) {
         mapLines.push('', 'Other known locations with no map place (context only):');
         for (const item of snapshot.knownOnly) mapLines.push(`- ${item.chainText}`);
@@ -373,6 +387,9 @@ export function buildMapAgentPrompt({ mode, story, last, snapshot, world, travel
     }
     parts.push(`<mapPlaces>\n${mapLines.join('\n')}\n</mapPlaces>`);
 
+    if (world && Object.keys(current.context).length) {
+        parts.push(`<worldContext>\nContext places already written (continue their cN ids; do not reuse one for a different place):\n${contextLines(current.context)}\n</worldContext>`);
+    }
     if (world && Object.keys(current.places).length) {
         parts.push(`<worldNow>${JSON.stringify({ world: current.world, places: current.places }).slice(0, 6000)}</worldNow>`);
     }

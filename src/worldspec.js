@@ -256,18 +256,25 @@ export function nextContextId(existing) {
  *
  * @param {object|null} base existing stored record
  * @param {object} delta parsed agent JSON
- * @param {{mode?:'rebuild'|'turn', knownIds?:Set<string>|string[]|null, placeAlias?:object|null, now?:number}} [options]
+ * @param {{mode?:'rebuild'|'turn', knownIds?:Set<string>|string[]|null, placeAlias?:object|null, newPlaceIds?:Set<string>|string[]|null, nowPlaceId?:string, now?:number}} [options]
  *   `placeAlias` maps inner node ids to their map place id (the agent sometimes
- *   names a room where its lot is meant)
+ *   names a room where its lot is meant); `newPlaceIds` when given on a turn
+ *   limits new context places to surroundings of map places that just appeared;
+ *   `nowPlaceId` pins "now" anchors to the actual current map place.
  * @returns {{world:object, places:object, context:object, updatedAt:number}}
  */
-export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, placeAlias = null, now = Date.now() } = {}) {
+export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, placeAlias = null, newPlaceIds = null, nowPlaceId = '', now = Date.now() } = {}) {
     const current = resolveWorldSpec(base);
     const src = delta && typeof delta === 'object' && !Array.isArray(delta) ? delta : {};
     const known = knownIds instanceof Set ? knownIds : Array.isArray(knownIds) ? new Set(knownIds) : null;
     const alias = id => (typeof id === 'string' && placeAlias && Object.prototype.hasOwnProperty.call(placeAlias, id) && placeAlias[id]
         ? placeAlias[id]
         : id);
+    const newIds = newPlaceIds == null
+        ? null
+        : newPlaceIds instanceof Set ? newPlaceIds : new Set(newPlaceIds);
+    const pinnedNow = nowPlaceId ? alias(nowPlaceId) : '';
+    const resolveAt = at => (at === 'now' || !at ? (pinnedNow || 'now') : (alias(at) || at));
 
     const world = src.world && typeof src.world === 'object' ? cleanWorld(src.world, current.world) : current.world;
 
@@ -298,9 +305,10 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, pl
     const rawContext = src.context !== undefined ? contextList(src.context) : null;
     if (mode === 'rebuild' && rawContext) context = {};
     if (rawContext) {
-        for (const [rawId, item] of Object.entries(rawContext).slice(0, 24)) {
+        for (const [rawId, item] of Object.entries(rawContext).slice(0, 64)) {
             const given = cleanContextId(rawId) || cleanContextId(item?.id);
             const id = given || nextContextId(context);
+            const existed = Object.prototype.hasOwnProperty.call(context, id);
             const baseCtx = context[id] || {
                 ...DEFAULT_CONTEXT,
                 id,
@@ -309,12 +317,15 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, pl
                 accent: world.palette.accent,
             };
             const cleaned = cleanContext({ ...(item && typeof item === 'object' ? item : {}), id }, { ...baseCtx, id });
-            if (cleaned.at !== 'now') cleaned.at = alias(cleaned.at) || cleaned.at;
+            cleaned.at = resolveAt(cleaned.at);
+            // on a turn, new context places are allowed only around map places
+            // that just appeared (a new lot); existing places gain no new neighbours
+            if (mode === 'turn' && newIds && !existed && !newIds.has(cleaned.at)) continue;
             context[id] = cleaned;
         }
     }
     for (const entry of Object.values(context)) {
-        if (entry.at && entry.at !== 'now') entry.at = alias(entry.at) || entry.at;
+        if (entry.at) entry.at = resolveAt(entry.at);
     }
     if (Array.isArray(src.removeContext)) {
         for (const id of src.removeContext) if (typeof id === 'string') delete context[id];
@@ -346,9 +357,9 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, pl
 
     // bound the context ring, lowest ids falling off first
     const ctxIds = Object.keys(context);
-    if (ctxIds.length > 80) {
+    if (ctxIds.length > 140) {
         ctxIds.sort((a, b) => (Number(a.replace(/\D/g, '')) || 0) - (Number(b.replace(/\D/g, '')) || 0));
-        for (const id of ctxIds.slice(0, ctxIds.length - 80)) delete context[id];
+        for (const id of ctxIds.slice(0, ctxIds.length - 140)) delete context[id];
     }
 
     return { world, places, context, updatedAt: now };
@@ -367,7 +378,7 @@ export function resolveWorldSpec(record) {
     }
     const context = {};
     if (src.context && typeof src.context === 'object') {
-        for (const [id, raw] of Object.entries(src.context).slice(0, 120)) {
+        for (const [id, raw] of Object.entries(src.context).slice(0, 160)) {
             if (!/^[a-zA-Z0-9_-]{1,16}$/.test(id)) continue;
             context[id] = cleanContext({ ...raw, id }, { ...DEFAULT_CONTEXT, id });
         }

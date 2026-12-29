@@ -2,13 +2,14 @@
  * The World3D stage: the 4th map mode's Three.js lab renderer.
  *
  * Mirrors `createDiorama`'s host contract so map.js's `stage` facade can
- * dispatch between the two. It draws the SAME plan layout as Floorplan /
- * Diorama (story places at their layout anchors, room plans as blocks) but as
- * a real 3D miniature: a relief plinth, buildings, roofs, roads, trees, far
- * landmarks and a ring of context places - all driven by the Map Agent's
- * `worldSpec` (chatMetadata.meziverse.world). No genre heuristics live here:
- * colours, architecture, atmosphere and surroundings come from the agent's
- * spec; this file only turns the spec into geometry and validates bounds.
+ * dispatch between the two. It draws the map's map-level places (lots and
+ * standalone places from mapplaces.js) as a hybrid illustrated 3D miniature:
+ * an organic relief island with a painted ground map and sea, buildings,
+ * roofs, roads, trees, far landmarks and agent-listed context places - all
+ * driven by the Map Agent's `worldSpec` (chatMetadata.meziverse.world). No
+ * genre heuristics live here: colours, architecture, atmosphere and
+ * surroundings come from the agent's spec; this file only turns the spec into
+ * geometry and texture and validates bounds.
  *
  * Three.js is loaded lazily (dynamic import of the vendored module) and only
  * when `world3d` is first drawn. If the import or WebGL2 fails the stage
@@ -127,6 +128,52 @@ const DIR_VEC = {
 function smoothstep(a, b, x) {
     const t = Math.max(0, Math.min(1, (x - a) / (b - a || 1)));
     return t * t * (3 - 2 * t);
+}
+
+/* ---------- sRGB colour helpers for the painted ground and sky ---------- */
+
+function rgbOf(hex, fallback = [128, 128, 128]) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? '').trim());
+    if (!m) return fallback.slice();
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function hexOfRgb(rgb) {
+    const clampByte = v => Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
+    return `#${[0, 1, 2].map(i => clampByte(rgb[i]).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function mixRgb(a, b, t) {
+    const k = clampNum(t, 0, 1);
+    return [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * k);
+}
+
+/** amount > 0 lightens toward white, amount < 0 darkens toward black. */
+function liftRgb(rgb, amount) {
+    const k = clampNum(amount, -1, 1);
+    const target = k >= 0 ? 255 : 0;
+    return rgb.map(v => v + (target - v) * Math.abs(k));
+}
+
+function lumaRgb(rgb) {
+    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+}
+
+function lumaHex(hex) {
+    return lumaRgb(rgbOf(hex));
+}
+
+function cssRgba(rgb, alpha = 1) {
+    return `rgba(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])},${clampNum(alpha, 0, 1)})`;
+}
+
+function liftHexSrgb(hex, amount) {
+    return hexOfRgb(liftRgb(rgbOf(hex), amount));
+}
+
+function mixHexSrgb(a, b, t) {
+    return hexOfRgb(mixRgb(rgbOf(a), rgbOf(b), t));
 }
 
 /* ---------- the stage ---------- */
@@ -609,13 +656,39 @@ export function createWorld3d(host) {
         const halfW = Math.max(360, (x1 - x0) / 2 + MARGIN);
         const halfH = Math.max(300, (y1 - y0) / 2 + MARGIN);
 
-        /* terrain height function: flat under every place/road, hills outside, basins for water */
-        const flatSpan = 130;
-        const outerSpan = 420;
-        const amp = 20 + world.terrain.relief * 95;
-        const basinDepth = 26 + world.terrain.water * 84;
+        /* the organic island around the map places (content-hugging, not the full grid) */
+        let ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity;
+        for (const [ax, ay] of flatAnchors) {
+            ax0 = Math.min(ax0, ax); ax1 = Math.max(ax1, ax);
+            ay0 = Math.min(ay0, ay); ay1 = Math.max(ay1, ay);
+        }
+        if (!Number.isFinite(ax0)) { ax0 = ax1 = storyCenter.x; ay0 = ay1 = storyCenter.y; }
+        const island = {
+            cx: (ax0 + ax1) / 2,
+            cy: (ay0 + ay1) / 2,
+            rx: Math.max(390, (ax1 - ax0) / 2 + 215),
+            ry: Math.max(325, (ay1 - ay0) / 2 + 215),
+        };
+
+        /* terrain height function: flat under every place/road, island coast and
+           sea outside, hills and inland basins on open land */
+        const flatSpan = 68;
+        const outerSpan = 400;
+        const amp = 18 + world.terrain.relief * 105;
+        const microAmp = 5 + world.terrain.relief * 12;
+        const basinDepth = 20 + world.terrain.water * 62;
+        const seabedDepth = 14 + world.terrain.water * 10;
         const seed = (hashStr(chatSeedText) ^ 0x9e3779b9) >>> 0;
         const zAt = (x, y) => {
+            // organic island silhouette: a noisy superellipse around the map places
+            const nfx = (x - island.cx) / island.rx;
+            const nfy = (y - island.cy) / island.ry;
+            const en = Math.pow(Math.pow(Math.abs(nfx), 2.6) + Math.pow(Math.abs(nfy), 2.6), 1 / 2.6);
+            const edge = (fbm(x / 560, y / 560, seed + 31, 2) - 0.5) * 0.30
+                + (fbm(x / 200, y / 200, seed + 41, 2) - 0.5) * 0.12;
+            const landness = 1 - (en + edge);
+            const coast = smoothstep(-0.10, 0.055, landness);
+
             let minD = Infinity;
             for (let i = 0; i < flatAnchors.length; i += 1) {
                 const f = flatAnchors[i];
@@ -625,19 +698,22 @@ export function createWorld3d(host) {
             const outer = smoothstep(flatSpan, flatSpan + outerSpan, minD);
             const n = fbm(x / 420, y / 420, seed, 3);
             const n2 = fbm(x / 780 + 17, y / 780 - 9, seed + 7, 2);
-            const hill = (n * 0.75 + n2 * 0.35) * amp * outer;
+            const hills = (n * 0.75 + n2 * 0.35) * amp;
+            const micro = (fbm(x / 128, y / 128, seed + 53, 2) - 0.34) * microAmp;
             let basin = 0;
             if (world.terrain.water > 0.02) {
                 const b = fbm(x / 640 + 4.3, y / 640 + 9.7, seed + 19, 2);
                 const th = 0.68 - world.terrain.water * 0.26;
                 basin = Math.max(0, (b - th) / (1 - th + 0.001)) * basinDepth * outer;
             }
-            return hill - basin;
+            const landZ = outer * (hills + micro * (0.35 + 0.65 * outer) - basin);
+            const seabed = WATER_Z - seabedDepth - fbm(x / 260, y / 260, seed + 61, 2) * seabedDepth * 0.45;
+            return seabed + (landZ - seabed) * coast;
         };
 
         return {
             spec, world, record: rawRecord ? rawRecord : {}, places, context, landmarks, territories, structure,
-            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed,
+            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, island,
             anchors: flatAnchors, nowId, nowPlace,
             empty: !rawRecord || (!rawRecord.world && !places.length),
         };
@@ -669,14 +745,419 @@ export function createWorld3d(host) {
         return `#${c.getHexString()}`;
     }
 
+    /* ---------- painted terrain ground & water textures (hybrid look) ---------- */
+
+    function paintGroundTexture(data) {
+        const world = data.world;
+        const pattern = world.terrain.pattern;
+        const terrainSpec = world.terrain;
+        const aspect = clampNum(data.halfH / data.halfW, 0.42, 2.4);
+        const longSide = 2048;
+        const cw = Math.max(512, aspect <= 1 ? longSide : Math.round(longSide / aspect));
+        const ch = Math.max(512, aspect <= 1 ? Math.round(longSide * aspect) : longSide);
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+
+        const worldX0 = data.cx - data.halfW;
+        const worldY0 = data.cy - data.halfH;
+        const sx = cw / (2 * data.halfW);
+        const sy = ch / (2 * data.halfH);
+        const X = x => (x - worldX0) * sx;
+        const Y = y => (y - worldY0) * sy;
+        const rnd = randFrom(hashStr(`ground|${world.name}|${pattern}|${terrainSpec.green}|${terrainSpec.rock}|${world.density}`) || 17);
+
+        // palette in sRGB; lift the darkest greys so a grey world still shows layers
+        const groundRaw = rgbOf(world.palette.ground);
+        const ground = liftRgb(groundRaw, clampNum((0.4 - lumaRgb(groundRaw)) * 1.25, 0, 0.42));
+        const roadRaw = rgbOf(world.materials.road);
+        const road = liftRgb(roadRaw, clampNum((0.46 - lumaRgb(roadRaw)) * 1.15, 0, 0.4));
+        const trim = rgbOf(world.materials.trim);
+        const accent = rgbOf(world.palette.accent);
+        const greenTone = pattern === 'snowy' ? [172, 188, 191]
+            : pattern === 'sandy' ? [154, 152, 100]
+                : pattern === 'alien' ? mixRgb(accent, [66, 92, 68], 0.4)
+                    : [88, 126, 76];
+        const green = mixRgb(ground, greenTone, clampNum(0.34 + terrainSpec.green * 0.48, 0.2, 0.86));
+        const greenDeep = liftRgb(green, -0.07);
+        const greenLight = liftRgb(green, 0.1);
+        const rock = mixRgb([128, 122, 112], ground, 0.34);
+        const dark = liftRgb(ground, -0.17);
+        const light = liftRgb(ground, 0.16);
+        const sand = mixRgb([203, 184, 148], ground, 0.18);
+        const snow = mixRgb([236, 241, 244], ground, 0.06);
+
+        let base = ground;
+        if (pattern === 'snowy') base = mixRgb(ground, snow, 0.58);
+        else if (pattern === 'sandy') base = mixRgb(ground, sand, 0.52);
+        else if (pattern === 'rocky') base = mixRgb(ground, rock, 0.3);
+        else if (pattern === 'alien') base = mixRgb(ground, accent, 0.12);
+        else if (pattern === 'urban' || pattern === 'industrial') base = mixRgb(ground, road, 0.2);
+        ctx.fillStyle = hexOfRgb(base);
+        ctx.fillRect(0, 0, cw, ch);
+
+        const blot = (x, y, rx, ry, color, alpha, rot = 0) => {
+            if (rx <= 0 || ry <= 0) return;
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(rot);
+            ctx.scale(rx, ry);
+            const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+            grad.addColorStop(0, cssRgba(color, alpha));
+            grad.addColorStop(0.62, cssRgba(color, alpha * 0.58));
+            grad.addColorStop(1, cssRgba(color, 0));
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(0, 0, 1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        };
+
+        /* soft tonal patches across the land */
+        for (let i = 0; i < 110; i += 1) {
+            const x = rnd() * cw;
+            const y = rnd() * ch;
+            const rx = (0.06 + rnd() * 0.2) * cw;
+            const ry = (0.05 + rnd() * 0.16) * ch;
+            let color = rnd() < 0.5 ? light : dark;
+            let alpha = 0.08 + rnd() * 0.11;
+            if (pattern === 'grassy' || pattern === 'farmland') {
+                color = rnd() < 0.6 ? (rnd() < 0.5 ? green : greenDeep) : (rnd() < 0.5 ? light : dark);
+                alpha = rnd() < 0.65 ? 0.12 + rnd() * 0.15 : 0.06 + rnd() * 0.07;
+            } else if (pattern === 'urban' || pattern === 'industrial') {
+                if (rnd() < 0.28) { color = rnd() < 0.55 ? green : greenLight; alpha = 0.07 + rnd() * 0.1; }
+                else { color = rnd() < 0.5 ? road : (rnd() < 0.5 ? light : dark); alpha = 0.06 + rnd() * 0.1; }
+            } else if (pattern === 'sandy') {
+                color = rnd() < 0.5 ? sand : liftRgb(sand, -0.08);
+                alpha = 0.13 + rnd() * 0.12;
+            } else if (pattern === 'snowy') {
+                color = rnd() < 0.55 ? snow : mixRgb(snow, ground, 0.5);
+                alpha = 0.12 + rnd() * 0.12;
+            } else if (pattern === 'rocky') {
+                color = rnd() < 0.5 ? rock : dark;
+                alpha = 0.1 + rnd() * 0.12;
+            } else if (pattern === 'alien') {
+                color = rnd() < 0.5 ? accent : light;
+                alpha = 0.07 + rnd() * 0.1;
+            }
+            blot(x, y, rx, ry, color, alpha, rnd() * Math.PI);
+        }
+
+        const drawGrid = (spacingWorld, streetAlpha, lineWorld) => {
+            const spacing = Math.max(22, spacingWorld * sx);
+            const diag = Math.hypot(cw, ch);
+            const cols = Math.ceil(diag / 2 / spacing) + 1;
+            const roadW = Math.max(4, lineWorld * sx);
+            ctx.save();
+            ctx.translate(cw / 2, ch / 2);
+            ctx.rotate((rnd() - 0.5) * 0.34);
+            // faint varied blocks
+            for (let gy = -cols; gy <= cols; gy += 1) {
+                for (let gx = -cols; gx <= cols; gx += 1) {
+                    const px = gx * spacing;
+                    const py = gy * spacing;
+                    if (Math.abs(px) > diag / 2 || Math.abs(py) > diag / 2) continue;
+                    const pick = rnd();
+                    const fill = pick < 0.3 ? road : pick < 0.6 ? light : pick < 0.82 ? dark : green;
+                    const a = pick < 0.82 ? 0.045 + rnd() * 0.06 : 0.08 + rnd() * 0.08;
+                    ctx.fillStyle = cssRgba(fill, a);
+                    ctx.fillRect(px, py, spacing, spacing);
+                }
+            }
+            ctx.lineCap = 'butt';
+            for (let k = -cols; k <= cols; k += 1) {
+                const pos = k * spacing;
+                ctx.strokeStyle = cssRgba(road, streetAlpha);
+                ctx.lineWidth = roadW;
+                ctx.beginPath(); ctx.moveTo(-diag, pos); ctx.lineTo(diag, pos); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(pos, -diag); ctx.lineTo(pos, diag); ctx.stroke();
+                ctx.strokeStyle = cssRgba(liftRgb(road, 0.22), 0.24);
+                ctx.lineWidth = Math.max(1, roadW * 0.16);
+                ctx.beginPath(); ctx.moveTo(-diag, pos - roadW * 0.5); ctx.lineTo(diag, pos - roadW * 0.5); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(pos - roadW * 0.5, -diag); ctx.lineTo(pos - roadW * 0.5, diag); ctx.stroke();
+            }
+            // pocket parks / green squares
+            const parkBlots = pattern === 'urban' ? 5 : 2;
+            for (let i = 0; i < parkBlots; i += 1) {
+                const x = (rnd() - 0.5) * cw * 0.95;
+                const y = (rnd() - 0.5) * ch * 0.95;
+                const r = Math.min(cw, ch) * (0.07 + rnd() * 0.1);
+                blot(x, y, r * 1.25, r, green, 0.2 + rnd() * 0.12, rnd());
+                blot(x, y, r * 0.7, r * 0.55, greenLight, 0.16, rnd());
+            }
+            ctx.restore();
+        };
+
+        if (pattern === 'urban' || pattern === 'industrial') {
+            drawGrid(pattern === 'industrial' ? 190 : 138, pattern === 'industrial' ? 0.44 : 0.52, pattern === 'industrial' ? 17 : 13);
+            if (pattern === 'industrial') {
+                // rail lines / yard strokes
+                ctx.save();
+                for (let i = 0; i < 6; i += 1) {
+                    const y = rnd() * ch;
+                    ctx.strokeStyle = cssRgba(dark, 0.2);
+                    ctx.lineWidth = Math.max(1.5, 3 * sy);
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(cw, y + (rnd() - 0.5) * 60); ctx.stroke();
+                    ctx.strokeStyle = cssRgba(liftRgb(road, 0.25), 0.16);
+                    ctx.lineWidth = 1;
+                    ctx.beginPath(); ctx.moveTo(0, y + 3); ctx.lineTo(cw, y + 3 + (rnd() - 0.5) * 60); ctx.stroke();
+                }
+                ctx.restore();
+            }
+        } else if (pattern === 'farmland') {
+            const cell = Math.max(46, Math.min(cw, ch) / 10);
+            ctx.save();
+            ctx.translate(cw / 2, ch / 2);
+            ctx.rotate((rnd() - 0.5) * 0.24);
+            const cols = Math.ceil(Math.hypot(cw, ch) / cell) + 2;
+            for (let gy = -cols; gy <= cols; gy += 1) {
+                for (let gx = -cols; gx <= cols; gx += 1) {
+                    const px = gx * cell;
+                    const py = gy * cell;
+                    if (Math.abs(px) > cw * 0.72 || Math.abs(py) > ch * 0.72) continue;
+                    const pick = rnd();
+                    const color = pick < 0.3 ? green : pick < 0.55 ? greenDeep : pick < 0.75 ? greenLight : pick < 0.88 ? [rnd() * 30 + 160, 150, 86] : sand;
+                    ctx.fillStyle = cssRgba(color, 0.1 + rnd() * 0.14);
+                    ctx.fillRect(px, py, cell * 0.94, cell * 0.94);
+                    ctx.strokeStyle = cssRgba(dark, 0.09);
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(px, py, cell * 0.94, cell * 0.94);
+                }
+            }
+            ctx.restore();
+            // rural lanes
+            ctx.strokeStyle = cssRgba(road, 0.22);
+            ctx.lineWidth = Math.max(2, 4 * sx);
+            for (let i = 0; i < 4; i += 1) {
+                ctx.beginPath();
+                let px = rnd() * cw;
+                let py = rnd() * ch;
+                ctx.moveTo(px, py);
+                for (let k = 0; k < 4; k += 1) {
+                    px += (rnd() - 0.5) * cw * 0.4;
+                    py += (rnd() - 0.5) * ch * 0.4;
+                    ctx.lineTo(px, py);
+                }
+                ctx.stroke();
+            }
+        } else if (pattern === 'grassy') {
+            for (let i = 0; i < 55; i += 1) {
+                const x = rnd() * cw;
+                const y = rnd() * ch;
+                const r = Math.min(cw, ch) * (0.025 + rnd() * 0.085);
+                blot(x, y, r * 1.3, r, rnd() < 0.5 ? greenDeep : greenLight, 0.14 + rnd() * 0.12, rnd());
+            }
+            // winding footpaths
+            ctx.strokeStyle = cssRgba(light, 0.2);
+            ctx.setLineDash([Math.max(3, 8 * sx), Math.max(3, 7 * sx)]);
+            ctx.lineWidth = Math.max(1.5, 3 * sx);
+            for (let i = 0; i < 4; i += 1) {
+                ctx.beginPath();
+                let px = rnd() * cw, py = rnd() * ch;
+                ctx.moveTo(px, py);
+                for (let k = 0; k < 5; k += 1) {
+                    px += (rnd() - 0.5) * cw * 0.36;
+                    py += (rnd() - 0.5) * ch * 0.36;
+                    ctx.quadraticCurveTo(px + (rnd() - 0.5) * 80, py + (rnd() - 0.5) * 80, px, py);
+                }
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+        } else if (pattern === 'sandy' || pattern === 'snowy' || pattern === 'rocky') {
+            const waveColor = pattern === 'snowy' ? mixRgb(ground, snow, 0.4) : pattern === 'sandy' ? liftRgb(sand, 0.12) : rock;
+            const stroke = pattern === 'rocky' ? dark : liftRgb(waveColor, 0.18);
+            for (let i = 0; i < 44; i += 1) {
+                const y = rnd() * ch;
+                const x = rnd() * cw;
+                const len = (0.08 + rnd() * 0.26) * cw;
+                ctx.strokeStyle = cssRgba(stroke, 0.1 + rnd() * 0.12);
+                ctx.lineWidth = Math.max(1, (pattern === 'rocky' ? 2.5 : 1.6) * sx + rnd());
+                ctx.beginPath();
+                const steps = pattern === 'rocky' ? 4 : 12;
+                for (let k = 0; k <= steps; k += 1) {
+                    const px = x + (k / steps) * len;
+                    const py = y + Math.sin(k * 0.8 + i) * (2 + rnd() * 5) + (pattern === 'rocky' ? (k % 2 ? 6 : -4) : 0);
+                    if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.stroke();
+            }
+        } else if (pattern === 'alien') {
+            for (let i = 0; i < 26; i += 1) {
+                const x = rnd() * cw;
+                const y = rnd() * ch;
+                const r = Math.min(cw, ch) * (0.03 + rnd() * 0.08);
+                ctx.strokeStyle = cssRgba(mixRgb(accent, base, 0.35), 0.2);
+                ctx.lineWidth = Math.max(1, 2.5 * sx);
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.stroke();
+                blot(x, y, r * 1.6, r * 1.6, accent, 0.08, rnd());
+            }
+        }
+
+        /* pavement / lawn aprons around every listed building so pads blend into the ground */
+        const apron = liftRgb(road, 0.12);
+        for (const p of data.places || []) {
+            if (!Number.isFinite(p.x)) continue;
+            const rx = Math.max(26, (p.halfW || 26) * sx * 2.1);
+            const ry = Math.max(26, (p.halfD || 26) * sy * 2.1);
+            const pk = p.style && (p.style.kind === 'park' || p.style.kind === 'garden');
+            blot(X(p.x), Y(p.y), rx, ry, pk ? greenLight : apron, pk ? 0.24 : 0.22, 0);
+        }
+        for (const c of data.context || []) {
+            if (!Number.isFinite(c.x)) continue;
+            const rx = Math.max(22, c.halfW * sx * 2.1);
+            const ry = Math.max(22, c.halfD * sy * 2.1);
+            const pk = c.kind === 'park' || c.kind === 'garden';
+            blot(X(c.x), Y(c.y), rx, ry, pk ? greenLight : apron, pk ? 0.22 : 0.18, 0);
+        }
+
+        /* topographic contour strokes on the hills */
+        const nx = 72;
+        const ny = 56;
+        const field = new Float32Array((nx + 1) * (ny + 1));
+        for (let j = 0; j <= ny; j += 1) {
+            const wy = worldY0 + (j / ny) * data.halfH * 2;
+            for (let i = 0; i <= nx; i += 1) {
+                const wx = worldX0 + (i / nx) * data.halfW * 2;
+                field[j * (nx + 1) + i] = data.zAt(wx, wy);
+            }
+        }
+        const levels = [6, 16, 28, 44, 64, 88].filter(level => level < Math.max(24, data.amp * 1.04));
+        ctx.lineWidth = Math.max(1, Math.min(2, cw / 1100));
+        for (const level of levels) {
+            ctx.strokeStyle = cssRgba(dark, 0.16);
+            ctx.beginPath();
+            for (let j = 0; j < ny; j += 1) {
+                for (let i = 0; i < nx; i += 1) {
+                    const idx = j * (nx + 1) + i;
+                    const a = field[idx];
+                    const b = field[idx + 1];
+                    const c2 = field[idx + nx + 2];
+                    const d2 = field[idx + nx + 1];
+                    if ((a < level) === (b < level) && (b < level) === (c2 < level) && (c2 < level) === (d2 < level)) continue;
+                    const pts = [];
+                    const t = (v1, v2) => (level - v1) / ((v2 - v1) || 0.0001);
+                    if ((a < level) !== (b < level)) pts.push([(i + t(a, b)) / nx * cw, j / ny * ch]);
+                    if ((b < level) !== (c2 < level)) pts.push([(i + 1) / nx * cw, (j + t(b, c2)) / ny * ch]);
+                    if ((c2 < level) !== (d2 < level)) pts.push([(i + t(d2, c2)) / nx * cw, (j + 1) / ny * ch]);
+                    if ((d2 < level) !== (a < level)) pts.push([(i + t(d2, a)) / nx * cw, (j + 1) / ny * ch]);
+                    if (pts.length >= 2) {
+                        ctx.moveTo(pts[0][0], pts[0][1]);
+                        ctx.lineTo(pts[1][0], pts[1][1]);
+                        if (pts.length === 4) {
+                            ctx.moveTo(pts[2][0], pts[2][1]);
+                            ctx.lineTo(pts[3][0], pts[3][1]);
+                        }
+                    }
+                }
+            }
+            ctx.stroke();
+        }
+
+        /* paper grain + faint fibers for the hybrid illustrated feel */
+        const tile = document.createElement('canvas');
+        tile.width = 192;
+        tile.height = 192;
+        const tctx = tile.getContext('2d');
+        if (tctx) {
+            const img = tctx.createImageData(192, 192);
+            const nr = randFrom(hashStr(`grain|${world.name}|${pattern}`) || 23);
+            for (let i = 0; i < img.data.length; i += 4) {
+                const v = 128 + (nr() * 2 - 1) * 110;
+                img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
+            }
+            tctx.putImageData(img, 0, 0);
+            ctx.save();
+            ctx.globalAlpha = 0.055;
+            ctx.globalCompositeOperation = 'overlay';
+            ctx.fillStyle = ctx.createPattern(tile, 'repeat');
+            ctx.fillRect(0, 0, cw, ch);
+            ctx.restore();
+        }
+        for (let i = 0; i < 130; i += 1) {
+            const x = rnd() * cw;
+            const y = rnd() * ch;
+            const len = 10 + rnd() * 46;
+            const ang = rnd() < 0.5 ? (rnd() - 0.5) * 0.35 : Math.PI / 2 + (rnd() - 0.5) * 0.35;
+            ctx.strokeStyle = cssRgba(rnd() < 0.5 ? light : dark, 0.035 + rnd() * 0.035);
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+            ctx.stroke();
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.flipY = false;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.anisotropy = Math.min(8, renderer?.capabilities?.getMaxAnisotropy?.() || 4);
+        tex.needsUpdate = true;
+        void trim;
+        return tex;
+    }
+
+    function paintWaterTexture(data) {
+        const world = data.world;
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        const waterRaw = rgbOf(world.palette.water);
+        const water = liftRgb(waterRaw, clampNum((0.45 - lumaRgb(waterRaw)) * 1.1, 0, 0.42));
+        ctx.fillStyle = hexOfRgb(water);
+        ctx.fillRect(0, 0, size, size);
+        const rnd = randFrom(hashStr(`water|${world.name}|${world.terrain.water}`) || 29);
+        for (let i = 0; i < 64; i += 1) {
+            const y = rnd() * size;
+            const x = rnd() * size;
+            const len = 14 + rnd() * 38;
+            const amp = 0.8 + rnd() * 2.2;
+            const color = rnd() < 0.5 ? liftRgb(water, 0.16) : liftRgb(water, -0.1);
+            ctx.strokeStyle = cssRgba(color, 0.13 + rnd() * 0.15);
+            ctx.lineWidth = 0.8 + rnd() * 1.4;
+            for (const offset of [-size, 0, size]) {
+                ctx.beginPath();
+                for (let k = 0; k <= 8; k += 1) {
+                    const px = x + offset + (k / 8) * len;
+                    const py = y + Math.sin((k / 8) * Math.PI * 2 + i) * amp;
+                    if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.stroke();
+            }
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(42, 42);
+        tex.anisotropy = Math.min(4, renderer?.capabilities?.getMaxAnisotropy?.() || 2);
+        tex.needsUpdate = true;
+        return tex;
+    }
+
     function buildSceneData(data) {
         const { world } = data;
+        const pattern = world.terrain.pattern;
+        const roadBase = liftHexSrgb(world.materials.road, lumaHex(world.materials.road) < 0.36 ? 0.16 : 0.05);
+        const lawnHex = mixHexSrgb(
+            world.palette.ground,
+            world.terrain.pattern === 'snowy' ? '#dfe7e8' : world.terrain.pattern === 'sandy' ? '#a1a26d' : '#5f8a54',
+            clampNum(0.34 + world.terrain.green * 0.48, 0.2, 0.86),
+        );
         const mats = {
             wall: makeMaterial(world.materials.wall),
             roof: makeMaterial(world.materials.roof, { rough: 0.78 }),
-            ground: makeMaterial(shadeMat(world.palette.ground, 0.62), { rough: 0.98 }),
-            pad: makeMaterial(shadeMat(world.materials.road, 0.92), { rough: 0.96 }),
-            road: makeMaterial(world.materials.road, { rough: 0.94, flat: false }),
+            ground: makeMaterial(liftHexSrgb(world.palette.ground, 0.04), { rough: 0.98 }),
+            pad: makeMaterial(liftHexSrgb(roadBase, 0.1), { rough: 0.95 }),
+            road: makeMaterial(liftHexSrgb(roadBase, 0.12), { rough: 0.92, flat: false }),
+            park: makeMaterial(lawnHex, { rough: 0.96 }),
             trunk: makeMaterial(shadeMat(world.materials.roof, 0.55), { rough: 0.95 }),
             accent: makeMaterial(world.palette.accent, { rough: 0.6, metal: 0.15 }),
             glass: makeMaterial(world.materials.glass, { rough: 0.25, metal: 0.35, emissive: '#ffd27a', emissiveIntensity: 0.05 }),
@@ -831,88 +1312,56 @@ export function createWorld3d(host) {
             }
         };
 
-        /* terrain */
-        const segX = clampNum(Math.round(data.halfW / 15), 48, 128);
-        const segY = clampNum(Math.round(data.halfH / 15), 44, 128);
+        /* terrain: organic island heightfield under a painted ground map */
+        const segX = clampNum(Math.round(data.halfW / 12), 56, 150);
+        const segY = clampNum(Math.round(data.halfH / 12), 52, 150);
         const terrainGeo = new THREE.PlaneGeometry(data.halfW * 2, data.halfH * 2, segX, segY);
         const pos = terrainGeo.attributes.position;
         const colors = new Float32Array(pos.count * 3);
-        const cBase = new THREE.Color(world.palette.ground);
-        const cGreen = new THREE.Color(world.terrain.pattern === 'snowy' ? '#b9c6c4' : world.terrain.pattern === 'sandy' ? '#8c9a63' : '#5a8a4e');
-        const cRock = new THREE.Color(world.terrain.pattern === 'rocky' ? '#8a7f70' : '#847e75');
-        const cRoad = new THREE.Color(world.materials.road);
-        const cSnow = new THREE.Color('#eef2f5');
-        const cSand = new THREE.Color('#d8c291');
-        const cWet = new THREE.Color(world.terrain.pattern === 'alien' ? world.palette.accent : '#6e6654');
-        const cAlien = new THREE.Color(world.palette.accent);
-        const pattern = world.terrain.pattern;
-        const tmp = new THREE.Color();
-        const flatAnchorsArr = data.anchors;
-        const waterOn = world.terrain.water > 0.02;
         for (let i = 0; i < pos.count; i += 1) {
-            const lx = pos.getX(i);
-            const ly = pos.getY(i);
-            const wx = data.cx + lx;
-            const wy = data.cy + ly;
+            const wx = data.cx + pos.getX(i);
+            const wy = data.cy + pos.getY(i);
             const z = data.zAt(wx, wy);
             pos.setZ(i, z);
-            // distance to the nearest anchor again for the ground colour
-            let minD = Infinity;
-            for (let k = 0; k < flatAnchorsArr.length; k += 1) {
-                const f = flatAnchorsArr[k];
-                const d = Math.hypot(wx - f[0], wy - f[1]);
-                if (d < minD) minD = d;
+            let shade;
+            if (z < WATER_Z) {
+                shade = 0.64;
+            } else {
+                const h = clampNum((z - WATER_Z) / Math.max(24, data.amp), 0, 1);
+                const n = fbm(wx / 88, wy / 88, data.seed + 71, 2);
+                const wet = 1 - smoothstep(WATER_Z, WATER_Z + 4.5, z);
+                shade = 1.0 + (n - 0.5) * 0.09 + smoothstep(0, 0.75, h) * 0.08 - wet * 0.2;
             }
-            const outer = smoothstep(90, 480, minD);
-            tmp.copy(cBase);
-            if (pattern === 'grassy' || pattern === 'farmland') tmp.lerp(cGreen, 0.62 * world.terrain.green + 0.08);
-            if (pattern === 'urban' || pattern === 'industrial') tmp.lerp(cRoad, 0.32 + 0.28 * world.density);
-            if (pattern === 'sandy') tmp.lerp(cSand, 0.62);
-            if (pattern === 'snowy') tmp.lerp(cSnow, 0.74);
-            if (pattern === 'rocky') tmp.lerp(cRock, 0.55);
-            if (pattern === 'alien') tmp.lerp(cAlien, 0.26);
-            if (pattern === 'grassy' || pattern === 'farmland') tmp.lerp(cRock, smoothstep(data.amp * 0.5, data.amp * 1.05, z) * (0.35 + world.terrain.rock * 0.5));
-            else tmp.lerp(cRock, smoothstep(data.amp * 0.55, data.amp * 1.1, z) * world.terrain.rock);
-            tmp.lerp(cWet, clampNum(-z / 45, 0, 0.72));
-            tmp.lerp(cSnow, Math.max(0, smoothstep(data.amp * 0.72, data.amp * 1.05, z)) * (pattern === 'snowy' ? 0.5 : 0.18) * world.terrain.relief);
-            tmp.lerp(cRoad, (1 - outer) * (pattern === 'urban' || pattern === 'industrial' ? 0.8 : 0.42));
-            colors[i * 3] = tmp.r;
-            colors[i * 3 + 1] = tmp.g;
-            colors[i * 3 + 2] = tmp.b;
+            colors[i * 3] = shade;
+            colors[i * 3 + 1] = shade;
+            colors[i * 3 + 2] = shade;
         }
         terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         terrainGeo.computeVertexNormals();
-        const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: false });
+        const groundTex = paintGroundTexture(data);
+        const terrainMat = groundTex
+            ? new THREE.MeshStandardMaterial({ map: groundTex, vertexColors: true, roughness: 0.95, metalness: 0 })
+            : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
         const terrain = new THREE.Mesh(terrainGeo, terrainMat);
         terrain.receiveShadow = true;
         terrain.position.set(data.cx, data.cy, 0);
         root.add(terrain);
 
-        /* water */
-        let water = null;
-        if (waterOn) {
-            const waterGeo = new THREE.PlaneGeometry(data.halfW * 2, data.halfH * 2);
-            const waterMat = new THREE.MeshStandardMaterial({
-                color: new THREE.Color(world.palette.water),
-                roughness: 0.16,
-                metalness: 0.25,
-                transparent: true,
-                opacity: 0.86,
-            });
-            water = new THREE.Mesh(waterGeo, waterMat);
-            water.position.set(data.cx, data.cy, WATER_Z);
-            water.receiveShadow = true;
-            root.add(water);
-        }
-
-        /* cut plinth */
-        const plinthTop = -(data.basinDepth + 14);
-        const plinthH = 86;
-        const plinthGeo = new THREE.BoxGeometry(data.halfW * 2, data.halfH * 2, plinthH);
-        const plinth = new THREE.Mesh(plinthGeo, mats.ground);
-        plinth.position.set(data.cx, data.cy, plinthTop - plinthH / 2);
-        plinth.receiveShadow = true;
-        root.add(plinth);
+        /* the painted sea around the island */
+        const waterTex = paintWaterTexture(data);
+        const waterGeo = new THREE.PlaneGeometry(24000, 24000);
+        const waterMat = new THREE.MeshStandardMaterial({
+            color: waterTex ? 0xffffff : new THREE.Color(liftHexSrgb(world.palette.water, lumaHex(world.palette.water) < 0.45 ? 0.24 : 0)),
+            map: waterTex || null,
+            roughness: 0.22,
+            metalness: 0.2,
+        });
+        const water = new THREE.Mesh(waterGeo, waterMat);
+        water.position.set(data.cx, data.cy, WATER_Z);
+        // the open sea does not take the land's shadow map (clamped map edges
+        // would paint a rectangular band across the water)
+        water.receiveShadow = false;
+        root.add(water);
 
         /* windows gather here: one instanced mesh for every building */
         const windowMatrices = [];
@@ -1019,7 +1468,8 @@ export function createWorld3d(host) {
                     }
                 }
             } else if (p.style.kind === 'park' || p.style.kind === 'garden' || p.style.plaza || p.style.kind === 'outdoor') {
-                const pad = new THREE.Mesh(geos.flatSlab, mats.pad);
+                const greenPad = p.style.kind === 'park' || p.style.kind === 'garden';
+                const pad = new THREE.Mesh(geos.flatSlab, greenPad ? mats.park : mats.pad);
                 pad.position.set(p.x, p.y, GROUND_Z - 0.6);
                 pad.scale.set(p.halfW * 2 + 18, p.halfD * 2 + 18, 1.4);
                 pad.receiveShadow = true;
@@ -1046,7 +1496,8 @@ export function createWorld3d(host) {
         for (const c of data.context) {
             const wall = shadeMat(c.wall, c.tone);
             const roofColor = shadeMat(c.roofColor, c.tone);
-            const pad = new THREE.Mesh(geos.flatSlab, mats.pad);
+            const greenPad = c.kind === 'park' || c.kind === 'garden';
+            const pad = new THREE.Mesh(geos.flatSlab, greenPad ? mats.park : mats.pad);
             pad.position.set(c.x, c.y, GROUND_Z - 0.65);
             pad.scale.set(c.halfW * 2 + 18, c.halfD * 2 + 18, 1.6);
             pad.receiveShadow = true;
@@ -1067,7 +1518,16 @@ export function createWorld3d(host) {
         for (const l of data.landmarks) {
             const color = l.color || world.palette.accent;
             const lm = new THREE.Group();
-            lm.position.set(l.x, l.y, 0);
+            const groundZ = data.zAt(l.x, l.y);
+            lm.position.set(l.x, l.y, Math.max(WATER_Z + 0.2, groundZ));
+            if (groundZ < WATER_Z - 1) {
+                // a far landmark standing out in the water gets a small rocky islet
+                const islet = new THREE.Mesh(geos.box, mats.ground);
+                islet.position.set(l.x, l.y, WATER_Z - 4);
+                islet.scale.set(48, 48, 9);
+                islet.receiveShadow = true;
+                root.add(islet);
+            }
             const h = clampNum(l.height, 1, 18) * 26;
             const mat = makeMaterial(color, { rough: 0.72, metal: 0.08 });
             root.add(lm);
@@ -1168,7 +1628,7 @@ export function createWorld3d(host) {
         }
 
         /* trees: instanced trunks and canopies (spot gathering happened while places were built) */
-        const scatter = clampNum(Math.round(world.terrain.green * 160 + world.density * 30), 0, 210);
+        const scatter = clampNum(Math.round(world.terrain.green * 190 + world.density * 36 + 10), 0, 240);
         for (let i = 0; i < scatter * 3 && treeSpots.length < scatter; i += 1) {
             const x = data.cx + (seedRnd() * 2 - 1) * (data.halfW - 40);
             const y = data.cy + (seedRnd() * 2 - 1) * (data.halfH - 40);
@@ -1247,40 +1707,62 @@ export function createWorld3d(host) {
         void root;
         const sunDir = DIR_VEC[world.atmosphere.sun] || DIR_VEC.se;
         const timeConf = {
-            dawn: { sun: '#ffd2a6', sunI: 1.45, hemiSky: '#dbe6f2', hemiGround: '#7a6b60', hemiI: 0.82, ambI: 0.3, glow: 0.5, skyMul: 0.92 },
-            day: { sun: '#fff3de', sunI: 2.0, hemiSky: '#dfeeff', hemiGround: '#8a8272', hemiI: 1.05, ambI: 0.32, glow: 0.03, skyMul: 1.0 },
-            dusk: { sun: '#ffae74', sunI: 1.5, hemiSky: '#f2c7a8', hemiGround: '#6c5a52', hemiI: 0.76, ambI: 0.28, glow: 0.9, skyMul: 0.84 },
-            night: { sun: '#9fb6e0', sunI: 0.72, hemiSky: '#6e80ad', hemiGround: '#333a4d', hemiI: 0.48, ambI: 0.22, glow: 1.35, skyMul: 0.42 },
+            dawn: { sun: '#ffd2a6', sunI: 1.45, hemiSky: '#dbe6f2', hemiGround: '#7a6b60', hemiI: 0.82, ambI: 0.3, glow: 0.5, skyMul: 0.92, fillI: 0.24 },
+            day: { sun: '#fff3de', sunI: 2.0, hemiSky: '#dfeeff', hemiGround: '#8a8272', hemiI: 1.05, ambI: 0.32, glow: 0.03, skyMul: 1.0, fillI: 0.3 },
+            dusk: { sun: '#ffae74', sunI: 1.5, hemiSky: '#f2c7a8', hemiGround: '#6c5a52', hemiI: 0.76, ambI: 0.28, glow: 0.9, skyMul: 0.84, fillI: 0.26 },
+            night: { sun: '#9fb6e0', sunI: 0.72, hemiSky: '#6e80ad', hemiGround: '#333a4d', hemiI: 0.48, ambI: 0.22, glow: 1.35, skyMul: 0.42, fillI: 0.16 },
         }[time] || {};
+        const weatherMul = weather === 'storm' ? { sun: 0.74, hemi: 0.84, fill: 0.92 }
+            : weather === 'overcast' ? { sun: 0.9, hemi: 0.98, fill: 1.05 }
+                : weather === 'rain' ? { sun: 0.86, hemi: 0.93, fill: 1.0 }
+                    : weather === 'snow' ? { sun: 0.92, hemi: 0.98, fill: 1.0 }
+                        : weather === 'fog' ? { sun: 0.82, hemi: 0.92, fill: 1.05 }
+                            : { sun: 1, hemi: 1, fill: 1 };
+        // a dark palette must not turn into a flat grey lump: lift the lights
+        // and exposure when ground, walls and roads are all low-value
+        const avgLum = (lumaHex(world.palette.ground) + lumaHex(world.materials.wall) + lumaHex(world.materials.road)) / 3;
+        const darkness = clampNum((0.48 - avgLum) / 0.36, 0, 1);
+        const paletteLift = 1 + darkness * 0.5;
         const glow = clampNum(timeConf.glow + (weather === 'storm' || weather === 'overcast' || weather === 'rain' ? 0.25 : weather === 'fog' ? 0.15 : 0), 0, 1.6);
         glassMat.emissiveIntensity = glow;
-        lights.ambient.intensity = timeConf.ambI;
-        lights.hemi.intensity = timeConf.hemiI * (weather === 'storm' ? 0.72 : weather === 'overcast' ? 0.82 : 1);
+        lights.ambient.intensity = (timeConf.ambI + (weather === 'overcast' || weather === 'storm' || weather === 'rain' ? 0.06 : 0)) * paletteLift;
+        lights.hemi.intensity = timeConf.hemiI * weatherMul.hemi * paletteLift;
         lights.hemi.color.set(timeConf.hemiSky);
         lights.hemi.groundColor.set(timeConf.hemiGround);
-        lights.sun.intensity = timeConf.sunI * (weather === 'storm' ? 0.6 : weather === 'overcast' ? 0.7 : weather === 'rain' ? 0.75 : 1);
+        lights.sun.intensity = timeConf.sunI * weatherMul.sun * paletteLift;
         lights.sun.color.set(timeConf.sun);
+        if (lights.fill) {
+            lights.fill.intensity = timeConf.fillI * weatherMul.fill * paletteLift;
+            lights.fill.color.set(weather === 'clear' || weather === 'wind' ? '#c7d6ea' : '#d7dee8');
+        }
+        if (renderer) renderer.toneMappingExposure = 1.14 + darkness * 0.16;
         const L = Math.max(data.halfW, data.halfH) * 0.85;
         // the scene root mirrors Z, so world +Z_map is Three -Z here
         lights.sun.position.set(data.cx + sunDir[0] * L, data.cy + sunDir[1] * L, -Math.max(220, data.amp * 9 + 160));
         lights.sun.target.position.set(data.cx, data.cy, 0);
         lights.sun.target.updateMatrixWorld();
+        if (lights.fill) {
+            lights.fill.position.set(data.cx - sunDir[0] * L * 0.8, data.cy - sunDir[1] * L * 0.8, -Math.max(190, data.amp * 5 + 135));
+            lights.fill.target.position.set(data.cx, data.cy, 0);
+            lights.fill.target.updateMatrixWorld();
+        }
 
-        // shadow camera covers the whole plinth
+        // shadow camera covers the whole terrain rectangle (including its corners)
         const sc = lights.sun.shadow.camera;
         const r = Math.max(data.halfW, data.halfH) * 1.05;
-        sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
+        const rShadow = Math.min(r * 1.5, Math.hypot(data.halfW, data.halfH) * 0.92);
+        sc.left = -rShadow; sc.right = rShadow; sc.top = rShadow; sc.bottom = -rShadow;
         sc.near = 1; sc.far = L * 2 + 900;
         sc.updateProjectionMatrix();
         lights.sun.shadow.bias = -0.0006;
         lights.sun.shadow.normalBias = 0.6;
         lights.sun.shadow.needsUpdate = true;
 
-        // fog + interest colour
-        const fogColor = new THREE.Color(world.palette.fog);
-        if (time === 'night') fogColor.multiplyScalar(0.35);
-        else if (time === 'dusk') fogColor.multiplyScalar(0.78);
-        else if (time === 'dawn') fogColor.multiplyScalar(0.9);
+        // fog + atmospheric wash
+        const fogTint = time === 'night' ? 0.42 : time === 'dusk' ? 0.82 : time === 'dawn' ? 0.93 : 1;
+        const fogRgbRaw = rgbOf(world.palette.fog);
+        const fogRgb = fogTint === 1 ? fogRgbRaw : liftRgb(fogRgbRaw, -(1 - fogTint) * 0.7);
+        const fogColor = new THREE.Color(hexOfRgb(fogRgb));
         const fogAmt = clampNum(world.atmosphere.fog + (weather === 'fog' ? 0.35 : weather === 'rain' || weather === 'snow' || weather === 'storm' ? 0.12 : 0), 0, 1);
         // the orthographic camera sits CAM_D back along its view axis, so fog
         // distances are measured from there - centre the Fog range on CAM_D
@@ -1288,23 +1770,30 @@ export function createWorld3d(host) {
         scene.fog = new THREE.Fog(
             fogColor,
             CAM_D - r * 0.05,
-            CAM_D + r * (1.0 + fogAmt * 1.2),
+            CAM_D + r * (1.15 + fogAmt * 1.25),
         );
         scene.background = null;
 
-        // CSS sky behind the transparent canvas
-        const sky = new THREE.Color(world.palette.sky);
-        const hsl = { h: 0, s: 0, l: 0 };
-        sky.getHSL(hsl);
-        sky.setHSL(hsl.h, clampNum(hsl.s * 1.05, 0, 1), clampNum(hsl.l * timeConf.skyMul, 0.05, 0.92));
-        const fogCss = `#${fogColor.getHexString()}`;
-        const topCss = `#${sky.getHexString()}`;
-        const deep = sky.clone();
-        deep.setHSL(hsl.h, clampNum(hsl.s * 1.15, 0, 1), clampNum(hsl.l * timeConf.skyMul * 0.62, 0.03, 0.9));
+        // CSS sky behind the transparent canvas: horizon glow + layered gradient
+        const skyRaw = rgbOf(world.palette.sky);
+        const skyLifted = liftRgb(skyRaw, clampNum((0.46 - lumaRgb(skyRaw)) * 0.9, 0, 0.3));
+        const skyMul = timeConf.skyMul ?? 1;
+        const skyTop = skyMul < 1 ? liftRgb(skyLifted, -(1 - skyMul) * 0.6) : skyLifted;
+        const horizonRgb = mixRgb(skyTop, liftRgb(fogRgb, 0.14), 0.6);
+        const deepRgb = liftRgb(skyTop, -0.12);
+        const sunRgb = rgbOf(timeConf.sun);
+        const clearSky = weather === 'clear' || weather === 'wind';
+        const glowAlpha = time === 'night' ? 0.16 : clearSky ? 0.42 : weather === 'overcast' ? 0.12 : weather === 'storm' ? 0.06 : 0.24;
+        const gdx = sunDir[0] || 0;
+        const gdy = sunDir[1] || 0;
         if (rootEl) {
-            rootEl.style.setProperty('--w3d-sky-top', topCss);
-            rootEl.style.setProperty('--w3d-sky-deep', `#${deep.getHexString()}`);
-            rootEl.style.setProperty('--w3d-fog', fogCss);
+            rootEl.style.setProperty('--w3d-sky-top', hexOfRgb(skyTop));
+            rootEl.style.setProperty('--w3d-sky-horizon', hexOfRgb(horizonRgb));
+            rootEl.style.setProperty('--w3d-sky-deep', hexOfRgb(deepRgb));
+            rootEl.style.setProperty('--w3d-fog', hexOfRgb(fogRgb));
+            rootEl.style.setProperty('--w3d-glow', cssRgba(sunRgb, glowAlpha));
+            rootEl.style.setProperty('--w3d-sun-x', `${Math.round(50 + gdx * 27)}%`);
+            rootEl.style.setProperty('--w3d-sun-y', `${Math.round(23 + gdy * 15)}%`);
             rootEl.style.setProperty('--w3d-accent', world.palette.accent);
             rootEl.dataset.w3dTime = time;
             rootEl.dataset.w3dWeather = weather;
@@ -1367,7 +1856,12 @@ export function createWorld3d(host) {
             for (const m of list) if (m) mats.add(m);
         });
         for (const g of geos) g.dispose?.();
-        for (const m of mats) m.dispose?.();
+        for (const m of mats) {
+            for (const key of ['map', 'bumpMap', 'roughnessMap', 'emissiveMap']) {
+                if (m[key] && typeof m[key].dispose === 'function') m[key].dispose();
+            }
+            m.dispose?.();
+        }
         scene = null;
     }
 
@@ -1414,8 +1908,9 @@ export function createWorld3d(host) {
         const sun = new THREE.DirectionalLight(0xfff3de, 1.5);
         sun.castShadow = true;
         sun.shadow.mapSize.set(2048, 2048);
-        scene.add(ambient, hemi, sun, sun.target);
-        const lights = { ambient, hemi, sun };
+        const fill = new THREE.DirectionalLight(0xc7d6ea, 0.25);
+        scene.add(ambient, hemi, sun, sun.target, fill, fill.target);
+        const lights = { ambient, hemi, sun, fill };
         const fx = { rain: null, snow: null, water: built.water };
         // map coordinates are Z-up / Y-down (left-handed for Three): the scene
         // root mirrors local Z (z_three = -z_map) so the Three camera can look
@@ -1542,8 +2037,8 @@ export function createWorld3d(host) {
         camera.updateProjectionMatrix();
         // view basis: right=(ca,-sa,0), up=(-sy*sa,-sy*ca,vz), back=(-vz*sa,-vz*ca,-sy).
         // The camera sits D back along its own +Z axis from the focus point so
-        // every world point (ground, plinth below, towers above) is in front
-        // of it with a normal near/far range - a negative near would invert the
+        // every world point (sea below, land and towers above) is in front of
+        // it with a normal near/far range - a negative near would invert the
         // depth test and let the ground cover everything above it.
         const D = CAM_D;
         camera.near = 1;

@@ -664,7 +664,9 @@
 .mzc-w3d {
     position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none;
     user-select: none; -webkit-user-select: none;
-    background: radial-gradient(ellipse 130% 95% at 50% 36%, var(--w3d-sky-top, #a9bccd) 0%, var(--w3d-sky-deep, #6f89a3) 58%, var(--w3d-fog, #c6d1d8) 135%);
+    background:
+        radial-gradient(ellipse 46% 32% at var(--w3d-sun-x, 64%) var(--w3d-sun-y, 22%), var(--w3d-glow, rgba(255, 255, 255, .2)) 0%, transparent 72%),
+        radial-gradient(ellipse 145% 108% at 50% 34%, var(--w3d-sky-top, #a9bccd) 0%, var(--w3d-sky-horizon, #c4d2dd) 54%, var(--w3d-fog, #c6d1d8) 100%);
 }
 .mzc-w3d-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .mzc-w3d-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 42%, transparent 48%, rgba(6, 10, 18, .34) 100%); }

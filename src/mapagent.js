@@ -207,7 +207,15 @@ async function askAgent(mode) {
             return null;
         }
         const knownIds = new Set(snapshot.knownIds?.length ? snapshot.knownIds : snapshot.places.map(p => p.id));
-        const merged = mergeWorldSpec(world, delta, { mode, knownIds, placeAlias: snapshot.placeOf || null });
+        const storedPlaces = world && world.places && typeof world.places === 'object' ? world.places : {};
+        const newPlaceIds = new Set([...knownIds].filter(id => !storedPlaces[id]));
+        const merged = mergeWorldSpec(world, delta, {
+            mode,
+            knownIds,
+            placeAlias: snapshot.placeOf || null,
+            newPlaceIds: mode === 'turn' ? newPlaceIds : null,
+            nowPlaceId: snapshot.now?.placeId || '',
+        });
         const saved = saveWorldRecord(merged);
         lastTurnSig = snapshot.signature;
         if (traveled && !merged.context[traveled.id]) pendingTravel = null;
