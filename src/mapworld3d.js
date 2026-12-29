@@ -1142,9 +1142,161 @@ export function createWorld3d(host) {
         return tex;
     }
 
+    function paintFacadeTexture(style) {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.fillStyle = '#f5f5f3';
+        ctx.fillRect(0, 0, size, size);
+        const rnd = randFrom(hashStr(`facade|${style}`) || 31);
+        const line = (alpha) => `rgba(20, 18, 16, ${alpha})`;
+        const hi = (alpha) => `rgba(255, 255, 255, ${alpha})`;
+
+        const horizontal = (gap, alpha, width = 1.4) => {
+            ctx.strokeStyle = line(alpha);
+            ctx.lineWidth = width;
+            for (let y = gap; y < size; y += gap) {
+                ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(size, y + 0.5); ctx.stroke();
+            }
+        };
+        // subtle mottling shared by every style
+        for (let i = 0; i < 160; i += 1) {
+            const x = rnd() * size, y = rnd() * size, r = 3 + rnd() * 10;
+            ctx.fillStyle = rnd() < 0.5 ? line(0.03) : hi(0.05);
+            ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        }
+
+        if (style === 'brick' || style === 'mixed') {
+            const rows = 10;
+            const rowH = size / rows;
+            horizontal(rowH, 0.28, 2);
+            for (let r = 0; r < rows; r += 1) {
+                const off = (r % 2) * 16 + (style === 'mixed' ? rnd() * 8 : 0);
+                ctx.strokeStyle = line(0.16);
+                ctx.lineWidth = 1.2;
+                for (let x = off; x < size + 32; x += 32) {
+                    ctx.beginPath();
+                    ctx.moveTo(x + 0.5, r * rowH + 1);
+                    ctx.lineTo(x + 0.5, (r + 1) * rowH - 1);
+                    ctx.stroke();
+                }
+            }
+            if (style === 'mixed') {
+                ctx.fillStyle = hi(0.08);
+                for (let i = 0; i < 6; i += 1) ctx.fillRect(rnd() * size, rnd() * size, 30 + rnd() * 50, 14 + rnd() * 20);
+            }
+        } else if (style === 'stone') {
+            const rows = 4;
+            const rowH = size / rows;
+            horizontal(rowH, 0.3, 2.6);
+            for (let r = 0; r < rows; r += 1) {
+                ctx.strokeStyle = line(0.2);
+                ctx.lineWidth = 1.8;
+                let x = (r % 2) * 22;
+                while (x < size) {
+                    ctx.beginPath();
+                    ctx.moveTo(x + 0.5, r * rowH + 1);
+                    ctx.lineTo(x + 0.5, (r + 1) * rowH - 1);
+                    ctx.stroke();
+                    x += 48 + rnd() * 30;
+                }
+                ctx.strokeStyle = hi(0.12);
+                ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.moveTo(0, r * rowH + 3); ctx.lineTo(size, r * rowH + 3); ctx.stroke();
+            }
+        } else if (style === 'timber') {
+            horizontal(16, 0.26, 1.6);
+            ctx.strokeStyle = line(0.15);
+            ctx.lineWidth = 1.3;
+            for (let r = 0; r < 16; r += 1) {
+                const x = rnd() * size;
+                ctx.beginPath(); ctx.moveTo(x, r * 16 + 1); ctx.lineTo(x, r * 16 + 15); ctx.stroke();
+            }
+        } else if (style === 'concrete') {
+            ctx.strokeStyle = line(0.2);
+            ctx.lineWidth = 1.8;
+            for (let i = 0; i <= 4; i += 1) {
+                const p = i * size / 4;
+                ctx.beginPath(); ctx.moveTo(p + 0.5, 0); ctx.lineTo(p + 0.5, size); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, p + 0.5); ctx.lineTo(size, p + 0.5); ctx.stroke();
+            }
+            for (let i = 0; i < 90; i += 1) {
+                ctx.fillStyle = line(0.06);
+                ctx.fillRect(rnd() * size, rnd() * size, 1 + rnd() * 2, 1 + rnd() * 2);
+            }
+        } else if (style === 'glass') {
+            ctx.strokeStyle = line(0.3);
+            ctx.lineWidth = 2.4;
+            for (let x = 0; x <= size; x += 32) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, size); ctx.stroke(); }
+            ctx.lineWidth = 1.8;
+            for (let y = 0; y <= size; y += 48) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(size, y + 0.5); ctx.stroke(); }
+            ctx.strokeStyle = hi(0.35);
+            ctx.lineWidth = 1.4;
+            for (let i = 0; i < 5; i += 1) {
+                const x = rnd() * size, y = rnd() * size;
+                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 22, y - 36); ctx.stroke();
+            }
+        } else if (style === 'metal') {
+            ctx.strokeStyle = line(0.22);
+            ctx.lineWidth = 1.6;
+            for (let x = 0; x <= size; x += 24) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, size); ctx.stroke(); }
+            for (let y = 32; y < size; y += 64) {
+                ctx.fillStyle = line(0.25);
+                for (let x = 12; x < size; x += 24) ctx.fillRect(x, y, 2, 2);
+            }
+        } else if (style === 'adobe') {
+            for (let i = 0; i < 8; i += 1) {
+                const y = i * size / 8 + 8;
+                ctx.strokeStyle = line(0.14);
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                for (let x = 0; x <= size; x += 16) {
+                    const yy = y + Math.sin(x * 0.06 + i) * 2;
+                    if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+                }
+                ctx.stroke();
+            }
+        } else if (style === 'crystal') {
+            ctx.strokeStyle = line(0.16);
+            ctx.lineWidth = 1.4;
+            for (let i = 0; i < 18; i += 1) {
+                const x = rnd() * size, y = rnd() * size, a = rnd() * Math.PI, l = 20 + rnd() * 46;
+                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
+            }
+            for (let i = 0; i < 6; i += 1) {
+                ctx.fillStyle = hi(0.1);
+                ctx.beginPath();
+                const x = rnd() * size, y = rnd() * size;
+                ctx.moveTo(x, y); ctx.lineTo(x + 30 + rnd() * 30, y + 10); ctx.lineTo(x + 15, y + 40); ctx.closePath(); ctx.fill();
+            }
+        } else if (style === 'organic') {
+            ctx.strokeStyle = line(0.16);
+            ctx.lineWidth = 1.6;
+            for (let i = 0; i < 14; i += 1) {
+                const x = rnd() * size, y = rnd() * size, r = 14 + rnd() * 34;
+                ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+            }
+            horizontal(24, 0.1, 1.2);
+        } else {
+            horizontal(24, 0.18, 1.4);
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = Math.min(4, renderer?.capabilities?.getMaxAnisotropy?.() || 2);
+        tex.needsUpdate = true;
+        return tex;
+    }
+
     function buildSceneData(data) {
         const { world } = data;
         const pattern = world.terrain.pattern;
+        const facadeTex = paintFacadeTexture(world.architecture.style);
         const roadBase = liftHexSrgb(world.materials.road, lumaHex(world.materials.road) < 0.36 ? 0.16 : 0.05);
         const lawnHex = mixHexSrgb(
             world.palette.ground,
@@ -1156,10 +1308,14 @@ export function createWorld3d(host) {
             roof: makeMaterial(world.materials.roof, { rough: 0.78 }),
             ground: makeMaterial(liftHexSrgb(world.palette.ground, 0.04), { rough: 0.98 }),
             pad: makeMaterial(liftHexSrgb(roadBase, 0.1), { rough: 0.95 }),
+            walk: makeMaterial(liftHexSrgb(roadBase, 0.24), { rough: 0.93 }),
             road: makeMaterial(liftHexSrgb(roadBase, 0.12), { rough: 0.92, flat: false }),
             park: makeMaterial(lawnHex, { rough: 0.96 }),
+            pond: makeMaterial(liftHexSrgb(world.palette.water, lumaHex(world.palette.water) < 0.42 ? 0.16 : 0), { rough: 0.24, metal: 0.2 }),
             trunk: makeMaterial(shadeMat(world.materials.roof, 0.55), { rough: 0.95 }),
             accent: makeMaterial(world.palette.accent, { rough: 0.6, metal: 0.15 }),
+            trim: makeMaterial(world.materials.trim, { rough: 0.8 }),
+            dark: makeMaterial(liftHexSrgb(world.materials.trim, -0.58), { rough: 0.86 }),
             glass: makeMaterial(world.materials.glass, { rough: 0.25, metal: 0.35, emissive: '#ffd27a', emissiveIntensity: 0.05 }),
         };
         const local = new Map();
@@ -1167,14 +1323,44 @@ export function createWorld3d(host) {
         const wallFor = hex => {
             const key = `w|${hex}`;
             if (!local.has(key)) local.set(key, makeMaterial(hex));
-            return local.get(key);
+            const material = local.get(key);
+            if (facadeTex && material.map !== facadeTex) {
+                material.map = facadeTex;
+                material.needsUpdate = true;
+            }
+            return material;
         };
         const roofFor = hex => {
             const key = `r|${hex}`;
             if (!local.has(key)) local.set(key, makeMaterial(hex, { rough: 0.76 }));
             return local.get(key);
         };
+        const trimFor = hex => {
+            const key = `t|${hex}`;
+            if (!local.has(key)) local.set(key, makeMaterial(hex, { rough: 0.8 }));
+            return local.get(key);
+        };
+        const accentFor = hex => {
+            const key = `a|${hex}`;
+            if (!local.has(key)) local.set(key, makeMaterial(hex, { rough: 0.62, metal: 0.12 }));
+            return local.get(key);
+        };
         const allMats = () => [...Object.values(mats), ...local.values()];
+
+        /* box geometry with world-scaled UVs so facade patterns tile evenly */
+        const makeWallGeo = (w, d, h, unit = 16) => {
+            const g = new THREE.BoxGeometry(Math.max(0.5, w), Math.max(0.5, d), Math.max(0.5, h));
+            const uv = g.attributes.uv;
+            for (let i = 0; i < uv.count; i += 1) {
+                const face = Math.floor(i / 4);
+                const u = uv.getX(i);
+                const v = uv.getY(i);
+                if (face < 2) uv.setXY(i, v * d / unit, u * h / unit);
+                else if (face < 4) uv.setXY(i, u * w / unit, v * h / unit);
+                else uv.setXY(i, u * w / unit, v * d / unit);
+            }
+            return g;
+        };
 
         /* simple base roof geometries */
         const geos = {
@@ -1185,6 +1371,7 @@ export function createWorld3d(host) {
             ico: new THREE.IcosahedronGeometry(1, 1),
             trunk: new THREE.CylinderGeometry(0.55, 0.8, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5),
             canopy: new THREE.ConeGeometry(1, 1, 7).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+            cyl: new THREE.CylinderGeometry(1, 1, 1, 10).rotateX(Math.PI / 2).translate(0, 0, 0.5),
         };
         const extraGeos = [];
         const makeGeo = (verts) => {
@@ -1396,30 +1583,235 @@ export function createWorld3d(host) {
             }
         };
 
+        /* a box on a group in building-local coords; cast defaults off for small trim */
+        const addBoxMesh = (parent, mat, sx, sy, sz, px, py, pz, { cast = false, receive = false, rotX = 0, rotY = 0, rotZ = 0, geo = geos.box } = {}) => {
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(px, py, pz);
+            mesh.scale.set(sx, sy, sz);
+            mesh.rotation.set(rotX, rotY, rotZ);
+            mesh.castShadow = cast;
+            mesh.receiveShadow = receive;
+            parent.add(mesh);
+            return mesh;
+        };
+        const addFacadeBody = (parent, w, d, h, z0, mat) => {
+            const mesh = new THREE.Mesh(makeWallGeo(w, d, h), mat);
+            mesh.position.set(0, 0, z0 + h / 2);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            parent.add(mesh);
+            return mesh;
+        };
+        // side: 0 = +Y, 1 = -Y, 2 = +X, 3 = -X; out = distance beyond the wall
+        const addOnSide = (parent, mat, side, halfW, halfD, across, out, width, depth, height, zCenter, opts = {}) => {
+            const alongX = side < 2;
+            let x;
+            let y;
+            if (side === 0) { x = across; y = halfD + out; }
+            else if (side === 1) { x = across; y = -halfD - out; }
+            else if (side === 2) { x = halfW + out; y = across; }
+            else { x = -halfW - out; y = across; }
+            return addBoxMesh(parent, mat, alongX ? width : depth, alongX ? depth : width, height, x, y, zCenter, opts);
+        };
+
         const addBuilding = (b) => {
             const group = new THREE.Group();
             group.position.set(b.x, b.y, GROUND_Z);
+            const w = b.halfW * 2;
+            const d = b.halfD * 2;
+            const h = Math.max(4, b.height);
             const wallMat = wallFor(b.wall);
             const roofMat = roofFor(b.roofColor);
-            const body = new THREE.Mesh(geos.box, wallMat);
-            body.position.z = b.height / 2;
-            body.scale.set(b.halfW * 2, b.halfD * 2, Math.max(0.8, b.height));
-            body.castShadow = true;
-            body.receiveShadow = true;
-            group.add(body);
-            if (b.outdoor) return;
-            const roof = roofObject(b.roof, b.halfW * 2, b.halfD * 2, b.height, roofMat);
-            roof.position.z = b.height;
-            group.add(roof);
-            if (b.landmark) {
-                const beacon = new THREE.Mesh(geos.box, mats.accent);
-                beacon.scale.set(3.2, 3.2, 11);
-                beacon.position.z = b.height + roofHeightFor(b.roof, b.halfW * 2, b.halfD * 2, b.height) + 5.5;
-                beacon.castShadow = true;
-                group.add(beacon);
+            const trimMat = trimFor(world.materials.trim);
+            const accentMat = accentFor(b.accent || world.palette.accent);
+            const kind = b.kind || 'other';
+            const seedKey = b.seedKey || `${b.x}|${b.y}|${kind}`;
+            const front = Math.floor(rnd01('front', seedKey, kind) * 4) % 4;
+            const tall = h >= FLOOR_H * 5 || kind === 'tower' || kind === 'office';
+            const outdoorKind = kind === 'park' || kind === 'garden' || kind === 'plaza' || kind === 'outdoor';
+            if (outdoorKind) { root.add(group); return; }
+
+            addBoxMesh(group, trimFor(shadeMat(world.materials.wall, 0.7)), w + 1.6, d + 1.6, 2.0, 0, 0, 0.8, { cast: false });
+
+            const tiered = tall && kind !== 'school' && kind !== 'warehouse' && kind !== 'factory' && kind !== 'castle';
+            let bodyH = h;
+            let tier = null;
+            if (tiered) {
+                bodyH = h * 0.74;
+                const upW = w * 0.68;
+                const upD = d * 0.68;
+                const upH = Math.max(FLOOR_H, h * 0.26 - 1);
+                tier = { w: upW, d: upD, h: upH, z: bodyH };
+                addFacadeBody(group, w, d, bodyH, 0, wallMat);
+                addFacadeBody(group, upW, upD, upH, bodyH, wallMat);
+                addBoxMesh(group, trimMat, w + 2.6, d + 2.6, 1.6, 0, 0, bodyH - 0.5, { cast: false });
+                addBoxMesh(group, trimMat, upW + 2.2, upD + 2.2, 1.5, 0, 0, bodyH + upH - 0.5, { cast: false });
+            } else {
+                addFacadeBody(group, w, d, h, 0, wallMat);
+                addBoxMesh(group, trimMat, w + 2.2, d + 2.2, 1.6, 0, 0, h - 0.6, { cast: false });
+                if (h > FLOOR_H * 3.2) addBoxMesh(group, trimMat, w + 1.1, d + 1.1, 0.9, 0, 0, h * 0.52, { cast: false });
             }
+            const topW = tier ? tier.w : w;
+            const topD = tier ? tier.d : d;
+            const topZ = tier ? tier.z + tier.h : h;
+            const roof = roofObject(b.roof, topW, topD, topZ, roofMat);
+            roof.position.z = topZ;
+            group.add(roof);
+            const roofH = roofHeightFor(b.roof, topW, topD, topZ);
+
+            const fw = front < 2 ? w : d;   // wall length on the front side
+            const entranceW = clampNum(fw * 0.16, 3.6, 6.6);
+
+            /* front entrance, stoop and kind-specific ground floor */
+            addOnSide(group, mats.dark, front, b.halfW, b.halfD, 0, 0.55, entranceW, 1.0, 4.6, 2.8, { cast: false });
+            if (kind === 'shop') {
+                addOnSide(group, mats.glass, front, b.halfW, b.halfD, 0, 0.45, fw * 0.66, 0.8, 5.6, 4.3, { cast: false });
+                addOnSide(group, mats.dark, front, b.halfW, b.halfD, 0, 0.75, entranceW, 0.9, 4.8, 2.9, { cast: false });
+                addOnSide(group, accentMat, front, b.halfW, b.halfD, 0, 2.3, fw * 0.8, 4.4, 0.8, 8.1, { cast: true });
+                addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 0.75, fw * 0.34, 0.8, 2.1, 10.2, { cast: false });
+            } else if (kind === 'office' || kind === 'tower') {
+                addOnSide(group, mats.glass, front, b.halfW, b.halfD, 0, 0.45, fw * 0.56, 0.8, 5.8, 4.6, { cast: false });
+                addOnSide(group, accentMat, front, b.halfW, b.halfD, 0, 1.7, fw * 0.62, 3.0, 0.7, 8.0, { cast: true });
+            } else if (kind === 'warehouse' || kind === 'factory' || kind === 'hangar') {
+                addOnSide(group, mats.dark, front, b.halfW, b.halfD, 0, 0.5, clampNum(fw * 0.3, 6, 14), 0.9, 8.2, 4.6, { cast: false });
+            } else if (kind === 'house') {
+                // stoop: three steps descending away from the door
+                for (let i = 0; i < 3; i += 1) {
+                    const stepH = 2.7 - i * 0.85;
+                    addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 1.3 + i * 1.15, entranceW * 1.35, 1.35, stepH, stepH / 2, { cast: false });
+                }
+            } else if (kind === 'school') {
+                const porticoW = clampNum(fw * 0.22, 10, 22);
+                addOnSide(group, wallFor(shadeMat(world.materials.wall, 0.9)), front, b.halfW, b.halfD, 0, 1.8, porticoW, 4.2, 8.0, 4.0, { cast: true });
+                addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 1.8, porticoW + 2.0, 4.8, 1.1, 8.5, { cast: false });
+                addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 3.6, porticoW * 1.6, 5.0, 1.3, 0.65, { cast: false });
+                // two portico columns
+                for (const dir of [-1, 1]) {
+                    const across = dir * porticoW * 0.38;
+                    let cx; let cy;
+                    if (front === 0) { cx = across; cy = b.halfD + 3.5; }
+                    else if (front === 1) { cx = across; cy = -b.halfD - 3.5; }
+                    else if (front === 2) { cx = b.halfW + 3.5; cy = across; }
+                    else { cx = -b.halfW - 3.5; cy = across; }
+                    addBoxMesh(group, trimMat, 1.5, 1.5, 7.6, cx, cy, 3.8, { geo: geos.cyl, cast: true });
+                }
+            } else if (kind === 'temple' || kind === 'shrine') {
+                const cols = kind === 'temple' ? 5 : 3;
+                for (let i = 0; i < cols; i += 1) {
+                    const across = ((i + 0.5) / cols - 0.5) * fw * 0.62;
+                    let cx; let cy;
+                    if (front === 0) { cx = across; cy = b.halfD + 2.4; }
+                    else if (front === 1) { cx = across; cy = -b.halfD - 2.4; }
+                    else if (front === 2) { cx = b.halfW + 2.4; cy = across; }
+                    else { cx = -b.halfW - 2.4; cy = across; }
+                    addBoxMesh(group, trimMat, 1.25, 1.25, bodyH * 0.68, cx, cy, 0.5, { geo: geos.cyl, cast: true });
+                }
+                addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 2.4, fw * 0.78, 4.8, 1.5, 0.75, { cast: false });
+            } else if (kind === 'castle') {
+                for (const sx of [-1, 1]) {
+                    for (const sy of [-1, 1]) {
+                        const tx = sx * (b.halfW * 0.82 + 2);
+                        const ty = sy * (b.halfD * 0.82 + 2);
+                        const th = h * 1.16;
+                        addBoxMesh(group, wallMat, 12, 12, th, tx, ty, th / 2, { cast: true });
+                    }
+                }
+                for (let i = 0; i < 5; i += 1) {
+                    const across = ((i + 0.5) / 5 - 0.5) * (front < 2 ? w : d) * 0.8;
+                    addOnSide(group, roofMat, front, b.halfW, b.halfD, across, 0.4, 5.2, 2.4, 4.2, h + 1.8, { cast: false });
+                }
+            } else if (kind === 'apartment') {
+                addOnSide(group, accentMat, front, b.halfW, b.halfD, 0, 1.6, entranceW * 1.5, 2.8, 0.8, 6.2, { cast: true });
+            } else {
+                addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 1.5, entranceW * 1.5, 2.6, 0.9, 0.45, { cast: false });
+                addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 1.1, entranceW * 1.5, 2.0, 0.8, 5.6, { cast: false });
+            }
+
+            /* roof details by shape */
+            if (b.roof === 'flat') {
+                const detailSeed = `roof|${seedKey}`;
+                const units = tall || b.landmark ? 3 : 1;
+                for (let i = 0; i < units; i += 1) {
+                    const ux = (rnd01(detailSeed, i, 'x') - 0.5) * topW * 0.55;
+                    const uy = (rnd01(detailSeed, i, 'y') - 0.5) * topD * 0.55;
+                    const uw = 2.2 + rnd01(detailSeed, i, 'w') * 3.4;
+                    addBoxMesh(group, i % 2 ? trimMat : roofMat, uw, 2.2 + rnd01(detailSeed, i, 'd') * 2.4, 2.4 + rnd01(detailSeed, i, 'h') * 2.4, ux, uy, topZ + 2.6 + roofH * 0.5, { cast: false });
+                }
+                if (tall || b.landmark) {
+                    addBoxMesh(group, accentMat, 1.1, 1.1, 8 + h * 0.12, 0, 0, topZ + roofH + 4 + h * 0.06, { cast: true });
+                }
+            } else if (b.roof === 'gable' || b.roof === 'hip') {
+                const chW = clampNum(Math.min(topW, topD) * 0.13, 2.0, 4.2);
+                const cx = topW * 0.22;
+                const cy = topD * 0.12;
+                addBoxMesh(group, roofMat, chW, chW, roofH * 0.9 + 4, cx, cy, topZ + roofH * 0.45, { cast: true });
+                addBoxMesh(group, trimMat, chW + 1.0, chW + 1.0, 0.8, cx, cy, topZ + roofH * 0.9 + 4.2, { cast: false });
+            } else if (b.roof === 'sawtooth' || b.roof === 'pagoda') {
+                addBoxMesh(group, accentMat, clampNum(topW * 0.24, 4, 10), clampNum(topD * 0.24, 4, 8), 2.2, -topW * 0.2, topD * 0.12, topZ + roofH * 0.55, { cast: false });
+            }
+            if (kind === 'warehouse' || kind === 'factory') {
+                for (const sx of [-1, 1]) {
+                    addBoxMesh(group, mats.dark, 2.6, 2.6, 7, sx * topW * 0.26, -topD * 0.2, topZ + roofH * 0.45 + 2, { geo: geos.cyl, cast: false });
+                }
+            }
+            if (b.landmark) {
+                addBoxMesh(group, accentFor(b.accent || world.palette.accent), 2.8, 2.8, 11, 0, 0, topZ + roofH + 6, { cast: true });
+            }
+
             root.add(group);
-            if (b.windows !== false && b.floors >= 1) addWindowGrid(b.x, b.y, GROUND_Z, b.halfW * 2, b.halfD * 2, b.floors);
+
+            /* windows: base facade + optional upper tier */
+            if (b.windows !== false && b.floors >= 1) {
+                const baseFloors = tiered ? Math.max(1, Math.round(b.floors * 0.74)) : b.floors;
+                addWindowGrid(b.x, b.y, GROUND_Z, w, d, baseFloors, bodyH / Math.max(1, baseFloors));
+                if (tier) {
+                    const tierFloors = Math.max(1, b.floors - baseFloors);
+                    addWindowGrid(b.x, b.y, GROUND_Z + bodyH, tier.w, tier.d, tierFloors, tier.h / tierFloors);
+                }
+            }
+        };
+
+
+        /* park / plaza / outdoor street furniture on top of the pads */
+        const addParkDetails = (owner, x, y, halfW, halfD, kind) => {
+            const seed = `park|${owner.id || owner.name}`;
+            const r = k => rnd01(seed, k);
+            const pathMat = trimFor(liftHexSrgb(roadBase, 0.28));
+            if (kind === 'park' || kind === 'garden') {
+                addBoxMesh(root, pathMat, halfW * 2.1, Math.max(2.2, halfD * 0.13), 0.3, x, y, GROUND_Z + 0.18, { receive: true });
+                addBoxMesh(root, pathMat, Math.max(2.2, halfW * 0.13), halfD * 2.1, 0.3, x, y, GROUND_Z + 0.19, { receive: true });
+                if (halfW > 24 && r('pond') > 0.35) {
+                    const px = x + (r('px') - 0.5) * halfW * 0.8;
+                    const py = y + (r('py') - 0.5) * halfD * 0.8;
+                    const pr = Math.max(5, Math.min(halfW, halfD) * (0.2 + r('pr') * 0.16));
+                    addBoxMesh(root, mats.pond, pr, pr, 0.42, px, py, GROUND_Z + 0.1, { geo: geos.cyl, receive: true });
+                    addBoxMesh(root, trimFor(world.materials.trim), pr * 2.25, pr * 2.25, 0.3, px, py, GROUND_Z + 0.14, { geo: geos.cyl, receive: true }).renderOrder = -1;
+                }
+                for (let i = 0; i < 3; i += 1) {
+                    const side = i % 2 ? 1 : -1;
+                    const bx = x + side * halfW * 0.28 * (1 + i * 0.15);
+                    const by = y + (i - 1) * halfD * 0.22;
+                    addBoxMesh(root, pathMat, 4.8, 1.5, 1.1, bx, by, GROUND_Z + 0.85, { cast: false });
+                }
+            } else if (kind === 'plaza') {
+                addBoxMesh(root, trimFor(world.materials.trim), 7.2, 7.2, 1.5, x, y, GROUND_Z + 0.75, { cast: true });
+                if (r('fountain') > 0.45) {
+                    addBoxMesh(root, mats.pond, 4.4, 4.4, 1.3, x, y, GROUND_Z + 1.5, { geo: geos.cyl });
+                    addBoxMesh(root, trimFor(world.materials.trim), 0.9, 0.9, 5 + r('fh') * 4, x, y, GROUND_Z + 1.8, { geo: geos.cyl, cast: true });
+                } else {
+                    addBoxMesh(root, accentFor(world.palette.accent), 2.6, 2.6, 5 + r('ph') * 5, x, y, GROUND_Z + 1.5, { geo: geos.cyl, cast: true });
+                }
+                for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+                    addBoxMesh(root, pathMat, dx ? 2.6 : 6.4, dx ? 6.4 : 2.6, 1.4, x + dx * halfW * 0.62, y + dy * halfD * 0.62, GROUND_Z + 0.9, { cast: false });
+                }
+            } else if (kind === 'outdoor') {
+                addBoxMesh(root, pathMat, 6.2, Math.max(2.4, halfD * 0.2), 1.4, x + halfW * 0.42, y, GROUND_Z + 0.85, { cast: true });
+                addBoxMesh(root, accentFor(world.palette.accent), Math.max(2.4, halfW * 0.16), Math.max(2.4, halfD * 0.16), 3.2, x - halfW * 0.45, y - halfD * 0.18, GROUND_Z + 1.7, { geo: geos.cyl, cast: false });
+            }
+        };
+
+        const addPadBorder = (x, y, padW, padD) => {
+            addBoxMesh(root, mats.walk, padW + 11, padD + 11, 1.0, x, y, GROUND_Z - 0.85, { receive: true });
         };
 
         /* ground pads + buildings for story places */
@@ -1474,17 +1866,21 @@ export function createWorld3d(host) {
                 pad.scale.set(p.halfW * 2 + 18, p.halfD * 2 + 18, 1.4);
                 pad.receiveShadow = true;
                 root.add(pad);
+                addPadBorder(p.x, p.y, p.halfW * 2 + 18, p.halfD * 2 + 18);
                 if (p.style.kind !== 'plaza') addTreesAround(p, p.x, p.y, Math.max(p.halfW, p.halfD) * 0.55, Math.max(4, p.style.trees || 5));
+                addParkDetails(p, p.x, p.y, p.halfW, p.halfD, p.style.kind);
             } else {
                 const pad = new THREE.Mesh(geos.flatSlab, mats.pad);
                 pad.position.set(p.x, p.y, GROUND_Z - 0.65);
                 pad.scale.set(p.halfW * 2 + 18, p.halfD * 2 + 18, 1.6);
                 pad.receiveShadow = true;
                 root.add(pad);
+                addPadBorder(p.x, p.y, p.halfW * 2 + 18, p.halfD * 2 + 18);
                 addBuilding({
                     x: p.x, y: p.y, halfW: p.halfW, halfD: p.halfD, height: p.height,
                     wall, roofColor, roof: p.style.roof, floors: p.style.floors,
                     windows: p.style.windows, landmark: p.style.landmark,
+                    kind: p.style.kind, accent: p.style.accent, seedKey: p.id,
                 });
             }
             if (p.trees && !(p.style.kind === 'park' || p.style.kind === 'garden' || p.style.plaza || p.style.kind === 'outdoor')) {
@@ -1502,13 +1898,16 @@ export function createWorld3d(host) {
             pad.scale.set(c.halfW * 2 + 18, c.halfD * 2 + 18, 1.6);
             pad.receiveShadow = true;
             root.add(pad);
+            addPadBorder(c.x, c.y, c.halfW * 2 + 18, c.halfD * 2 + 18);
             if (c.outdoor) {
                 if (c.kind !== 'plaza') addTreesAround(c, c.x, c.y, Math.max(c.halfW, c.halfD) * 0.55, Math.max(3, c.trees));
+                addParkDetails(c, c.x, c.y, c.halfW, c.halfD, c.kind);
             } else {
                 addBuilding({
                     x: c.x, y: c.y, halfW: c.halfW, halfD: c.halfD, height: c.height,
                     wall, roofColor, roof: c.roof, floors: c.floors,
                     windows: c.windows, landmark: c.landmark,
+                    kind: c.kind, accent: c.accent, seedKey: c.id,
                 });
             }
             if (c.trees && !c.outdoor) addTreesAround(c, c.x, c.y, Math.max(c.halfW, c.halfD) + 20, c.trees);
@@ -1539,14 +1938,31 @@ export function createWorld3d(host) {
                 lm.add(mesh);
                 return mesh;
             };
-            if (l.kind === 'tower' || l.kind === 'towerblock' || l.kind === 'spire') {
-                addBox(30, 30, h, 0, 0, h / 2);
+            if (l.kind === 'towerblock') {
+                // a far skyline cluster instead of one slab
+                const cols = 5;
+                for (let i = 0; i < cols; i += 1) {
+                    const bx = (i - (cols - 1) / 2) * 18;
+                    const bh = h * (0.42 + rnd01('skyh', l.name, i) * 0.58);
+                    const bw = 11 + rnd01('skyw', l.name, i) * 6;
+                    const tint = rnd01('skyt', l.name, i);
+                    const tone = tint > 0.66 ? liftHexSrgb(color, 0.14) : tint > 0.33 ? color : liftHexSrgb(color, -0.12);
+                    const m = makeMaterial(tone, { rough: 0.72, metal: 0.1 });
+                    addBox(bw, bw * (0.78 + rnd01('skyd', l.name, i) * 0.5), bh, bx, (rnd01('skyy', l.name, i) - 0.5) * 18, bh / 2, m);
+                    if (i % 2 === 0) addBox(2.0, 2.0, bh * 0.16, bx, 0, bh + bh * 0.08, m);
+                    if (tint > 0.55) addBox(bw * 0.55, bw * 0.5, bh * 0.14, bx, 0, bh + bh * 0.07, m);
+                }
+            } else if (l.kind === 'tower' || l.kind === 'spire') {
+                addBox(30, 30, h * 0.68, 0, 0, h * 0.34);
+                addBox(20, 20, h * 0.22, 0, 0, h * 0.68 + h * 0.11);
                 if (l.kind === 'spire') {
                     const spire = new THREE.Mesh(geos.cone, mat);
-                    spire.scale.set(13, 13, h * 0.55);
-                    spire.position.z = h;
+                    spire.scale.set(10, 10, h * 0.55);
+                    spire.position.z = h * 0.9;
                     spire.castShadow = true;
                     lm.add(spire);
+                } else {
+                    addBox(8, 8, h * 0.16, 0, 0, h * 0.9 + h * 0.08);
                 }
             } else if (l.kind === 'dome') {
                 addBox(48, 48, h * 0.5, 0, 0, h * 0.25);
@@ -1627,9 +2043,11 @@ export function createWorld3d(host) {
             root.add(road);
         }
 
-        /* trees: instanced trunks and canopies (spot gathering happened while places were built) */
-        const scatter = clampNum(Math.round(world.terrain.green * 190 + world.density * 36 + 10), 0, 240);
-        for (let i = 0; i < scatter * 3 && treeSpots.length < scatter; i += 1) {
+        /* trees: instanced trunks plus two canopy shapes (conifer + round) */
+        const existingSpots = treeSpots.length;
+        const scatter = clampNum(Math.round(world.terrain.green * 170 + world.density * 36 + 12), 0, 240);
+        const targetTrees = Math.min(430, existingSpots + scatter);
+        for (let i = 0; i < scatter * 5 && treeSpots.length < targetTrees; i += 1) {
             const x = data.cx + (seedRnd() * 2 - 1) * (data.halfW - 40);
             const y = data.cy + (seedRnd() * 2 - 1) * (data.halfH - 40);
             let minD = Infinity;
@@ -1638,38 +2056,70 @@ export function createWorld3d(host) {
                 if (d < minD) minD = d;
             }
             const z = data.zAt(x, y);
-            if (minD < 130 || z < WATER_Z + 4 || z > data.amp * 0.78) continue;
+            if (minD < 96 || z < WATER_Z + 4 || z > data.amp * 0.82) continue;
             treeSpots.push([x, y, 0.8 + seedRnd() * 0.6]);
         }
         if (treeSpots.length) {
+            const conifers = [];
+            const rounds = [];
+            treeSpots.forEach(spot => {
+                if (rnd01('treekind', spot[0], spot[1]) < 0.54) conifers.push(spot);
+                else rounds.push(spot);
+            });
+            const coniferHex = pattern === 'snowy' ? '#cdd9da' : pattern === 'sandy' ? '#8b9c5c' : pattern === 'alien' ? world.palette.accent : '#416f3c';
+            const roundHex = mixHexSrgb(pattern === 'snowy' ? '#d7e1e2' : pattern === 'sandy' ? '#999a60' : pattern === 'alien' ? world.palette.accent : '#5b8548', world.palette.accent, 0.14);
             const trunkMesh = new THREE.InstancedMesh(geos.trunk, mats.trunk, treeSpots.length);
-            const canopyMesh = new THREE.InstancedMesh(geos.canopy, makeMaterial(shadeMat(world.terrain.pattern === 'snowy' ? '#cdd9da' : pattern === 'sandy' ? '#8b9c5c' : pattern === 'alien' ? world.palette.accent : '#4c7f43', 0.95), { rough: 0.95 }), treeSpots.length);
+            const coniferMesh = conifers.length
+                ? new THREE.InstancedMesh(geos.canopy, makeMaterial(coniferHex, { rough: 0.95 }), conifers.length)
+                : null;
+            const roundMesh = rounds.length
+                ? new THREE.InstancedMesh(geos.ico, makeMaterial(roundHex, { rough: 0.95, flat: true }), rounds.length)
+                : null;
             const cTint = new THREE.Color();
-            treeSpots.forEach(([x, y, s], i) => {
+            let ti = 0;
+            let ci = 0;
+            let ri = 0;
+            treeSpots.forEach(([x, y, s]) => {
                 const z = data.zAt(x, y);
                 dummy.position.set(x, y, z);
                 dummy.rotation.set(0, 0, 0);
-                dummy.scale.set(3.4 * s, 3.4 * s, 16 * s);
+                dummy.scale.set(3.2 * s, 3.2 * s, 15 * s);
                 dummy.updateMatrix();
-                trunkMesh.setMatrixAt(i, dummy.matrix);
-                dummy.position.set(x, y, z + 11 * s);
-                dummy.scale.set(15 * s, 15 * s, 33 * s);
-                dummy.updateMatrix();
-                canopyMesh.setMatrixAt(i, dummy.matrix);
-                if (canopyMesh.setColorAt) {
-                    cTint.setRGB(0.82 + seedRnd() * 0.3, 0.86 + seedRnd() * 0.22, 0.8 + seedRnd() * 0.25);
-                    canopyMesh.setColorAt(i, cTint);
+                trunkMesh.setMatrixAt(ti, dummy.matrix);
+                ti += 1;
+                if (rnd01('treekind', x, y) < 0.54) {
+                    dummy.position.set(x, y, z + 10 * s);
+                    dummy.scale.set(14 * s, 14 * s, 33 * s);
+                    dummy.updateMatrix();
+                    coniferMesh.setMatrixAt(ci, dummy.matrix);
+                    if (coniferMesh.setColorAt) {
+                        cTint.setRGB(0.86 + rnd01('treec', x, y) * 0.24, 0.9 + rnd01('treed', x, y) * 0.16, 0.82 + rnd01('treee', x, y) * 0.22);
+                        coniferMesh.setColorAt(ci, cTint);
+                    }
+                    ci += 1;
+                } else {
+                    dummy.position.set(x, y, z + 16.5 * s);
+                    dummy.scale.set(12.5 * s, 12.5 * s, 15 * s);
+                    dummy.updateMatrix();
+                    roundMesh.setMatrixAt(ri, dummy.matrix);
+                    if (roundMesh.setColorAt) {
+                        const warm = rnd01('treec', x, y);
+                        cTint.setRGB(0.86 + warm * 0.28, 0.88 + rnd01('treed', x, y) * 0.18, 0.78 + warm * 0.16);
+                        roundMesh.setColorAt(ri, cTint);
+                    }
+                    ri += 1;
                 }
             });
             trunkMesh.instanceMatrix.needsUpdate = true;
-            canopyMesh.instanceMatrix.needsUpdate = true;
-            if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
-            trunkMesh.castShadow = true;
-            canopyMesh.castShadow = true;
-            canopyMesh.receiveShadow = true;
-            trunkMesh.frustumCulled = false;
-            canopyMesh.frustumCulled = false;
-            root.add(trunkMesh, canopyMesh);
+            for (const mesh of [trunkMesh, coniferMesh, roundMesh]) {
+                if (!mesh) continue;
+                mesh.instanceMatrix.needsUpdate = true;
+                if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+                mesh.castShadow = true;
+                mesh.receiveShadow = mesh !== trunkMesh;
+                mesh.frustumCulled = false;
+                root.add(mesh);
+            }
         }
 
         /* windows instanced mesh */
