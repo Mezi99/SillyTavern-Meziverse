@@ -51,6 +51,7 @@ const CAM_D = 6000;        // how far the orthographic camera sits back along it
 const MARGIN = 300;
 const WINDOW_CAP = 2600;
 const PERF = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mz3dperf');
+const IS_COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) ? Number(v) : lo));
 const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
@@ -216,6 +217,18 @@ function smoothClosedPath(pts) {
 function openPath(pts) {
     if (!pts || !pts.length) return '';
     return pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('');
+}
+
+/** A deterministic double lightning flash returning 0..1 for the storm sky. */
+function stormFlash(nowSec, seed) {
+    const period = 8.7 + (seed % 5) * 0.42;
+    const phase = (nowSec + (seed % 7) * 0.63) % period;
+    if (phase < period - 0.72) return 0;
+    const u = (phase - (period - 0.72)) / 0.72;
+    let f = Math.max(0, Math.sin(u * Math.PI)) ** 2;
+    if (u > 0.15 && u < 0.32) f = Math.max(f, 0.85);
+    if (u > 0.52 && u < 0.62) f = Math.max(f, 0.55);
+    return f;
 }
 
 /* ---------- the stage ---------- */
@@ -2184,6 +2197,78 @@ export function createWorld3d(host) {
             }
         }
 
+        /* street lamps around places and context buildings (lit at night / dusk) */
+        const lampSpots = [];
+        const addLampSpot = (x, y) => {
+            if (lampSpots.length >= 56 || !Number.isFinite(x) || !Number.isFinite(y)) return;
+            const gz = data.zAt(x, y);
+            if (gz < WATER_Z + 1) return;
+            lampSpots.push({ x, y, z: Math.max(0, gz) + 0.2 });
+        };
+        for (const p of data.places) {
+            const hw = p.halfW || 30;
+            const hd = p.halfD || 30;
+            addLampSpot(p.x - hw * 0.9, p.y + hd * 1.12);
+            if (hw + hd > 70) addLampSpot(p.x + hw * 0.9, p.y - hd * 1.12);
+        }
+        for (const c of data.context.slice(0, 30)) {
+            if (c.outdoor) continue;
+            addLampSpot(c.x + c.halfW * 1.15, c.y + c.halfD * 0.42);
+        }
+        let lamps = null;
+        if (lampSpots.length) {
+            const lampGroup = new THREE.Group();
+            const poleMat = makeMaterial(liftHexSrgb(world.materials.trim, -0.72), { rough: 0.72, metal: 0.25 });
+            const headMat = makeMaterial('#ffe2ad', { rough: 0.32 });
+            headMat.emissive = new THREE.Color('#ffcf7a');
+            headMat.emissiveIntensity = 0;
+            const poles = new THREE.InstancedMesh(geos.box, poleMat, lampSpots.length);
+            const heads = new THREE.InstancedMesh(geos.ico, headMat, lampSpots.length);
+            let glowMat = null;
+            const glowCanvas = document.createElement('canvas');
+            glowCanvas.width = 64;
+            glowCanvas.height = 64;
+            const gctx = glowCanvas.getContext('2d');
+            if (gctx) {
+                const grd = gctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+                grd.addColorStop(0, 'rgba(255,236,190,0.95)');
+                grd.addColorStop(0.35, 'rgba(255,207,122,0.55)');
+                grd.addColorStop(1, 'rgba(255,190,90,0)');
+                gctx.fillStyle = grd;
+                gctx.fillRect(0, 0, 64, 64);
+                const glowTex = new THREE.CanvasTexture(glowCanvas);
+                glowTex.colorSpace = THREE.SRGBColorSpace;
+                glowMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending });
+            }
+            lampSpots.forEach((spot, i) => {
+                dummy.position.set(spot.x, spot.y, spot.z + 8);
+                dummy.rotation.set(0, 0, 0);
+                dummy.scale.set(1.2, 1.2, 16);
+                dummy.updateMatrix();
+                poles.setMatrixAt(i, dummy.matrix);
+                dummy.position.set(spot.x, spot.y, spot.z + 16.6);
+                dummy.scale.set(2.1, 2.1, 2.5);
+                dummy.updateMatrix();
+                heads.setMatrixAt(i, dummy.matrix);
+                if (glowMat) {
+                    const sprite = new THREE.Sprite(glowMat);
+                    sprite.position.set(spot.x, spot.y, spot.z + 16.6);
+                    sprite.scale.set(24, 24, 1);
+                    lampGroup.add(sprite);
+                }
+            });
+            poles.instanceMatrix.needsUpdate = true;
+            heads.instanceMatrix.needsUpdate = true;
+            poles.castShadow = false;
+            heads.castShadow = false;
+            poles.frustumCulled = false;
+            heads.frustumCulled = false;
+            lampGroup.add(poles, heads);
+            lampGroup.visible = false;
+            root.add(lampGroup);
+            lamps = { group: lampGroup, headMat, glowMat };
+        }
+
         /* windows instanced mesh */
         let windowsMesh = null;
         if (windowMatrices.length) {
@@ -2194,7 +2279,10 @@ export function createWorld3d(host) {
             root.add(windowsMesh);
         }
 
-        return { root, mats: allMats(), extraGeos: [...extraGeos, ...roofExtras], geos: Object.values(geos), terrainGeo, water, windowsMesh, glassMat: mats.glass };
+        return {
+            root, mats: allMats(), extraGeos: [...extraGeos, ...roofExtras], geos: Object.values(geos),
+            terrainGeo, terrainMat, water, waterMat, windowsMesh, glassMat: mats.glass, lamps,
+        };
     }
 
     function roofHeightFor(type, w, d, baseH = 0) {
@@ -2296,6 +2384,7 @@ export function createWorld3d(host) {
         const sunRgb = rgbOf(timeConf.sun);
         const clearSky = weather === 'clear' || weather === 'wind';
         const glowAlpha = time === 'night' ? 0.16 : clearSky ? 0.42 : weather === 'overcast' ? 0.12 : weather === 'storm' ? 0.06 : 0.24;
+        const glowCss = cssRgba(sunRgb, glowAlpha);
         const gdx = sunDir[0] || 0;
         const gdy = sunDir[1] || 0;
         if (rootEl) {
@@ -2303,20 +2392,52 @@ export function createWorld3d(host) {
             rootEl.style.setProperty('--w3d-sky-horizon', hexOfRgb(horizonRgb));
             rootEl.style.setProperty('--w3d-sky-deep', hexOfRgb(deepRgb));
             rootEl.style.setProperty('--w3d-fog', hexOfRgb(fogRgb));
-            rootEl.style.setProperty('--w3d-glow', cssRgba(sunRgb, glowAlpha));
+            rootEl.style.setProperty('--w3d-glow', glowCss);
             rootEl.style.setProperty('--w3d-sun-x', `${Math.round(50 + gdx * 27)}%`);
             rootEl.style.setProperty('--w3d-sun-y', `${Math.round(23 + gdy * 15)}%`);
             rootEl.style.setProperty('--w3d-accent', world.palette.accent);
             rootEl.dataset.w3dTime = time;
             rootEl.dataset.w3dWeather = weather;
         }
+        sceneCtx.glowCss = glowCss;
+        sceneCtx.baseLights = {
+            ambient: lights.ambient.intensity,
+            hemi: lights.hemi.intensity,
+            sun: lights.sun.intensity,
+        };
+
+        // wet ground + lit street lamps / windows at night and dusk
+        const wet = weather === 'rain' || weather === 'storm';
+        if (sceneCtx.terrainMat) {
+            sceneCtx.terrainMat.roughness = wet ? 0.56 : 0.95;
+            sceneCtx.terrainMat.metalness = wet ? 0.08 : 0;
+        }
+        if (sceneCtx.waterMat) {
+            sceneCtx.waterMat.roughness = wet ? 0.12 : 0.22;
+            sceneCtx.waterMat.metalness = wet ? 0.3 : 0.2;
+        }
+        if (sceneCtx.lamps) {
+            const lamps = sceneCtx.lamps;
+            const level = time === 'night' ? 1
+                : time === 'dusk' ? 0.62
+                    : time === 'dawn' ? 0.36
+                        : weather === 'storm' ? 0.42
+                            : weather === 'fog' ? 0.26 : 0;
+            lamps.group.visible = level > 0.02;
+            if (lamps.group.visible) {
+                lamps.headMat.emissiveIntensity = 0.9 + level * 2.0;
+                if (lamps.glowMat) lamps.glowMat.opacity = 0.22 + level * 0.66;
+            }
+        }
 
         // weather particles (children of the mirrored root: particle z is map height)
         fx.rain = null;
         fx.snow = null;
+        fx.storm = weather === 'storm';
+        fx.stormSeed = data.seed || 0;
         if (weather === 'rain' || weather === 'storm' || weather === 'snow') {
             const isSnow = weather === 'snow';
-            const count = isSnow ? 520 : 760;
+            const count = isSnow ? 640 : weather === 'storm' ? 960 : 780;
             const positions = new Float32Array(count * (isSnow ? 3 : 6));
             const seeds = new Float32Array(count);
             for (let i = 0; i < count; i += 1) {
@@ -2419,7 +2540,7 @@ export function createWorld3d(host) {
         const hemi = new THREE.HemisphereLight(0xdfeeff, 0x8a8272, 0.85);
         const sun = new THREE.DirectionalLight(0xfff3de, 1.5);
         sun.castShadow = true;
-        sun.shadow.mapSize.set(2048, 2048);
+        sun.shadow.mapSize.set(IS_COARSE ? 1024 : 2048, IS_COARSE ? 1024 : 2048);
         const fill = new THREE.DirectionalLight(0xc7d6ea, 0.25);
         scene.add(ambient, hemi, sun, sun.target, fill, fill.target);
         const lights = { ambient, hemi, sun, fill };
@@ -2428,7 +2549,11 @@ export function createWorld3d(host) {
         // root mirrors local Z (z_three = -z_map) so the Three camera can look
         // down on a normal right-handed world with the same screen projection
         built.root.scale.z = -1;
-        const sceneCtx = { scene, root: built.root, data, world: data.world, lights, glassMat: built.glassMat, water: built.water, fx, mats: built.mats };
+        const sceneCtx = {
+            scene, root: built.root, data, world: data.world, lights, glassMat: built.glassMat,
+            water: built.water, waterMat: built.waterMat, terrainMat: built.terrainMat, lamps: built.lamps,
+            fx, mats: built.mats,
+        };
         applyAtmosphere(sceneCtx);
         sceneCtx.fx = fx;
         activeScene = sceneCtx;
@@ -2826,7 +2951,7 @@ export function createWorld3d(host) {
         const h = dims.h;
         ensureScene();
         if (!activeScene) return;
-        const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+        const dpr = Math.min(IS_COARSE ? 1.5 : 2, Math.max(1, window.devicePixelRatio || 1));
         if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
             renderer.setPixelRatio(dpr);
             renderer.setSize(w, h, false);
@@ -2838,6 +2963,16 @@ export function createWorld3d(host) {
         const c = updateThreeCamera(w, h);
         const nowSec = (typeof nowMs === 'number' ? nowMs : perfNow()) / 1000;
         if (activeScene.fx.rain || activeScene.fx.snow || activeScene.fx.water) animateFx(0.033, nowSec);
+        const base = activeScene.baseLights;
+        if (base) {
+            const flash = activeScene.fx.storm ? stormFlash(nowSec, activeScene.fx.stormSeed || 0) : 0;
+            activeScene.lights.ambient.intensity = base.ambient * (1 + flash * 2.0);
+            activeScene.lights.hemi.intensity = base.hemi * (1 + flash * 2.4);
+            activeScene.lights.sun.intensity = base.sun * (1 + flash * 1.2);
+            if (rootEl && activeScene.glowCss) {
+                rootEl.style.setProperty('--w3d-glow', flash > 0.02 ? cssRgba([236, 240, 255], 0.16 + flash * 0.5) : activeScene.glowCss);
+            }
+        }
         renderer.render(scene, camera);
         updateLabels(c, w, h);
         updateSvgOverlay(c, w, h);
@@ -3429,5 +3564,11 @@ export function createWorld3d(host) {
             requestFrame();
         },
         drawChart,
+        debugInfo: () => (renderer ? {
+            calls: renderer.info.render.calls,
+            triangles: renderer.info.render.triangles,
+            geometries: renderer.info.memory.geometries,
+            textures: renderer.info.memory.textures,
+        } : null),
     };
 }
