@@ -1,0 +1,2233 @@
+/**
+ * The World3D stage: the 4th map mode's Three.js lab renderer.
+ *
+ * Mirrors `createDiorama`'s host contract so map.js's `stage` facade can
+ * dispatch between the two. It draws the SAME plan layout as Floorplan /
+ * Diorama (story places at their layout anchors, room plans as blocks) but as
+ * a real 3D miniature: a relief plinth, buildings, roofs, roads, trees, far
+ * landmarks and a ring of context places - all driven by the Map Agent's
+ * `worldSpec` (chatMetadata.meziverse.world). No genre heuristics live here:
+ * colours, architecture, atmosphere and surroundings come from the agent's
+ * spec; this file only turns the spec into geometry and validates bounds.
+ *
+ * Three.js is loaded lazily (dynamic import of the vendored module) and only
+ * when `world3d` is first drawn. If the import or WebGL2 fails the stage
+ * reports `fallback() === true` and the map's facade hands the chart to the
+ * Diorama renderer, so the mode never shows a blank stage.
+ *
+ * The camera is an orthographic Three.js camera built to match
+ * `mapiso.project` pixel for pixel (same ang/elev/s/fx/fy camera state as the
+ * diorama), so the DOM label overlay lines up with the 3D geometry and all
+ * the existing map controls (tilt slider, turn dial, zoom, fit, Now, Q/E)
+ * keep working unchanged.
+ */
+
+import {
+    ANG_DEFAULT,
+    TILT_DEFAULT,
+    TILT_MAX,
+    TILT_MIN,
+    ZOOM_MAX,
+    cameraAt,
+    clampFocus,
+    fitCamera,
+    project,
+    unproject,
+    zoomFloor,
+} from './mapiso.js';
+import { storyBounds } from './mapstage.js';
+import { mapMode, settings } from './settings.js';
+import { worldStore } from './st.js';
+import { resolveWorldSpec } from './worldspec.js';
+
+const LOG = '[Meziverse world3d]';
+const DIST_UNIT = 92;      // world px per context-place distance unit
+const FLOOR_H = 25;        // world px per building floor
+const GROUND_Z = 1.2;      // top of the flat built-up ground (terrain flat zone is z=0)
+const WATER_Z = -9;
+const CAM_D = 6000;        // how far the orthographic camera sits back along its view axis
+const MARGIN = 300;
+const WINDOW_CAP = 2600;
+const PERF = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mz3dperf');
+
+const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) ? Number(v) : lo));
+const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+
+/* ---------- deterministic noise and dice (no Math.random: a chat rebuilds identically) ---------- */
+
+function hashStr(s) {
+    let h = 2166136261;
+    const str = String(s);
+    for (let i = 0; i < str.length; i += 1) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+
+function rnd01(...parts) {
+    let h = hashStr(parts.join('|'));
+    h += 0x6D2B79F5;
+    let t = h;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function randFrom(seed) {
+    let a = seed >>> 0;
+    return () => {
+        a = a + 0x6D2B79F5 | 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+}
+
+function hash2(ix, iy, seed) {
+    let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ Math.imul(seed | 0, 2246822519);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function vnoise(x, y, seed) {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = hash2(ix, iy, seed);
+    const b = hash2(ix + 1, iy, seed);
+    const c = hash2(ix, iy + 1, seed);
+    const d = hash2(ix + 1, iy + 1, seed);
+    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+}
+
+function fbm(x, y, seed, octaves = 3) {
+    let sum = 0;
+    let amp = 0.55;
+    let freq = 1;
+    let norm = 0;
+    for (let i = 0; i < octaves; i += 1) {
+        sum += vnoise(x * freq, y * freq, seed + i * 131) * amp;
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2.03;
+    }
+    return sum / norm;
+}
+
+const DIR_VEC = {
+    n: [0, -1], ne: [0.7071, -0.7071], e: [1, 0], se: [0.7071, 0.7071],
+    s: [0, 1], sw: [-0.7071, 0.7071], w: [-1, 0], nw: [-0.7071, -0.7071],
+};
+
+function smoothstep(a, b, x) {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a || 1)));
+    return t * t * (3 - 2 * t);
+}
+
+/* ---------- the stage ---------- */
+
+/**
+ * @param {object} host map.js state getters and shared helpers (same shape as createDiorama's host)
+ */
+export function createWorld3d(host) {
+    let camState = null;
+    let rootEl = null;
+    let canvas = null;
+    let labelsEl = null;
+    let cardEl = null;
+    let jsonEl = null;
+    let statusEl = null;
+    let hudEl = null;
+    let loadEl = null;
+    let cardFor = null;
+
+    let loadState = 'idle';   // idle | loading | ready | failed
+    let failed = false;
+    let THREE = null;
+    let renderer = null;
+    let camera = null;
+    let basis = null;
+    let scene = null;
+    let model = null;
+    let sceneKey = '';
+    let modelDirty = true;
+
+    let raf = 0;
+    let glideRaf = 0;
+    let turnRaf = 0;
+    let motionRaf = 0;
+    let motionLast = 0;
+    let suppressClick = 0;
+    let boundRoot = null;
+    const pointers = new Map();
+    let gesture = null;
+
+    let placeLabels = [];     // { el, x, y, z, key, kind, priority, isNow }
+    let contextLabels = [];   // { el, x, y, z, id, priority }
+    let territoryLabels = []; // { el, x, y, z, key, priority }
+    let labelNodes = [];      // every positioned label for the frame loop
+    let worldMeta = null;     // { name, genre, era, summary, time, weather }
+
+    /* camera state (same fields as mapiso's) */
+
+    function world3dActive() {
+        return mapMode() === 'world3d' && !host.insideKey();
+    }
+
+    function ensureCam() {
+        if (!camState) camState = { ang: ANG_DEFAULT, elev: TILT_DEFAULT, s: 1, fx: 0, fy: 0, placed: false };
+        return camState;
+    }
+
+    function stageSize() {
+        const stage = host.els().stage;
+        return { w: Math.max(1, stage?.clientWidth || 1), h: Math.max(1, stage?.clientHeight || 1) };
+    }
+
+    function isReady() {
+        return loadState === 'ready' && !!renderer && !failed;
+    }
+
+    /* ---------- HUD & status ---------- */
+
+    function refreshStatus() {
+        if (!statusEl) return;
+        const detail = (typeof window !== 'undefined' && window.__mzMapAgentStatus) || null;
+        const idle = worldMeta ? `${worldMeta.name}${worldMeta.era ? ` \u00b7 ${worldMeta.era}` : ''}` : '';
+        statusEl.textContent = detail?.status || (isReady() ? idle : loadState === 'failed' ? '3D unavailable \u2014 showing the diorama' : 'Loading 3D\u2026');
+    }
+
+    function updateJsonPanel() {
+        if (!jsonEl) return;
+        const body = jsonEl.querySelector('pre');
+        if (!body) return;
+        const record = worldStore();
+        body.textContent = record ? JSON.stringify(record, null, 2) : 'No world written yet. Press Rebuild world to ask the Map Agent.';
+    }
+
+    function showJson(show) {
+        if (!jsonEl) return;
+        if (show) updateJsonPanel();
+        jsonEl.hidden = !show;
+        rootEl?.querySelector('[data-mz-w3d="json"]')?.setAttribute('aria-expanded', String(!!show));
+    }
+
+    /* ---------- the travel card ---------- */
+
+    function hideCard() {
+        if (cardEl) cardEl.hidden = true;
+        cardFor = null;
+        for (const item of contextLabels) item.el.classList.remove('is-open');
+    }
+
+    function openCard(id) {
+        const item = model?.context.find(c => c.id === id);
+        if (!item || !cardEl) return;
+        cardFor = id;
+        for (const c of contextLabels) c.el.classList.toggle('is-open', c.id === id);
+        const kind = cardEl.querySelector('.mz-w3d-card-kind');
+        const title = cardEl.querySelector('h4');
+        const desc = cardEl.querySelector('p');
+        const travel = cardEl.querySelector('[data-mz-w3d="travel"]');
+        if (kind) kind.textContent = `${prettyKind(item.kind)} \u00b7 nearby`;
+        if (title) title.textContent = item.name;
+        if (desc) desc.textContent = item.description || 'No description was written for this place yet.';
+        if (travel) {
+            travel.disabled = !item.travelable;
+            travel.textContent = 'Travel here';
+        }
+        cardEl.hidden = false;
+        // keep it inside the chart on tiny stages
+        const chart = host.els().chart;
+        const w = chart?.clientWidth || 0;
+        cardEl.classList.toggle('is-narrow', w < 460);
+    }
+
+    function prettyKind(kind) {
+        const text = String(kind || 'place').replace(/_/g, ' ');
+        return text.charAt(0).toUpperCase() + text.slice(1);
+    }
+
+    /* ---------- DOM root ---------- */
+
+    function ensureRoot() {
+        const chart = host.els().chart;
+        if (!chart) return null;
+        if (rootEl && rootEl.parentElement === chart) return rootEl;
+        if (!rootEl) {
+            rootEl = document.createElement('div');
+            rootEl.className = 'mzc-w3d';
+            rootEl.innerHTML = `
+                <canvas class="mzc-w3d-canvas" aria-hidden="true"></canvas>
+                <div class="mzc-w3d-vignette" aria-hidden="true"></div>
+                <div class="mzc-w3d-labels"></div>
+                <div class="mz-w3d-hud" data-mz-w3d-hud>
+                    <span class="mz-w3d-hud-dot" aria-hidden="true"></span>
+                    <button type="button" class="mz-w3d-btn" data-mz-w3d="rebuild" title="Ask the Map Agent to describe the whole world again">Rebuild world</button>
+                    <button type="button" class="mz-w3d-btn" data-mz-w3d="json" aria-expanded="false" title="Show the Map Agent's world spec">World JSON</button>
+                    <span class="mz-w3d-status" data-mz-w3d-status role="status" aria-live="polite"></span>
+                </div>
+                <div class="mz-w3d-json" data-mz-w3d="jsonpanel" hidden><button type="button" class="mz-w3d-json-x" data-mz-w3d="jsonclose" aria-label="Close world JSON">\u00d7</button><pre></pre></div>
+                <aside class="mz-w3d-card" hidden>
+                    <button type="button" class="mz-w3d-card-x" data-mz-w3d="cardclose" aria-label="Close">\u00d7</button>
+                    <small class="mz-w3d-card-kind"></small>
+                    <h4></h4>
+                    <p></p>
+                    <div class="mz-w3d-card-foot"><button type="button" class="mz-w3d-travel" data-mz-w3d="travel">Travel here</button><span class="mz-w3d-card-hint">Sends into the chat</span></div>
+                </aside>
+                <div class="mz-w3d-loading" data-mz-w3d="loading">Building the world\u2026</div>`;
+            canvas = rootEl.querySelector('.mzc-w3d-canvas');
+            labelsEl = rootEl.querySelector('.mzc-w3d-labels');
+            cardEl = rootEl.querySelector('.mz-w3d-card');
+            jsonEl = rootEl.querySelector('.mz-w3d-json');
+            statusEl = rootEl.querySelector('[data-mz-w3d-status]');
+            hudEl = rootEl.querySelector('[data-mz-w3d-hud]');
+            loadEl = rootEl.querySelector('[data-mz-w3d="loading"]');
+        }
+        chart.replaceChildren(rootEl);
+        bindRoot(rootEl);
+        return rootEl;
+    }
+
+    function showLoading(show) {
+        if (loadEl) loadEl.hidden = !show;
+    }
+
+    function bindRoot(root) {
+        if (boundRoot === root) return;
+        boundRoot = root;
+        root.addEventListener('contextmenu', event => event.preventDefault());
+        root.addEventListener('pointerdown', onPointerDown);
+        root.addEventListener('pointermove', onPointerMove);
+        root.addEventListener('pointerup', onPointerUp);
+        root.addEventListener('pointercancel', onPointerUp);
+        root.addEventListener('wheel', onWheel, { passive: false });
+        root.addEventListener('click', onClick);
+    }
+
+    /** A rebuild of the chart root (mode switch, paint) drops our DOM; restore it. */
+    function reattachRoot() {
+        const chart = host.els().chart;
+        if (!rootEl || !chart) return;
+        if (rootEl.parentElement !== chart) {
+            chart.replaceChildren(rootEl);
+            boundRoot = rootEl;
+        }
+    }
+
+    /* ---------- Three lazy load ---------- */
+
+    function startLoad() {
+        if (loadState === 'loading' || loadState === 'ready' || loadState === 'failed') return;
+        loadState = 'loading';
+        refreshStatus();
+        showLoading(true);
+        (async () => {
+            let mod = null;
+            try {
+                mod = await import('../vendor/three.module.js');
+            } catch (error) {
+                console.warn(`${LOG} Three.js failed to load`, error);
+                fail('Three.js failed to load');
+                return;
+            }
+            if (!world3dActive()) {
+                // the user left the mode while the module was in flight
+                loadState = 'idle';
+                showLoading(false);
+                return;
+            }
+            try {
+                const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'high-performance' });
+                if (!gl) {
+                    fail('WebGL2 is unavailable');
+                    return;
+                }
+                THREE = mod;
+                renderer = new THREE.WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true, powerPreference: 'high-performance' });
+                renderer.setClearColor(0x000000, 0);
+                renderer.outputColorSpace = THREE.SRGBColorSpace;
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                renderer.shadowMap.autoUpdate = false;
+                renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                renderer.toneMappingExposure = 1.12;
+                camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -8000, 8000);
+                basis = new THREE.Matrix4();
+                loadState = 'ready';
+                showLoading(false);
+                refreshStatus();
+                announceReady();
+            } catch (error) {
+                console.warn(`${LOG} WebGL2 renderer failed`, error);
+                fail(String(error?.message || error));
+            }
+        })();
+    }
+
+    function fail(reason) {
+        failed = true;
+        loadState = 'failed';
+        showLoading(false);
+        if (loadEl) loadEl.textContent = '3D unavailable';
+        refreshStatus();
+        console.warn(`${LOG} falling back to the diorama: ${reason}`);
+        try {
+            window.dispatchEvent(new CustomEvent('meziverse-world', { detail: { type: '3d-fallback', reason } }));
+        } catch { /* no window */ }
+    }
+
+    function announceReady() {
+        try {
+            window.dispatchEvent(new CustomEvent('meziverse-world', { detail: { type: '3d-ready' } }));
+        } catch { /* no window */ }
+    }
+
+    /* ---------- model: story places, context places, landmarks ---------- */
+
+    function buildModel() {
+        const atlas = host.atlas();
+        const layout = host.layout();
+        const derived = host.derived();
+        const rawRecord = worldStore();
+        const spec = resolveWorldSpec(rawRecord);
+        const world = spec.world;
+        const arch = world.architecture;
+        const record = rawRecord ? rawRecord : {};
+        const chatSeed = hashStr(`${rawRecord ? world.name : ''}|${world.genre}|${world.era}|${host.lastSignature?.() || ''}`.slice(0, 96));
+        const rng = randFrom(chatSeed || 7);
+        const nowId = derived?.nowId || '';
+        const classes = host.lotClasses?.() || null;
+        const items = layout?.items || {};
+
+        const bounds = storyBounds(layout);
+        const storyCenter = { x: (bounds.x0 + bounds.x1) / 2, y: (bounds.y0 + bounds.y1) / 2 };
+
+        const anchorOfItem = item => {
+            if (!item) return null;
+            if (item.plan) return { x: item.plan.ax, y: item.plan.ay };
+            return { x: item.ax, y: item.ay };
+        };
+        const anchorForId = id => {
+            if (!id) return null;
+            const it = items[id];
+            if (it) return anchorOfItem(it);
+            const a = layout?.anchor?.(id);
+            return a ? { x: a.ax, y: a.ay } : null;
+        };
+
+        const flatAnchors = [];
+        for (const it of layout?.order || []) {
+            if (Number.isFinite(it.ax) && Number.isFinite(it.ay)) flatAnchors.push([it.ax, it.ay]);
+        }
+
+        /* story places: physical nodes (containers stay labels) */
+        const places = [];
+        const territories = [];
+        const seen = new Set();
+        for (const node of Object.values(atlas?.nodes || {})) {
+            if (!node || seen.has(node.id)) continue;
+            seen.add(node.id);
+            if (node.kind === 'mobile' || node.kind === 'transient') continue;
+            const item = items[node.id];
+            const kids = (node.children || [])
+                .map(id => atlas.nodes[id])
+                .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient');
+            // a room of a parent plate's plan: the plan draws it already
+            if (item && item.room) continue;
+            // a container: any packed layout item with children and no room plan of its own
+            // (regions, cities and lots that only ring their child places)
+            const container = !!(item && !item.plan && Array.isArray(item.kids) && item.kids.length > 0);
+            const anchor = item ? anchorOfItem(item) : anchorForId(node.id);
+            if (container) {
+                if (anchor) territories.push({
+                    id: node.id, key: node.key, name: node.name, level: node.level,
+                    x: anchor.x, y: anchor.y, z: GROUND_Z + 14, priority: (node.level === 0 ? 1 : 2) + node.visits.length * 0.01,
+                });
+                continue;
+            }
+            if (!item || !anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) continue;
+
+            const override = spec.places[node.id] || null;
+            const seedKey = node.id;
+            const defaultsFloors = Math.round(arch.minHeight + (arch.maxHeight - arch.minHeight) * rnd01('floors', seedKey, node.fold));
+            const planRoomBase = 12 + Math.min(7, clampNum(override?.floors ?? defaultsFloors, 1, 24)) * 2.7;
+            const indoor = classes ? classes.get(node.id) !== 'outdoor' : node.visits.some(v => atlas.observations?.[v]?.locationTag && /outdoor/i.test(String(atlas.observations[v].locationTag))) ? false : true;
+            const kind = override?.kind ?? 'other';
+            const style = {
+                kind,
+                floors: clampNum(override?.floors ?? defaultsFloors, 1, 24),
+                footprint: clampNum(override?.footprint ?? (0.85 + rnd01('fp', seedKey) * 0.3), 0.5, 3.5),
+                roof: override?.roof ?? arch.roof,
+                wall: override?.wall ?? world.materials.wall,
+                roofColor: override?.roofColor ?? world.materials.roof,
+                accent: override?.accent ?? world.palette.accent,
+                landmark: override?.landmark === true,
+                windows: override?.windows !== false,
+                trees: clampNum(override?.trees ?? 0, 0, 16),
+                note: override?.note || '',
+            };
+            // per-place tone variation so a street of one material still reads as many buildings
+            const tone = 0.9 + rnd01('tone', seedKey) * 0.2;
+            const plan = item.plan && Array.isArray(item.plan.rooms) && item.plan.rooms.length
+                ? {
+                    x: item.plan.ax, y: item.plan.ay,
+                    rooms: item.plan.rooms.map((r, i) => ({
+                        key: `${node.id}:r${i}`,
+                        x: (Number.isFinite(r.ax) ? r.ax : item.plan.ax + r.x) + r.w / 2,
+                        y: (Number.isFinite(r.ay) ? r.ay : item.plan.ay + r.y) + r.h / 2,
+                        w: Math.max(8, r.w), h: Math.max(8, r.h),
+                        name: r.name || '',
+                    })),
+                }
+                : null;
+            let height;
+            const outdoorKind = style.kind === 'outdoor' || style.kind === 'park' || style.kind === 'garden' || style.kind === 'plaza';
+            if (plan) {
+                height = outdoorKind ? 2.4 : planRoomBase;   // per-room storey height
+            } else {
+                const tall = style.kind === 'tower' || style.kind === 'office' ? 1.28 : 1;
+                height = outdoorKind ? 2.0 : style.floors * FLOOR_H * tall;
+            }
+            const halfW = plan ? 0 : clampNum(34 * style.footprint, 16, 96);
+            const halfD = plan ? 0 : clampNum(34 * style.footprint, 16, 96);
+            const place = {
+                id: node.id, key: node.key, name: node.name, level: node.level,
+                x: anchor.x, y: anchor.y,
+                isNow: node.id === nowId,
+                visits: node.visits.length,
+                stops: node.stops || 0,
+                indoor,
+                style, tone,
+                halfW, halfD,
+                height,
+                plan,
+                trees: style.trees,
+                isSelected: host.selectedKey() === node.key,
+            };
+            places.push(place);
+            flatAnchors.push([anchor.x, anchor.y]);
+            if (plan) for (const r of plan.rooms.slice(0, 40)) flatAnchors.push([r.x, r.y]);
+            if (style.trees) {
+                for (let i = 0; i < style.trees; i += 1) {
+                    const a = rng() * Math.PI * 2;
+                    const d = Math.max(halfW, halfD, 24) + 22 + rng() * 34;
+                    flatAnchors.push([anchor.x + Math.cos(a) * d, anchor.y + Math.sin(a) * d]);
+                }
+            }
+        }
+
+        const nowPlace = places.find(p => p.isNow) || null;
+        const nowAnchor = nowPlace ? { x: nowPlace.x, y: nowPlace.y } : anchorForId(nowId) || storyCenter;
+
+        /* context places (the Map Agent's surroundings) */
+        const context = [];
+        const ctxEntries = Object.entries(spec.context).slice(0, 70);
+        for (const [id, c] of ctxEntries) {
+            let anchor = null;
+            if (c.at === 'now' || !c.at) anchor = nowAnchor;
+            else anchor = anchorForId(c.at) || nowAnchor;
+            const [dx, dy] = DIR_VEC[c.dir] || DIR_VEC.e;
+            const spread = (rnd01('ctx', id, c.name) - 0.5) * 30;
+            const x = anchor.x + dx * c.dist * DIST_UNIT + (-dy) * spread;
+            const y = anchor.y + dy * c.dist * DIST_UNIT + (dx) * spread;
+            const seed = `ctx|${id}|${c.name}`;
+            const kind = c.kind || 'other';
+            const outdoor = kind === 'park' || kind === 'garden' || kind === 'plaza' || kind === 'outdoor';
+            const footprint = clampNum(c.footprint, 0.5, 3.5);
+            const halfW = clampNum(34 * footprint, 16, 92);
+            const halfD = clampNum(34 * footprint, 16, 92);
+            const height = outdoor ? 2.0 : clampNum(c.floors, 1, 24) * FLOOR_H * (0.8 + rnd01('ctxh', seed) * 0.2);
+            const entry = {
+                id, name: c.name, kind, description: c.description, travelable: c.travelable,
+                at: c.at, dir: c.dir, dist: c.dist,
+                x, y, halfW, halfD, height,
+                roof: c.roof,
+                wall: c.wall,
+                roofColor: c.roofColor,
+                accent: c.accent,
+                floors: c.floors,
+                windows: true,
+                trees: outdoor ? 4 : Math.round(rnd01('ctxt', seed) * 2),
+                outdoor,
+                tone: 0.9 + rnd01('ctxtone', seed) * 0.2,
+                landmark: false,
+            };
+            context.push(entry);
+            flatAnchors.push([x, y]);
+        }
+
+        /* the world's far landmarks */
+        const landmarks = (world.landmarks || []).map((l, i) => {
+            const [dx, dy] = DIR_VEC[l.dir] || DIR_VEC.n;
+            const radius = 420 + rnd01('lmr', i, l.name) * 260;
+            return {
+                ...l, index: i,
+                x: storyCenter.x + dx * radius,
+                y: storyCenter.y + dy * radius,
+                radius,
+            };
+        });
+
+        /* terrain extents around every place */
+        let x0 = bounds.x0, x1 = bounds.x1, y0 = bounds.y0, y1 = bounds.y1;
+        for (const [ax, ay] of flatAnchors) { x0 = Math.min(x0, ax); x1 = Math.max(x1, ax); y0 = Math.min(y0, ay); y1 = Math.max(y1, ay); }
+        for (const l of landmarks) { x0 = Math.min(x0, l.x); x1 = Math.max(x1, l.x); y0 = Math.min(y0, l.y); y1 = Math.max(y1, l.y); }
+        const cx = (x0 + x1) / 2;
+        const cy = (y0 + y1) / 2;
+        const halfW = Math.max(360, (x1 - x0) / 2 + MARGIN);
+        const halfH = Math.max(300, (y1 - y0) / 2 + MARGIN);
+
+        /* terrain height function: flat under every place/road, hills outside, basins for water */
+        const flatSpan = 130;
+        const outerSpan = 420;
+        const amp = 20 + world.terrain.relief * 95;
+        const basinDepth = 26 + world.terrain.water * 84;
+        const seed = (chatSeed ^ 0x9e3779b9) >>> 0;
+        const zAt = (x, y) => {
+            let minD = Infinity;
+            for (let i = 0; i < flatAnchors.length; i += 1) {
+                const f = flatAnchors[i];
+                const d = Math.hypot(x - f[0], y - f[1]);
+                if (d < minD) minD = d;
+            }
+            const outer = smoothstep(flatSpan, flatSpan + outerSpan, minD);
+            const n = fbm(x / 420, y / 420, seed, 3);
+            const n2 = fbm(x / 780 + 17, y / 780 - 9, seed + 7, 2);
+            const hill = (n * 0.75 + n2 * 0.35) * amp * outer;
+            let basin = 0;
+            if (world.terrain.water > 0.02) {
+                const b = fbm(x / 640 + 4.3, y / 640 + 9.7, seed + 19, 2);
+                const th = 0.68 - world.terrain.water * 0.26;
+                basin = Math.max(0, (b - th) / (1 - th + 0.001)) * basinDepth * outer;
+            }
+            return hill - basin;
+        };
+
+        return {
+            spec, world, record, places, context, landmarks, territories,
+            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed,
+            anchors: flatAnchors, nowId, nowPlace,
+            empty: !rawRecord || (!rawRecord.world && !places.length),
+        };
+    }
+
+    /* ---------- scene construction ---------- */
+
+    function makeMaterial(color, { rough = 0.88, metal = 0.02, flat = true, emissive = null, emissiveIntensity = 0, transparent = false, opacity = 1 } = {}) {
+        const mat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(color),
+            roughness: rough,
+            metalness: metal,
+            flatShading: flat,
+            transparent,
+            opacity,
+        });
+        if (emissive) {
+            mat.emissive = new THREE.Color(emissive);
+            mat.emissiveIntensity = emissiveIntensity;
+        }
+        return mat;
+    }
+
+    function shadeMat(hex, factor) {
+        const c = new THREE.Color(hex);
+        const hsl = { h: 0, s: 0, l: 0 };
+        c.getHSL(hsl);
+        c.setHSL(hsl.h, hsl.s, clampNum(hsl.l * factor, 0.02, 0.96));
+        return `#${c.getHexString()}`;
+    }
+
+    function buildSceneData(data) {
+        const { world } = data;
+        const mats = {
+            wall: makeMaterial(world.materials.wall),
+            roof: makeMaterial(world.materials.roof, { rough: 0.78 }),
+            ground: makeMaterial(shadeMat(world.palette.ground, 0.62), { rough: 0.98 }),
+            pad: makeMaterial(shadeMat(world.materials.road, 0.92), { rough: 0.96 }),
+            road: makeMaterial(world.materials.road, { rough: 0.94, flat: false }),
+            trunk: makeMaterial(shadeMat(world.materials.roof, 0.55), { rough: 0.95 }),
+            accent: makeMaterial(world.palette.accent, { rough: 0.6, metal: 0.15 }),
+            glass: makeMaterial(world.materials.glass, { rough: 0.25, metal: 0.35, emissive: '#ffd27a', emissiveIntensity: 0.05 }),
+        };
+        const local = new Map();
+
+        const wallFor = hex => {
+            const key = `w|${hex}`;
+            if (!local.has(key)) local.set(key, makeMaterial(hex));
+            return local.get(key);
+        };
+        const roofFor = hex => {
+            const key = `r|${hex}`;
+            if (!local.has(key)) local.set(key, makeMaterial(hex, { rough: 0.76 }));
+            return local.get(key);
+        };
+        const allMats = () => [...Object.values(mats), ...local.values()];
+
+        /* simple base roof geometries */
+        const geos = {
+            flatSlab: new THREE.BoxGeometry(1, 1, 1),
+            box: new THREE.BoxGeometry(1, 1, 1),
+            cone: new THREE.ConeGeometry(1, 1, 8).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+            dome: new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2),
+            ico: new THREE.IcosahedronGeometry(1, 1),
+            trunk: new THREE.CylinderGeometry(0.55, 0.8, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+            canopy: new THREE.ConeGeometry(1, 1, 7).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+        };
+        const extraGeos = [];
+        const makeGeo = (verts) => {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+            g.computeVertexNormals();
+            extraGeos.push(g);
+            return g;
+        };
+        const gableGeo = (w, d, h) => {
+            const x0 = -w / 2, x1 = w / 2, y0 = -d / 2, y1 = d / 2;
+            return makeGeo([
+                x0, 0, h, x1, 0, h, x1, y1, 0, x0, 0, h, x1, y1, 0, x0, y1, 0,
+                x0, y0, 0, x1, y0, 0, x1, 0, h, x0, y0, 0, x1, 0, h, x0, 0, h,
+                x1, y0, 0, x1, y1, 0, x1, 0, h,
+                x0, y1, 0, x0, y0, 0, x0, 0, h,
+            ]);
+        };
+        const hipGeo = (w, d, h) => {
+            const x0 = -w / 2, x1 = w / 2, y0 = -d / 2, y1 = d / 2;
+            return makeGeo([
+                x1, y1, 0, x0, y1, 0, 0, 0, h,
+                x0, y0, 0, x1, y0, 0, 0, 0, h,
+                x1, y0, 0, x1, y1, 0, 0, 0, h,
+                x0, y1, 0, x0, y0, 0, 0, 0, h,
+            ]);
+        };
+        const roofExtras = [];
+
+        function roofObject(type, w, d, baseH, mat) {
+            const group = new THREE.Group();
+            const minSide = Math.min(w, d);
+            if (type === 'none') return group;
+            if (type === 'flat') {
+                const slab = new THREE.Mesh(geos.flatSlab, mat);
+                slab.scale.set(w + 3.2, d + 3.2, 2.4);
+                slab.position.z = 1.2;
+                slab.castShadow = true;
+                slab.receiveShadow = true;
+                group.add(slab);
+                return group;
+            }
+            if (type === 'gable') {
+                const h = Math.max(9, minSide * 0.34);
+                const g = d > w ? gableGeo(d, w, h) : gableGeo(w, d, h);
+                const m = new THREE.Mesh(g, mat);
+                if (d > w) m.rotation.z = Math.PI / 2;
+                m.castShadow = true;
+                group.add(m);
+                return group;
+            }
+            if (type === 'hip') {
+                const h = Math.max(9, minSide * 0.44);
+                const m = new THREE.Mesh(hipGeo(w + 4, d + 4, h), mat);
+                m.castShadow = true;
+                group.add(m);
+                return group;
+            }
+            if (type === 'dome') {
+                const m = new THREE.Mesh(geos.dome, mat);
+                m.scale.set(w / 2, d / 2, Math.max(12, minSide * 0.42));
+                m.castShadow = true;
+                group.add(m);
+                return group;
+            }
+            if (type === 'spire') {
+                const drumH = 12 + baseH * 0.16;
+                const drum = new THREE.Mesh(geos.box, mat);
+                drum.scale.set(w * 0.42, d * 0.42, drumH);
+                drum.position.z = drumH / 2;
+                drum.castShadow = true;
+                group.add(drum);
+                const spine = new THREE.Mesh(geos.cone, mat);
+                spine.scale.set(w * 0.29, d * 0.29, Math.max(22, minSide * 0.95));
+                spine.position.z = drumH;
+                spine.castShadow = true;
+                group.add(spine);
+                return group;
+            }
+            if (type === 'pagoda') {
+                let z = 0;
+                const tiers = 3;
+                for (let i = 0; i < tiers; i += 1) {
+                    const tw = (w + 14) * (1 - i * 0.2);
+                    const td = (d + 14) * (1 - i * 0.2);
+                    const th = Math.max(8, minSide * 0.26 * (1 - i * 0.15));
+                    const tier = new THREE.Mesh(hipGeo(tw, td, th), mat);
+                    tier.position.z = z;
+                    tier.castShadow = true;
+                    group.add(tier);
+                    z += th + Math.max(9, minSide * 0.16);
+                }
+                return group;
+            }
+            if (type === 'sawtooth') {
+                const count = Math.max(2, Math.round(w / 30));
+                const seg = w / count;
+                for (let i = 0; i < count; i += 1) {
+                    const g = gableGeo(seg * 0.96, d * 0.92, Math.max(7, seg * 0.42));
+                    const m = new THREE.Mesh(g, mat);
+                    m.position.x = -w / 2 + seg * (i + 0.5);
+                    m.castShadow = true;
+                    group.add(m);
+                }
+                return group;
+            }
+            // unknown roof types fall back to a flat slab
+            const slab = new THREE.Mesh(geos.flatSlab, mat);
+            slab.scale.set(w + 1.4, d + 1.4, 1.1);
+            slab.position.z = 0.55;
+            group.add(slab);
+            return group;
+        }
+
+        const root = new THREE.Group();
+        const seedRnd = randFrom(data.seed || 7);
+
+        /* tree spots are gathered while places are built */
+        const treeSpots = [];
+        const addTreesAround = (owner, x, y, radius, count) => {
+            for (let i = 0; i < count; i += 1) {
+                const a = rnd01('trea', owner.id, i) * Math.PI * 2;
+                const d = radius + 4 + rnd01('tred', owner.id, i) * Math.max(14, radius * 0.75);
+                treeSpots.push([x + Math.cos(a) * d, y + Math.sin(a) * d, 0.8 + rnd01('treh', owner.id, i) * 0.6]);
+            }
+        };
+
+        /* terrain */
+        const segX = clampNum(Math.round(data.halfW / 15), 48, 128);
+        const segY = clampNum(Math.round(data.halfH / 15), 44, 128);
+        const terrainGeo = new THREE.PlaneGeometry(data.halfW * 2, data.halfH * 2, segX, segY);
+        const pos = terrainGeo.attributes.position;
+        const colors = new Float32Array(pos.count * 3);
+        const cBase = new THREE.Color(world.palette.ground);
+        const cGreen = new THREE.Color(world.terrain.pattern === 'snowy' ? '#b9c6c4' : world.terrain.pattern === 'sandy' ? '#8c9a63' : '#5a8a4e');
+        const cRock = new THREE.Color(world.terrain.pattern === 'rocky' ? '#8a7f70' : '#847e75');
+        const cRoad = new THREE.Color(world.materials.road);
+        const cSnow = new THREE.Color('#eef2f5');
+        const cSand = new THREE.Color('#d8c291');
+        const cWet = new THREE.Color(world.terrain.pattern === 'alien' ? world.palette.accent : '#6e6654');
+        const cAlien = new THREE.Color(world.palette.accent);
+        const pattern = world.terrain.pattern;
+        const tmp = new THREE.Color();
+        const flatAnchorsArr = data.anchors;
+        const waterOn = world.terrain.water > 0.02;
+        for (let i = 0; i < pos.count; i += 1) {
+            const lx = pos.getX(i);
+            const ly = pos.getY(i);
+            const wx = data.cx + lx;
+            const wy = data.cy + ly;
+            const z = data.zAt(wx, wy);
+            pos.setZ(i, z);
+            // distance to the nearest anchor again for the ground colour
+            let minD = Infinity;
+            for (let k = 0; k < flatAnchorsArr.length; k += 1) {
+                const f = flatAnchorsArr[k];
+                const d = Math.hypot(wx - f[0], wy - f[1]);
+                if (d < minD) minD = d;
+            }
+            const outer = smoothstep(90, 480, minD);
+            tmp.copy(cBase);
+            if (pattern === 'grassy' || pattern === 'farmland') tmp.lerp(cGreen, 0.62 * world.terrain.green + 0.08);
+            if (pattern === 'urban' || pattern === 'industrial') tmp.lerp(cRoad, 0.32 + 0.28 * world.density);
+            if (pattern === 'sandy') tmp.lerp(cSand, 0.62);
+            if (pattern === 'snowy') tmp.lerp(cSnow, 0.74);
+            if (pattern === 'rocky') tmp.lerp(cRock, 0.55);
+            if (pattern === 'alien') tmp.lerp(cAlien, 0.26);
+            if (pattern === 'grassy' || pattern === 'farmland') tmp.lerp(cRock, smoothstep(data.amp * 0.5, data.amp * 1.05, z) * (0.35 + world.terrain.rock * 0.5));
+            else tmp.lerp(cRock, smoothstep(data.amp * 0.55, data.amp * 1.1, z) * world.terrain.rock);
+            tmp.lerp(cWet, clampNum(-z / 45, 0, 0.72));
+            tmp.lerp(cSnow, Math.max(0, smoothstep(data.amp * 0.72, data.amp * 1.05, z)) * (pattern === 'snowy' ? 0.5 : 0.18) * world.terrain.relief);
+            tmp.lerp(cRoad, (1 - outer) * (pattern === 'urban' || pattern === 'industrial' ? 0.8 : 0.42));
+            colors[i * 3] = tmp.r;
+            colors[i * 3 + 1] = tmp.g;
+            colors[i * 3 + 2] = tmp.b;
+        }
+        terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        terrainGeo.computeVertexNormals();
+        const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: false });
+        const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+        terrain.receiveShadow = true;
+        terrain.position.set(data.cx, data.cy, 0);
+        root.add(terrain);
+
+        /* water */
+        let water = null;
+        if (waterOn) {
+            const waterGeo = new THREE.PlaneGeometry(data.halfW * 2, data.halfH * 2);
+            const waterMat = new THREE.MeshStandardMaterial({
+                color: new THREE.Color(world.palette.water),
+                roughness: 0.16,
+                metalness: 0.25,
+                transparent: true,
+                opacity: 0.86,
+            });
+            water = new THREE.Mesh(waterGeo, waterMat);
+            water.position.set(data.cx, data.cy, WATER_Z);
+            water.receiveShadow = true;
+            root.add(water);
+        }
+
+        /* cut plinth */
+        const plinthTop = -(data.basinDepth + 14);
+        const plinthH = 86;
+        const plinthGeo = new THREE.BoxGeometry(data.halfW * 2, data.halfH * 2, plinthH);
+        const plinth = new THREE.Mesh(plinthGeo, mats.ground);
+        plinth.position.set(data.cx, data.cy, plinthTop - plinthH / 2);
+        plinth.receiveShadow = true;
+        root.add(plinth);
+
+        /* windows gather here: one instanced mesh for every building */
+        const windowMatrices = [];
+        const dummy = new THREE.Object3D();
+        const pushWindow = (x, y, z, sx, sy, sz) => {
+            if (windowMatrices.length >= WINDOW_CAP) return;
+            dummy.position.set(x, y, z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            windowMatrices.push(dummy.matrix.clone());
+        };
+        const addWindowGrid = (bx, by, zBase, w, d, floors, floorH = FLOOR_H) => {
+            const rows = Math.min(floors, 11);
+            const colsX = clampNum(Math.round(d / 16), 1, 5);
+            const colsY = clampNum(Math.round(w / 16), 1, 5);
+            for (let f = 0; f < rows; f += 1) {
+                const wz = zBase + floorH * 0.5 + f * floorH;
+                const rowH = floorH * 0.36;
+                const ww = Math.max(2.4, Math.min(4.6, (w / colsY) * 0.42));
+                const wd = Math.max(2.4, Math.min(4.6, (d / colsX) * 0.42));
+                for (let c = 0; c < colsX; c += 1) {
+                    const oy = ((c + 0.5) / colsX - 0.5) * d * 0.72;
+                    pushWindow(bx + w / 2 + 0.2, by + oy, wz, 0.3, wd, rowH);
+                    pushWindow(bx - w / 2 - 0.2, by + oy, wz, 0.3, wd, rowH);
+                }
+                for (let c = 0; c < colsY; c += 1) {
+                    const ox = ((c + 0.5) / colsY - 0.5) * w * 0.72;
+                    pushWindow(bx + ox, by + d / 2 + 0.2, wz, ww, 0.3, rowH);
+                    pushWindow(bx + ox, by - d / 2 - 0.2, wz, ww, 0.3, rowH);
+                }
+            }
+        };
+
+        const addBuilding = (b) => {
+            const group = new THREE.Group();
+            group.position.set(b.x, b.y, GROUND_Z);
+            const wallMat = wallFor(b.wall);
+            const roofMat = roofFor(b.roofColor);
+            const body = new THREE.Mesh(geos.box, wallMat);
+            body.position.z = b.height / 2;
+            body.scale.set(b.halfW * 2, b.halfD * 2, Math.max(0.8, b.height));
+            body.castShadow = true;
+            body.receiveShadow = true;
+            group.add(body);
+            if (b.outdoor) return;
+            const roof = roofObject(b.roof, b.halfW * 2, b.halfD * 2, b.height, roofMat);
+            roof.position.z = b.height;
+            group.add(roof);
+            if (b.landmark) {
+                const beacon = new THREE.Mesh(geos.box, mats.accent);
+                beacon.scale.set(3.2, 3.2, 11);
+                beacon.position.z = b.height + roofHeightFor(b.roof, b.halfW * 2, b.halfD * 2, b.height) + 5.5;
+                beacon.castShadow = true;
+                group.add(beacon);
+            }
+            root.add(group);
+            if (b.windows !== false && b.floors >= 1) addWindowGrid(b.x, b.y, GROUND_Z, b.halfW * 2, b.halfD * 2, b.floors);
+        };
+
+        /* ground pads + buildings for story places */
+        for (const p of data.places) {
+            const wall = shadeMat(p.style.wall, p.tone);
+            const roofColor = shadeMat(p.style.roofColor, p.tone);
+            if (p.plan) {
+                const outdoorKind = p.style.kind === 'park' || p.style.kind === 'garden' || p.style.kind === 'plaza' || p.style.outdoor;
+                const roomFloor = FLOOR_H * 0.68;
+                for (const r of p.plan.rooms) {
+                    const hgt = outdoorKind ? 2.0 : clampNum(p.height + rnd01('roomh', p.id, r.key) * 8, 12, 36);
+                    r.hgt = hgt;
+                    r.outdoor = outdoorKind;
+                    const slab = new THREE.Mesh(geos.flatSlab, mats.pad);
+                    slab.position.set(r.x, r.y, GROUND_Z - 0.55);
+                    slab.scale.set(r.w + 6, r.h + 6, 1.5);
+                    slab.receiveShadow = true;
+                    root.add(slab);
+                }
+                // the lot's overall pad
+                let lx0 = Infinity, lx1 = -Infinity, ly0 = Infinity, ly1 = -Infinity;
+                for (const r of p.plan.rooms) {
+                    lx0 = Math.min(lx0, r.x - r.w / 2); lx1 = Math.max(lx1, r.x + r.w / 2);
+                    ly0 = Math.min(ly0, r.y - r.h / 2); ly1 = Math.max(ly1, r.y + r.h / 2);
+                }
+                const lot = new THREE.Mesh(geos.flatSlab, mats.pad);
+                lot.position.set((lx0 + lx1) / 2, (ly0 + ly1) / 2, GROUND_Z - 0.65);
+                lot.scale.set(Math.max(20, lx1 - lx0 + 24), Math.max(20, ly1 - ly0 + 24), 1.6);
+                lot.receiveShadow = true;
+                root.add(lot);
+                // plan rooms are in world coordinates, so they are drawn straight on the root
+                for (const r of p.plan.rooms) {
+                    const box = new THREE.Mesh(geos.box, r.outdoor ? roofFor(roofColor) : wallFor(wall));
+                    box.position.set(r.x, r.y, GROUND_Z + r.hgt / 2);
+                    box.scale.set(r.w, r.h, r.hgt);
+                    box.castShadow = true;
+                    box.receiveShadow = true;
+                    root.add(box);
+                    if (!r.outdoor && p.style.windows && r.hgt > 6) {
+                        addWindowGrid(r.x, r.y, GROUND_Z, r.w, r.h, Math.max(1, Math.round(r.hgt / roomFloor)), roomFloor);
+                    }
+                    if (!r.outdoor && p.style.roof !== 'flat' && p.style.roof !== 'none') {
+                        const roof = roofObject(p.style.roof, r.w, r.h, r.hgt, roofFor(roofColor));
+                        roof.position.set(r.x, r.y, GROUND_Z + r.hgt);
+                        root.add(roof);
+                    }
+                }
+            } else if (p.style.kind === 'park' || p.style.kind === 'garden' || p.style.plaza || p.style.kind === 'outdoor') {
+                const pad = new THREE.Mesh(geos.flatSlab, mats.pad);
+                pad.position.set(p.x, p.y, GROUND_Z - 0.6);
+                pad.scale.set(p.halfW * 2 + 18, p.halfD * 2 + 18, 1.4);
+                pad.receiveShadow = true;
+                root.add(pad);
+                if (p.style.kind !== 'plaza') addTreesAround(p, p.x, p.y, Math.max(p.halfW, p.halfD) * 0.55, Math.max(4, p.style.trees || 5));
+            } else {
+                const pad = new THREE.Mesh(geos.flatSlab, mats.pad);
+                pad.position.set(p.x, p.y, GROUND_Z - 0.65);
+                pad.scale.set(p.halfW * 2 + 18, p.halfD * 2 + 18, 1.6);
+                pad.receiveShadow = true;
+                root.add(pad);
+                addBuilding({
+                    x: p.x, y: p.y, halfW: p.halfW, halfD: p.halfD, height: p.height,
+                    wall, roofColor, roof: p.style.roof, floors: p.style.floors,
+                    windows: p.style.windows, landmark: p.style.landmark,
+                });
+            }
+            if (p.trees && !(p.style.kind === 'park' || p.style.kind === 'garden' || p.style.plaza || p.style.kind === 'outdoor')) {
+                addTreesAround(p, p.x, p.y, Math.max(p.halfW, p.halfD) + 22, p.trees);
+            }
+        }
+
+        /* context places: the agent's surroundings, travel-ready */
+        for (const c of data.context) {
+            const wall = shadeMat(c.wall, c.tone);
+            const roofColor = shadeMat(c.roofColor, c.tone);
+            const pad = new THREE.Mesh(geos.flatSlab, mats.pad);
+            pad.position.set(c.x, c.y, GROUND_Z - 0.65);
+            pad.scale.set(c.halfW * 2 + 18, c.halfD * 2 + 18, 1.6);
+            pad.receiveShadow = true;
+            root.add(pad);
+            if (c.outdoor) {
+                if (c.kind !== 'plaza') addTreesAround(c, c.x, c.y, Math.max(c.halfW, c.halfD) * 0.55, Math.max(3, c.trees));
+            } else {
+                addBuilding({
+                    x: c.x, y: c.y, halfW: c.halfW, halfD: c.halfD, height: c.height,
+                    wall, roofColor, roof: c.roof, floors: c.floors,
+                    windows: c.windows, landmark: c.landmark,
+                });
+            }
+            if (c.trees && !c.outdoor) addTreesAround(c, c.x, c.y, Math.max(c.halfW, c.halfD) + 20, c.trees);
+        }
+
+        /* far landmarks */
+        for (const l of data.landmarks) {
+            const color = l.color || world.palette.accent;
+            const lm = new THREE.Group();
+            lm.position.set(l.x, l.y, 0);
+            const h = clampNum(l.height, 1, 18) * 26;
+            const mat = makeMaterial(color, { rough: 0.72, metal: 0.08 });
+            root.add(lm);
+            const addBox = (sx, sy, sz, x, y, z, m = mat) => {
+                const mesh = new THREE.Mesh(geos.box, m);
+                mesh.position.set(x, y, z);
+                mesh.scale.set(sx, sy, sz);
+                mesh.castShadow = true;
+                lm.add(mesh);
+                return mesh;
+            };
+            if (l.kind === 'tower' || l.kind === 'towerblock' || l.kind === 'spire') {
+                addBox(30, 30, h, 0, 0, h / 2);
+                if (l.kind === 'spire') {
+                    const spire = new THREE.Mesh(geos.cone, mat);
+                    spire.scale.set(13, 13, h * 0.55);
+                    spire.position.z = h;
+                    spire.castShadow = true;
+                    lm.add(spire);
+                }
+            } else if (l.kind === 'dome') {
+                addBox(48, 48, h * 0.5, 0, 0, h * 0.25);
+                const dome = new THREE.Mesh(geos.dome, mat);
+                dome.scale.set(30, 30, h * 0.6);
+                dome.position.z = h * 0.5;
+                dome.castShadow = true;
+                lm.add(dome);
+            } else if (l.kind === 'wall') {
+                addBox(130, 12, h * 0.5, 0, 0, h * 0.25);
+            } else if (l.kind === 'arch') {
+                addBox(13, 13, h * 0.7, -30, 0, h * 0.35);
+                addBox(13, 13, h * 0.7, 30, 0, h * 0.35);
+                addBox(74, 13, 11, 0, 0, h * 0.7);
+            } else if (l.kind === 'bridge') {
+                addBox(170, 17, 8, 0, 0, h * 0.22);
+                addBox(11, 26, h * 0.24, -56, 0, h * 0.1);
+                addBox(11, 26, h * 0.24, 56, 0, h * 0.1);
+            } else if (l.kind === 'statue') {
+                addBox(17, 17, h * 0.35, 0, 0, h * 0.17);
+                const fig = new THREE.Mesh(geos.cone, mat);
+                fig.scale.set(9, 9, h * 0.65);
+                fig.position.z = h * 0.35;
+                fig.castShadow = true;
+                lm.add(fig);
+            } else if (l.kind === 'tree') {
+                const canopy = new THREE.Mesh(geos.canopy, makeMaterial(shadeMat(world.terrain.pattern === 'snowy' ? '#dfe9ea' : world.materials.wall, 0.8), { rough: 0.95 }));
+                canopy.scale.set(34, 34, h);
+                canopy.position.z = 8;
+                canopy.castShadow = true;
+                lm.add(canopy);
+            } else if (l.kind === 'rock') {
+                const rock = new THREE.Mesh(geos.ico, mat);
+                rock.scale.set(34, 25, Math.max(15, h * 0.5));
+                rock.position.z = h * 0.2;
+                rock.castShadow = true;
+                lm.add(rock);
+            } else if (l.kind === 'ruin') {
+                for (let i = 0; i < 4; i += 1) addBox(11, 11, h * (0.4 + (i % 2) * 0.25), -34 + i * 22, 0, h * 0.22);
+            } else if (l.kind === 'sign') {
+                addBox(6, 6, h * 0.8, 0, 0, h * 0.4);
+                addBox(42, 6, 22, 15, 0, h * 0.78);
+            } else {
+                addBox(34, 34, Math.max(11, h * 0.5), 0, 0, Math.max(11, h * 0.5) / 2);
+            }
+        }
+
+        /* roads between neighbouring story places */
+        const roadNodes = data.places.filter(p => !p.plan && p.style.kind !== 'outdoor' || p.plan).slice(0, 80);
+        const roadEdges = [];
+        const linked = new Set();
+        for (const a of roadNodes) {
+            let best = null;
+            let bestD = Infinity;
+            for (const b of roadNodes) {
+                if (a === b) continue;
+                const d = Math.hypot(a.x - b.x, a.y - b.y);
+                if (d < 20 || d > 900) continue;
+                const pair = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+                if (linked.has(pair)) continue;
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            if (best) {
+                const pair = a.id < best.id ? `${a.id}|${best.id}` : `${best.id}|${a.id}`;
+                if (!linked.has(pair)) {
+                    linked.add(pair);
+                    roadEdges.push([a, best, bestD]);
+                }
+            }
+        }
+        for (const [a, b, d] of roadEdges) {
+            const w = clampNum(10 - d / 140, 4.5, 10);
+            const road = new THREE.Mesh(geos.box, mats.road);
+            road.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, 0.42);
+            road.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
+            road.scale.set(d, w, 0.8);
+            road.receiveShadow = true;
+            root.add(road);
+        }
+
+        /* trees: instanced trunks and canopies (spot gathering happened while places were built) */
+        const scatter = clampNum(Math.round(world.terrain.green * 160 + world.density * 30), 0, 210);
+        for (let i = 0; i < scatter * 3 && treeSpots.length < scatter; i += 1) {
+            const x = data.cx + (seedRnd() * 2 - 1) * (data.halfW - 40);
+            const y = data.cy + (seedRnd() * 2 - 1) * (data.halfH - 40);
+            let minD = Infinity;
+            for (let k = 0; k < data.anchors.length; k += 1) {
+                const d = Math.hypot(x - data.anchors[k][0], y - data.anchors[k][1]);
+                if (d < minD) minD = d;
+            }
+            const z = data.zAt(x, y);
+            if (minD < 130 || z < WATER_Z + 4 || z > data.amp * 0.78) continue;
+            treeSpots.push([x, y, 0.8 + seedRnd() * 0.6]);
+        }
+        if (treeSpots.length) {
+            const trunkMesh = new THREE.InstancedMesh(geos.trunk, mats.trunk, treeSpots.length);
+            const canopyMesh = new THREE.InstancedMesh(geos.canopy, makeMaterial(shadeMat(world.terrain.pattern === 'snowy' ? '#cdd9da' : pattern === 'sandy' ? '#8b9c5c' : pattern === 'alien' ? world.palette.accent : '#4c7f43', 0.95), { rough: 0.95 }), treeSpots.length);
+            const cTint = new THREE.Color();
+            treeSpots.forEach(([x, y, s], i) => {
+                const z = data.zAt(x, y);
+                dummy.position.set(x, y, z);
+                dummy.rotation.set(0, 0, 0);
+                dummy.scale.set(3.4 * s, 3.4 * s, 16 * s);
+                dummy.updateMatrix();
+                trunkMesh.setMatrixAt(i, dummy.matrix);
+                dummy.position.set(x, y, z + 11 * s);
+                dummy.scale.set(15 * s, 15 * s, 33 * s);
+                dummy.updateMatrix();
+                canopyMesh.setMatrixAt(i, dummy.matrix);
+                if (canopyMesh.setColorAt) {
+                    cTint.setRGB(0.82 + seedRnd() * 0.3, 0.86 + seedRnd() * 0.22, 0.8 + seedRnd() * 0.25);
+                    canopyMesh.setColorAt(i, cTint);
+                }
+            });
+            trunkMesh.instanceMatrix.needsUpdate = true;
+            canopyMesh.instanceMatrix.needsUpdate = true;
+            if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
+            trunkMesh.castShadow = true;
+            canopyMesh.castShadow = true;
+            canopyMesh.receiveShadow = true;
+            trunkMesh.frustumCulled = false;
+            canopyMesh.frustumCulled = false;
+            root.add(trunkMesh, canopyMesh);
+        }
+
+        /* windows instanced mesh */
+        let windowsMesh = null;
+        if (windowMatrices.length) {
+            windowsMesh = new THREE.InstancedMesh(geos.box, mats.glass, windowMatrices.length);
+            windowMatrices.forEach((matrix, i) => windowsMesh.setMatrixAt(i, matrix));
+            windowsMesh.instanceMatrix.needsUpdate = true;
+            windowsMesh.frustumCulled = false;
+            root.add(windowsMesh);
+        }
+
+        return { root, mats: allMats(), extraGeos: [...extraGeos, ...roofExtras], geos: Object.values(geos), terrainGeo, water, windowsMesh, glassMat: mats.glass };
+    }
+
+    function roofHeightFor(type, w, d, baseH = 0) {
+        const minSide = Math.min(w, d);
+        if (type === 'flat') return 2.4;
+        if (type === 'gable') return Math.max(9, minSide * 0.34);
+        if (type === 'hip') return Math.max(9, minSide * 0.44);
+        if (type === 'dome') return Math.max(12, minSide * 0.42);
+        if (type === 'spire') return 12 + baseH * 0.16 + Math.max(22, minSide * 0.95);
+        if (type === 'pagoda') return Math.max(30, minSide * 0.95);
+        if (type === 'sawtooth') return 12;
+        return 0;
+    }
+
+    /* ---------- lighting, sky and atmosphere ---------- */
+
+    function applyAtmosphere(sceneCtx) {
+        const { world, data } = sceneCtx;
+        const time = world.atmosphere.time;
+        const weather = world.atmosphere.weather;
+        const { root, lights, glassMat, water, fx } = sceneCtx;
+        void root;
+        const sunDir = DIR_VEC[world.atmosphere.sun] || DIR_VEC.se;
+        const timeConf = {
+            dawn: { sun: '#ffd2a6', sunI: 1.45, hemiSky: '#dbe6f2', hemiGround: '#7a6b60', hemiI: 0.82, ambI: 0.3, glow: 0.5, skyMul: 0.92 },
+            day: { sun: '#fff3de', sunI: 2.0, hemiSky: '#dfeeff', hemiGround: '#8a8272', hemiI: 1.05, ambI: 0.32, glow: 0.03, skyMul: 1.0 },
+            dusk: { sun: '#ffae74', sunI: 1.5, hemiSky: '#f2c7a8', hemiGround: '#6c5a52', hemiI: 0.76, ambI: 0.28, glow: 0.9, skyMul: 0.84 },
+            night: { sun: '#9fb6e0', sunI: 0.72, hemiSky: '#6e80ad', hemiGround: '#333a4d', hemiI: 0.48, ambI: 0.22, glow: 1.35, skyMul: 0.42 },
+        }[time] || {};
+        const glow = clampNum(timeConf.glow + (weather === 'storm' || weather === 'overcast' || weather === 'rain' ? 0.25 : weather === 'fog' ? 0.15 : 0), 0, 1.6);
+        glassMat.emissiveIntensity = glow;
+        lights.ambient.intensity = timeConf.ambI;
+        lights.hemi.intensity = timeConf.hemiI * (weather === 'storm' ? 0.72 : weather === 'overcast' ? 0.82 : 1);
+        lights.hemi.color.set(timeConf.hemiSky);
+        lights.hemi.groundColor.set(timeConf.hemiGround);
+        lights.sun.intensity = timeConf.sunI * (weather === 'storm' ? 0.6 : weather === 'overcast' ? 0.7 : weather === 'rain' ? 0.75 : 1);
+        lights.sun.color.set(timeConf.sun);
+        const L = Math.max(data.halfW, data.halfH) * 0.85;
+        // the scene root mirrors Z, so world +Z_map is Three -Z here
+        lights.sun.position.set(data.cx + sunDir[0] * L, data.cy + sunDir[1] * L, -Math.max(220, data.amp * 9 + 160));
+        lights.sun.target.position.set(data.cx, data.cy, 0);
+        lights.sun.target.updateMatrixWorld();
+
+        // shadow camera covers the whole plinth
+        const sc = lights.sun.shadow.camera;
+        const r = Math.max(data.halfW, data.halfH) * 1.05;
+        sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
+        sc.near = 1; sc.far = L * 2 + 900;
+        sc.updateProjectionMatrix();
+        lights.sun.shadow.bias = -0.0006;
+        lights.sun.shadow.normalBias = 0.6;
+        lights.sun.shadow.needsUpdate = true;
+
+        // fog + interest colour
+        const fogColor = new THREE.Color(world.palette.fog);
+        if (time === 'night') fogColor.multiplyScalar(0.35);
+        else if (time === 'dusk') fogColor.multiplyScalar(0.78);
+        else if (time === 'dawn') fogColor.multiplyScalar(0.9);
+        const fogAmt = clampNum(world.atmosphere.fog + (weather === 'fog' ? 0.35 : weather === 'rain' || weather === 'snow' || weather === 'storm' ? 0.12 : 0), 0, 1);
+        // the orthographic camera sits CAM_D back along its view axis, so fog
+        // distances are measured from there - centre the Fog range on CAM_D
+        // (a far range near 3000 would fog the whole miniature solid)
+        scene.fog = new THREE.Fog(
+            fogColor,
+            CAM_D - r * 0.05,
+            CAM_D + r * (1.0 + fogAmt * 1.2),
+        );
+        scene.background = null;
+
+        // CSS sky behind the transparent canvas
+        const sky = new THREE.Color(world.palette.sky);
+        const hsl = { h: 0, s: 0, l: 0 };
+        sky.getHSL(hsl);
+        sky.setHSL(hsl.h, clampNum(hsl.s * 1.05, 0, 1), clampNum(hsl.l * timeConf.skyMul, 0.05, 0.92));
+        const fogCss = `#${fogColor.getHexString()}`;
+        const topCss = `#${sky.getHexString()}`;
+        const deep = sky.clone();
+        deep.setHSL(hsl.h, clampNum(hsl.s * 1.15, 0, 1), clampNum(hsl.l * timeConf.skyMul * 0.62, 0.03, 0.9));
+        if (rootEl) {
+            rootEl.style.setProperty('--w3d-sky-top', topCss);
+            rootEl.style.setProperty('--w3d-sky-deep', `#${deep.getHexString()}`);
+            rootEl.style.setProperty('--w3d-fog', fogCss);
+            rootEl.style.setProperty('--w3d-accent', world.palette.accent);
+            rootEl.dataset.w3dTime = time;
+            rootEl.dataset.w3dWeather = weather;
+        }
+
+        // weather particles (children of the mirrored root: particle z is map height)
+        fx.rain = null;
+        fx.snow = null;
+        if (weather === 'rain' || weather === 'storm' || weather === 'snow') {
+            const isSnow = weather === 'snow';
+            const count = isSnow ? 520 : 760;
+            const positions = new Float32Array(count * (isSnow ? 3 : 6));
+            const seeds = new Float32Array(count);
+            for (let i = 0; i < count; i += 1) {
+                seeds[i] = seedRnd();
+                const x = data.cx + (seedRnd() * 2 - 1) * data.halfW * 0.8;
+                const y = data.cy + (seedRnd() * 2 - 1) * data.halfH * 0.8;
+                const z = 12 + seedRnd() * 150;
+                if (isSnow) {
+                    positions[i * 3] = x; positions[i * 3 + 1] = y; positions[i * 3 + 2] = z;
+                } else {
+                    positions[i * 6] = x; positions[i * 6 + 1] = y; positions[i * 6 + 2] = z;
+                    positions[i * 6 + 3] = x + 1.5; positions[i * 6 + 4] = y - 1.5; positions[i * 6 + 5] = z - 10;
+                }
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            if (isSnow) {
+                const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 2.3, sizeAttenuation: true, transparent: true, opacity: 0.85, depthWrite: false });
+                fx.snow = new THREE.Points(geo, mat);
+                fx.snow.userData = { base: positions.slice(), seeds, count, cx: data.cx, cy: data.cy, halfW: data.halfW, halfH: data.halfH };
+                fx.snow.frustumCulled = false;
+                root.add(fx.snow);
+            } else {
+                const mat = new THREE.LineBasicMaterial({ color: 0xbcd6ea, transparent: true, opacity: 0.42 });
+                fx.rain = new THREE.LineSegments(geo, mat);
+                fx.rain.userData = { base: positions.slice(), seeds, count, cx: data.cx, cy: data.cy, halfW: data.halfW, halfH: data.halfH };
+                fx.rain.frustumCulled = false;
+                root.add(fx.rain);
+            }
+        }
+        fx.water = water;
+        fx.waterBaseZ = WATER_Z;
+    }
+
+    function disposeObject(obj) {
+        if (!obj) return;
+        if (obj.geometry) obj.geometry.dispose?.();
+        const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+        for (const m of mats) m.dispose?.();
+    }
+
+    function disposeScene() {
+        if (!scene) return;
+        const geos = new Set();
+        const mats = new Set();
+        scene.traverse(obj => {
+            if (obj.geometry) geos.add(obj.geometry);
+            const list = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+            for (const m of list) if (m) mats.add(m);
+        });
+        for (const g of geos) g.dispose?.();
+        for (const m of mats) m.dispose?.();
+        scene = null;
+    }
+
+    /* ---------- build / rebuild the Three scene ---------- */
+
+    function computeSceneKey() {
+        const record = worldStore();
+        let worldSig = '';
+        if (record) {
+            try {
+                const json = JSON.stringify(record);
+                worldSig = `${json.length}:${hashStr(json)}`;
+            } catch { worldSig = String(record.updatedAt || ''); }
+        }
+        return [
+            host.lastSignature?.() || '',
+            host.layoutDepth?.() ?? '',
+            host.layoutPlans?.() ? 1 : 0,
+            host.layoutLots?.() || '',
+            worldSig,
+            host.trails?.() ? 1 : 0,
+        ].join('|');
+    }
+
+    let activeScene = null;
+
+    function ensureScene() {
+        const t0 = perfNow();
+        const key = computeSceneKey();
+        if (scene && sceneKey === key && model && !modelDirty) return;
+        sceneKey = key;
+        modelDirty = false;
+
+        const data = buildModel();
+        model = data;
+        disposeScene();
+        activeScene = null;
+        scene = new THREE.Scene();
+        const built = buildSceneData(data);
+        scene.add(built.root);
+
+        const ambient = new THREE.AmbientLight(0xffffff, 0.25);
+        const hemi = new THREE.HemisphereLight(0xdfeeff, 0x8a8272, 0.85);
+        const sun = new THREE.DirectionalLight(0xfff3de, 1.5);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(2048, 2048);
+        scene.add(ambient, hemi, sun, sun.target);
+        const lights = { ambient, hemi, sun };
+        const fx = { rain: null, snow: null, water: built.water };
+        // map coordinates are Z-up / Y-down (left-handed for Three): the scene
+        // root mirrors local Z (z_three = -z_map) so the Three camera can look
+        // down on a normal right-handed world with the same screen projection
+        built.root.scale.z = -1;
+        const sceneCtx = { scene, root: built.root, data, world: data.world, lights, glassMat: built.glassMat, water: built.water, fx, mats: built.mats };
+        applyAtmosphere(sceneCtx);
+        sceneCtx.fx = fx;
+        activeScene = sceneCtx;
+
+        // renderer shadow map refresh once per build
+        if (renderer) {
+            renderer.shadowMap.needsUpdate = true;
+            renderer.shadowMap.autoUpdate = false;
+        }
+        buildOverlay(data);
+        showLoading(false);
+        if (PERF) console.debug(`${LOG} scene built in ${(perfNow() - t0).toFixed(1)}ms`, { places: data.places.length, context: data.context.length, rootParts: built.root.children.length });
+    }
+
+    /* ---------- overlay: labels, territory names, HUD ---------- */
+
+    function buildOverlay(data) {
+        if (!labelsEl) return;
+        placeLabels = [];
+        contextLabels = [];
+        territoryLabels = [];
+        labelNodes = [];
+        const frag = document.createDocumentFragment();
+
+        // story places: prioritise now, selected and visited
+        const story = data.places.slice().sort((a, b) => (b.isNow ? 1e6 : 0) + (b.isSelected ? 5e5 : 0) + b.visits * 10 + b.stops * 25 - ((a.isNow ? 1e6 : 0) + (a.isSelected ? 5e5 : 0) + a.visits * 10 + a.stops * 25));
+        for (const p of story.slice(0, 64)) {
+            const el = document.createElement('button');
+            el.type = 'button';
+            el.className = `mz-w3d-label is-place${p.isNow ? ' is-now' : ''}${p.isSelected ? ' is-sel' : ''}${p.style.landmark ? ' is-landmark' : ''}`;
+            el.dataset.w3dNode = p.key;
+            el.dataset.w3dId = p.id;
+            const dot = document.createElement('i');
+            dot.setAttribute('aria-hidden', 'true');
+            const span = document.createElement('span');
+            span.textContent = p.name;
+            el.append(dot, span);
+            el.title = p.style.note ? `${p.name} \u2014 ${p.style.note}` : p.name;
+            frag.append(el);
+            const zTop = GROUND_Z + (p.plan ? p.height + 7 : p.height + roofHeightFor(p.style.roof, p.halfW * 2, p.halfD * 2, p.height) + 3);
+            const lbl = {
+                el, x: p.x, y: p.y, z: zTop, key: p.key, kind: 'place', isNow: p.isNow, isSelected: p.isSelected,
+                budget: p.isNow ? 1000 : p.isSelected ? 940 : 400 + Math.min(200, p.visits * 4 + p.stops * 3) + (p.style.landmark ? 40 : 0),
+                boxW: Math.max(52, Math.min(190, p.name.length * 6.5 + 26)), boxH: 21,
+            };
+            placeLabels.push(lbl);
+            labelNodes.push(lbl);
+        }
+
+        // context places: nearer to the story first
+        const ctx = data.context.slice().sort((a, b) => a.dist - b.dist).slice(0, 56);
+        for (const c of ctx) {
+            const el = document.createElement('button');
+            el.type = 'button';
+            el.className = 'mz-w3d-label is-context';
+            el.dataset.w3dContext = c.id;
+            const dot = document.createElement('i');
+            dot.setAttribute('aria-hidden', 'true');
+            const span = document.createElement('span');
+            span.textContent = c.name;
+            el.append(dot, span);
+            el.title = c.description || c.name;
+            frag.append(el);
+            const lbl = {
+                el, x: c.x, y: c.y, z: GROUND_Z + c.height + roofHeightFor(c.roof, c.halfW * 2, c.halfD * 2, c.height) + 3,
+                id: c.id, kind: 'context',
+                budget: 330 - c.dist * 9,
+                boxW: Math.max(48, Math.min(180, c.name.length * 6.2 + 26)), boxH: 21,
+            };
+            contextLabels.push(lbl);
+            labelNodes.push(lbl);
+        }
+
+        // container names (region / city) as quiet pills
+        for (const t of (data.territories || []).slice(0, 12)) {
+            const el = document.createElement('div');
+            el.className = `mz-w3d-terr${t.level === 0 ? ' is-region' : ''}`;
+            el.dataset.w3dTerr = t.id;
+            el.textContent = t.name;
+            frag.append(el);
+            const lbl = {
+                el, x: t.x, y: t.y, z: 8, key: t.id, kind: 'terr',
+                budget: 200 + (t.level === 0 ? 10 : 0),
+                boxW: Math.max(50, Math.min(210, t.name.length * (t.level === 0 ? 8.4 : 7.2) + 26)), boxH: 19,
+            };
+            territoryLabels.push(lbl);
+            labelNodes.push(lbl);
+        }
+
+        labelsEl.replaceChildren(frag);
+        worldMeta = {
+            name: data.world.name,
+            genre: data.world.genre,
+            era: data.world.era,
+            summary: data.world.summary,
+            time: data.world.atmosphere.time,
+            weather: data.world.atmosphere.weather,
+            places: data.places.length,
+            context: data.context.length,
+        };
+        if (hudEl) {
+            hudEl.dataset.world = worldMeta.name;
+            hudEl.title = worldMeta.summary || '';
+        }
+        refreshStatus();
+    }
+
+    /* ---------- camera, rendering and the frame loop ---------- */
+
+    function updateThreeCamera(w, h) {
+        const cam = ensureCam();
+        const c = cameraAt(cam, w, h);
+        const s = Math.max(0.0001, c.s);
+        camera.left = -w / (2 * s);
+        camera.right = w / (2 * s);
+        camera.top = h / (2 * s);
+        camera.bottom = -h / (2 * s);
+        camera.updateProjectionMatrix();
+        // view basis: right=(ca,-sa,0), up=(-sy*sa,-sy*ca,vz), back=(-vz*sa,-vz*ca,-sy).
+        // The camera sits D back along its own +Z axis from the focus point so
+        // every world point (ground, plinth below, towers above) is in front
+        // of it with a normal near/far range - a negative near would invert the
+        // depth test and let the ground cover everything above it.
+        const D = CAM_D;
+        camera.near = 1;
+        camera.far = D * 2 + 4000;
+        camera.updateProjectionMatrix();
+        // The scene root mirrors Z (z_three = -z_map), so the camera looks down
+        // from above in a right-handed world while keeping mapiso.project's
+        // exact screen mapping: right=(ca,-sa,0), up=(-sy*sa,-sy*ca,-vz),
+        // back=(vz*sa, vz*ca, -sy).
+        const right = new THREE.Vector3(c.ca, -c.sa, 0);
+        const up = new THREE.Vector3(-c.sy * c.sa, -c.sy * c.ca, -c.vz);
+        const back = new THREE.Vector3(c.vz * c.sa, c.vz * c.ca, -c.sy);
+        basis.makeBasis(right, up, back);
+        camera.quaternion.setFromRotationMatrix(basis);
+        camera.position.set(c.fx + back.x * D, c.fy + back.y * D, back.z * D);
+        camera.updateMatrixWorld();
+        return c;
+    }
+
+    function positionOf(lbl, c) {
+        return project(c, lbl.x, lbl.y, lbl.z);
+    }
+
+    function updateLabels(c, w, h) {
+        const tagsOn = settings().mapDioTags !== false;
+        const active = [];
+        for (const lbl of labelNodes) {
+            const [sx, sy] = positionOf(lbl, c);
+            const off = sx < -140 || sx > w + 140 || sy < -90 || sy > h + 130;
+            let hide = off;
+            if (lbl.kind === 'terr') hide = off || c.s < 0.16 || !tagsOn;
+            else if (lbl.kind === 'place') hide = off || (!tagsOn && !lbl.isNow && !lbl.isSelected) || (c.s < 0.14 && !lbl.isNow && !lbl.isSelected);
+            else if (lbl.kind === 'context') hide = off || c.s < 0.18 || !tagsOn;
+            if (hide) {
+                if (lbl.shown !== false) { lbl.el.style.display = 'none'; lbl.shown = false; }
+                continue;
+            }
+            const anchorY = lbl.kind === 'terr' ? 0.5 : 1;
+            const bx0 = sx - lbl.boxW / 2;
+            const by1 = lbl.kind === 'terr' ? sy + lbl.boxH / 2 : sy - 2;
+            const by0 = by1 - lbl.boxH;
+            let budget = lbl.budget;
+            if (lbl.kind === 'context' && cardFor && lbl.id === cardFor) budget = 5000;
+            active.push({ lbl, sx, sy, x0: bx0, x1: bx0 + lbl.boxW, y0: by0, y1: by1, budget, anchorY });
+        }
+        // declutter: higher-budget labels keep their spot, the rest fold away
+        active.sort((a, b) => b.budget - a.budget);
+        const placed = [];
+        for (const item of active) {
+            let collide = false;
+            for (let i = 0; i < placed.length; i += 1) {
+                const b = placed[i];
+                if (item.x0 < b.x1 + 5 && item.x1 > b.x0 - 5 && item.y0 < b.y1 + 3 && item.y1 > b.y0 - 3) { collide = true; break; }
+            }
+            const lbl = item.lbl;
+            if (collide) {
+                if (lbl.shown !== false) { lbl.el.style.display = 'none'; lbl.shown = false; }
+                continue;
+            }
+            placed.push(item);
+            if (lbl.shown !== true) { lbl.el.style.display = ''; lbl.shown = true; }
+            const anchor = item.anchorY === 0.5 ? 'translate(-50%, -50%)' : 'translate(-50%, -100%)';
+            lbl.el.style.transform = `translate(${Math.round(item.sx)}px, ${Math.round(item.sy)}px) ${anchor}`;
+        }
+    }
+
+    function animateFx(dt, nowSec) {
+        if (!activeScene) return;
+        const { fx, data } = activeScene;
+        const rain = fx.rain;
+        if (rain) {
+            const pos = rain.geometry.attributes.position;
+            const arr = pos.array;
+            const base = rain.userData.base;
+            const speed = 170;
+            for (let i = 0; i < rain.userData.count; i += 1) {
+                const b = i * 6;
+                const z0 = base[b + 2];
+                const fall = (nowSec * speed + rain.userData.seeds[i] * 200) % 160;
+                const z = 160 - fall + 8;
+                arr[b] = base[b]; arr[b + 1] = base[b + 1]; arr[b + 2] = z;
+                arr[b + 3] = base[b] + 1.8; arr[b + 4] = base[b + 1] - 1.8; arr[b + 5] = z - 11;
+            }
+            pos.needsUpdate = true;
+        }
+        const snow = fx.snow;
+        if (snow) {
+            const pos = snow.geometry.attributes.position;
+            const arr = pos.array;
+            const baseArr = snow.userData.base;
+            for (let i = 0; i < snow.userData.count; i += 1) {
+                const b = i * 3;
+                const fall = (nowSec * 22 + snow.userData.seeds[i] * 150) % 150;
+                arr[b] = baseArr[b] + Math.sin(nowSec * 0.7 + i) * 5;
+                arr[b + 1] = baseArr[b + 1] + Math.cos(nowSec * 0.5 + i * 1.7) * 4;
+                arr[b + 2] = 158 - fall;
+            }
+            pos.needsUpdate = true;
+        }
+        if (fx.water) {
+            fx.water.position.z = fx.waterBaseZ + Math.sin(nowSec * 0.8) * 0.09;
+        }
+        void dt; void data;
+    }
+
+    function renderFrame(nowMs) {
+        if (!isReady() || !world3dActive() || !host.win() || host.win().hidden) return;
+        reattachRoot();
+        const dims = stageSize();
+        const w = dims.w;
+        const h = dims.h;
+        ensureScene();
+        if (!activeScene) return;
+        const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+            renderer.setPixelRatio(dpr);
+            renderer.setSize(w, h, false);
+            if (canvas) {
+                canvas.style.width = '100%';
+                canvas.style.height = '100%';
+            }
+        }
+        const c = updateThreeCamera(w, h);
+        const nowSec = (typeof nowMs === 'number' ? nowMs : perfNow()) / 1000;
+        if (activeScene.fx.rain || activeScene.fx.snow || activeScene.fx.water) animateFx(0.033, nowSec);
+        renderer.render(scene, camera);
+        updateLabels(c, w, h);
+        syncValues();
+    }
+
+    function renderOne() {
+        renderFrame(perfNow());
+        ensureMotion();
+    }
+
+    function requestFrame() {
+        if (raf || !world3dActive() || failed || loadState !== 'ready') return;
+        if (!host.win() || host.win().hidden) return;
+        raf = requestAnimationFrame(() => {
+            raf = 0;
+            if (world3dActive() && !failed && loadState === 'ready' && host.win() && !host.win().hidden) {
+                renderFrame(performance.now());
+                ensureMotion();
+            }
+        });
+    }
+
+    function motionWanted() {
+        return isReady() && world3dActive() && !!host.win() && !host.win().hidden && document.visibilityState !== 'hidden' && !!activeScene
+            && !!settings().mapTerrainAnim && !settings().reducedMotion
+            && !!(activeScene.fx.rain || activeScene.fx.snow || activeScene.fx.water);
+    }
+
+    function ensureMotion() {
+        if (!motionWanted()) {
+            if (motionRaf) cancelAnimationFrame(motionRaf);
+            motionRaf = 0;
+            return;
+        }
+        if (motionRaf) return;
+        motionLast = 0;
+        const step = now => {
+            motionRaf = 0;
+            if (!motionWanted()) return;
+            if (!motionLast || now - motionLast >= 33) {
+                motionLast = now;
+                renderFrame(now);
+            }
+            if (motionWanted()) motionRaf = requestAnimationFrame(step);
+        };
+        motionRaf = requestAnimationFrame(step);
+    }
+
+    /* ---------- camera controls (mirroring the diorama's) ---------- */
+
+    function syncValues() {
+        const win = host.win();
+        if (!win) return;
+        const cam = camState || { ang: ANG_DEFAULT, elev: TILT_DEFAULT };
+        const elevIn = win.querySelector('[data-mz-dio="elev"]');
+        if (elevIn && document.activeElement !== elevIn && elevIn.value !== String(Math.round(cam.elev))) elevIn.value = String(Math.round(cam.elev));
+        const dial = elsDial();
+        if (dial) {
+            const deg = Math.round(cam.ang) % 360;
+            if (dial.ring) dial.ring.style.transform = `rotate(${(-(cam.ang || 0)).toFixed(1)}deg)`;
+            if (dial.deg) dial.deg.textContent = String(deg);
+            dial.el.setAttribute('aria-valuenow', String(deg));
+            dial.el.setAttribute('aria-valuetext', `${deg} degrees`);
+        }
+        const needle = elsCompass();
+        if (needle) needle.setAttribute('transform', `rotate(${(-(cam.ang || 0)).toFixed(1)} 24 24)`);
+    }
+
+    const elsDial = () => {
+        const e = host.els();
+        return e.dial ? { el: e.dial, ring: e.dialRing, deg: e.dialDeg } : null;
+    };
+    const elsCompass = () => host.els().compassNeedle || null;
+
+    function cancelGlide() {
+        if (glideRaf) cancelAnimationFrame(glideRaf);
+        glideRaf = 0;
+    }
+
+    function cancelTurn() {
+        if (turnRaf) cancelAnimationFrame(turnRaf);
+        turnRaf = 0;
+    }
+
+    function cancelAnim() {
+        cancelGlide();
+        cancelTurn();
+    }
+
+    function glideTo(target = {}, ms = 420) {
+        if (!world3dActive()) return;
+        cancelAnim();
+        const cam = ensureCam();
+        const dims = stageSize();
+        const from = { fx: cam.fx, fy: cam.fy, s: cam.s };
+        const to = { fx: target.fx ?? from.fx, fy: target.fy ?? from.fy, s: target.s ?? from.s };
+        const snap = settings().reducedMotion;
+        if (snap || ms <= 0) {
+            const prev = { fx: cam.fx, fy: cam.fy };
+            cam.fx = to.fx;
+            cam.fy = to.fy;
+            cam.s = to.s;
+            if (target.ang !== undefined) cam.ang = ((target.ang % 360) + 360) % 360;
+            if (target.elev !== undefined) cam.elev = clampNum(target.elev, TILT_MIN, TILT_MAX);
+            cam.placed = true;
+            clampFocus(cam, host.viewBounds(), prev);
+            syncValues();
+            requestFrame();
+            return;
+        }
+        if (!Number.isFinite(to.s) || to.s <= 0) to.s = from.s;
+        const t0 = performance.now();
+        const step = now => {
+            if (!world3dActive() || !host.win() || host.win().hidden) {
+                glideRaf = 0;
+                return;
+            }
+            const k = Math.min(1, (now - t0) / ms);
+            const e = 1 - (1 - k) ** 3;
+            const prev = { fx: cam.fx, fy: cam.fy };
+            cam.fx = from.fx + (to.fx - from.fx) * e;
+            cam.fy = from.fy + (to.fy - from.fy) * e;
+            cam.s = from.s * (to.s / from.s) ** e;
+            cam.placed = true;
+            clampFocus(cam, host.viewBounds(), prev);
+            syncValues();
+            renderOne();
+            if (k < 1) glideRaf = requestAnimationFrame(step);
+            else glideRaf = 0;
+        };
+        glideRaf = requestAnimationFrame(step);
+        void dims;
+    }
+
+    function turnBy(delta) {
+        if (!world3dActive() || !delta) return;
+        cancelAnim();
+        const cam = ensureCam();
+        const from = cam.ang || 0;
+        if (settings().reducedMotion) {
+            cam.ang = (((from + delta) % 360) + 360) % 360;
+            syncValues();
+            requestFrame();
+            return;
+        }
+        const t0 = performance.now();
+        const ms = 350;
+        const step = now => {
+            if (!world3dActive() || !host.win() || host.win().hidden) {
+                turnRaf = 0;
+                return;
+            }
+            const k = Math.min(1, (now - t0) / ms);
+            const e = 1 - (1 - k) ** 3;
+            cam.ang = (((from + delta * e) % 360) + 360) % 360;
+            syncValues();
+            renderOne();
+            if (k < 1) turnRaf = requestAnimationFrame(step);
+            else turnRaf = 0;
+        };
+        turnRaf = requestAnimationFrame(step);
+    }
+
+    function panBy(dx, dy) {
+        const cam = ensureCam();
+        const prev = { fx: cam.fx, fy: cam.fy };
+        const dims = stageSize();
+        const c = cameraAt(cam, dims.w, dims.h);
+        const a = unproject(c, 0, 0);
+        const b = unproject(c, -dx, -dy);
+        cam.fx += b[0] - a[0];
+        cam.fy += b[1] - a[1];
+        cam.placed = true;
+        clampFocus(cam, host.viewBounds(), prev);
+    }
+
+    function zoomAt(cx, cy, factor) {
+        const cam = ensureCam();
+        const prev = { fx: cam.fx, fy: cam.fy };
+        const dims = stageSize();
+        const fitS = fitCamera(host.viewBounds(), cam, dims.w, dims.h).s;
+        const next = clampNum(cam.s * factor, zoomFloor(fitS), ZOOM_MAX);
+        if (!Number.isFinite(next) || next === cam.s) return;
+        const c = cameraAt(cam, dims.w, dims.h);
+        const g = unproject(c, cx, cy, cam.s);
+        cam.s = next;
+        const c2 = cameraAt(cam, dims.w, dims.h);
+        const h = unproject(c2, cx, cy, next);
+        cam.fx += g[0] - h[0];
+        cam.fy += g[1] - h[1];
+        cam.placed = true;
+        clampFocus(cam, host.viewBounds(), prev);
+    }
+
+    function eventPoint(event) {
+        const r = host.els().chart.getBoundingClientRect();
+        const dims = stageSize();
+        const w = dims.w;
+        const h = dims.h;
+        return {
+            x: (event.clientX - r.left) * (w / Math.max(1, r.width)),
+            y: (event.clientY - r.top) * (h / Math.max(1, r.height)),
+            sx: w / Math.max(1, r.width),
+            sy: h / Math.max(1, r.height),
+        };
+    }
+
+    /* ---------- pointer / gesture handling ---------- */
+
+    function isUiTarget(target) {
+        return !!(target && target.closest && target.closest('button, .mz-w3d-card, .mz-w3d-hud, .mz-w3d-json'));
+    }
+
+    function pickAt(clientX, clientY) {
+        if (!model) return null;
+        const dims = stageSize();
+        const cam = cameraAt(ensureCam(), dims.w, dims.h);
+        const rect = host.els().chart.getBoundingClientRect();
+        const sx = (clientX - rect.left) * (dims.w / Math.max(1, rect.width));
+        const sy = (clientY - rect.top) * (dims.h / Math.max(1, rect.height));
+        let best = null;
+        let bestD = Infinity;
+        let bestKind = 'place';
+        for (const p of model.places) {
+            const z = GROUND_Z + (p.plan ? p.height * 0.6 : p.height * 0.55);
+            const q = project(cam, p.x, p.y, z);
+            const rad = Math.max(12, 18 * cam.s * (p.plan ? 1.6 : 1));
+            const d = Math.hypot(sx - q[0], sy - q[1]);
+            if (d <= rad && d < bestD) { bestD = d; best = p; bestKind = 'place'; }
+        }
+        for (const c of model.context) {
+            const q = project(cam, c.x, c.y, GROUND_Z + c.height * 0.55);
+            const rad = Math.max(11, 16 * cam.s);
+            const d = Math.hypot(sx - q[0], sy - q[1]);
+            if (d <= rad && d < bestD) { bestD = d; best = c; bestKind = 'context'; }
+        }
+        if (!best) return null;
+        return bestKind === 'place' ? { kind: 'place', key: best.key } : { kind: 'context', id: best.id };
+    }
+
+    function startPinch() {
+        const ids = [...pointers.keys()].slice(0, 2);
+        const a = pointers.get(ids[0]);
+        const b = pointers.get(ids[1]);
+        if (!a || !b) return null;
+        const rect = host.els().chart.getBoundingClientRect();
+        const dims = stageSize();
+        const sxScale = dims.w / Math.max(1, rect.width);
+        const syScale = dims.h / Math.max(1, rect.height);
+        const ax = (a.clientX - rect.left) * sxScale;
+        const ay = (a.clientY - rect.top) * syScale;
+        const bx = (b.clientX - rect.left) * sxScale;
+        const by = (b.clientY - rect.top) * syScale;
+        return {
+            mode: 'pinch', ids,
+            prevDist: Math.hypot(bx - ax, by - ay) || 1,
+            prevAngle: Math.atan2(by - ay, bx - ax) * 180 / Math.PI,
+            prevMid: { x: (ax + bx) / 2, y: (ay + by) / 2 },
+        };
+    }
+
+    function pinchMove() {
+        const g = gesture;
+        if (!g || g.mode !== 'pinch') return;
+        const a = pointers.get(g.ids[0]);
+        const b = pointers.get(g.ids[1]);
+        if (!a || !b) return;
+        const rect = host.els().chart.getBoundingClientRect();
+        const dims = stageSize();
+        const w = dims.w; const h = dims.h;
+        const sxScale = w / Math.max(1, rect.width);
+        const syScale = h / Math.max(1, rect.height);
+        const ax = (a.clientX - rect.left) * sxScale;
+        const ay = (a.clientY - rect.top) * syScale;
+        const bx = (b.clientX - rect.left) * sxScale;
+        const by = (b.clientY - rect.top) * syScale;
+        const dist = Math.hypot(bx - ax, by - ay) || 1;
+        const angDeg = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
+        const mid = { x: (ax + bx) / 2, y: (ay + by) / 2 };
+        const cam = ensureCam();
+        const prevFocus = { fx: cam.fx, fy: cam.fy };
+        const camBefore = cameraAt(cam, w, h);
+        const fitS = fitCamera(host.viewBounds(), cam, w, h).s;
+        const g0 = unproject(camBefore, g.prevMid.x, g.prevMid.y, cam.s);
+        let dAng = angDeg - g.prevAngle;
+        while (dAng > 180) dAng -= 360;
+        while (dAng < -180) dAng += 360;
+        cam.ang = (((cam.ang + dAng) % 360) + 360) % 360;
+        cam.s = clampNum(cam.s * (dist / g.prevDist), zoomFloor(fitS), ZOOM_MAX);
+        const camAfter = cameraAt(cam, w, h);
+        const g1 = unproject(camAfter, g.prevMid.x, g.prevMid.y, cam.s);
+        cam.fx += g0[0] - g1[0];
+        cam.fy += g0[1] - g1[1];
+        const dmsx = mid.x - g.prevMid.x;
+        const dmsy = mid.y - g.prevMid.y;
+        if (dmsx || dmsy) {
+            const camNow = cameraAt(cam, w, h);
+            const p0 = unproject(camNow, 0, 0);
+            const p1 = unproject(camNow, -dmsx, -dmsy);
+            cam.fx += p1[0] - p0[0];
+            cam.fy += p1[1] - p0[1];
+        }
+        cam.placed = true;
+        clampFocus(cam, host.viewBounds(), prevFocus);
+        g.prevDist = dist;
+        g.prevAngle = angDeg;
+        g.prevMid = mid;
+    }
+
+    function onPointerDown(event) {
+        if (!world3dActive() || !isReady() || !activeScene) return;
+        if (isUiTarget(event.target)) return;
+        cancelAnim();
+        try { rootEl.setPointerCapture(event.pointerId); } catch { /* gone */ }
+        pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+        if (event.pointerType === 'touch' && pointers.size >= 2) {
+            gesture = startPinch();
+            suppressClick = performance.now() + 400;
+            return;
+        }
+        let mode = 'pan';
+        if (event.pointerType !== 'touch') {
+            if (event.button === 2 || event.altKey) mode = 'rotate';
+            else if (event.button === 1) mode = 'tilt';
+        }
+        const selectable = event.pointerType === 'touch' || (event.button === 0 && !event.altKey);
+        gesture = {
+            mode, pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY,
+            moved: 0, button: event.button, touch: event.pointerType === 'touch', selectable,
+        };
+        if (mode !== 'pan' || event.button === 1) event.preventDefault();
+    }
+
+    function onPointerMove(event) {
+        if (!world3dActive() || !isReady()) return;
+        const prev = pointers.get(event.pointerId);
+        if (prev) {
+            prev.clientX = event.clientX;
+            prev.clientY = event.clientY;
+        }
+        const g = gesture;
+        if (!g) return;
+        if (g.mode === 'pinch') { pinchMove(); renderOne(); return; }
+        if (g.pointerId !== event.pointerId) return;
+        const dx0 = event.clientX - g.lastX;
+        const dy0 = event.clientY - g.lastY;
+        g.lastX = event.clientX;
+        g.lastY = event.clientY;
+        g.moved += Math.abs(dx0) + Math.abs(dy0);
+        const pt = eventPoint(event);
+        const dx = dx0 * pt.sx;
+        const dy = dy0 * pt.sy;
+        const cam = ensureCam();
+        if (g.mode === 'rotate') cam.ang = (((cam.ang + dx * 0.4) % 360) + 360) % 360;
+        else if (g.mode === 'tilt') cam.elev = clampNum(cam.elev - dy * 0.25, TILT_MIN, TILT_MAX);
+        else panBy(dx, dy);
+        syncValues();
+        renderOne();
+    }
+
+    function onPointerUp(event) {
+        const wasDown = pointers.has(event.pointerId);
+        pointers.delete(event.pointerId);
+        const g = gesture;
+        if (!wasDown) return;
+        if (g && g.mode === 'pinch') {
+            if (pointers.size < 2) {
+                if (pointers.size === 1) {
+                    const [id, p] = [...pointers.entries()][0];
+                    gesture = { mode: 'pan', pointerId: id, lastX: p.clientX, lastY: p.clientY, moved: 99, button: 0, touch: true, selectable: false };
+                } else gesture = null;
+            }
+            return;
+        }
+        if (!g || g.pointerId !== event.pointerId) {
+            if (!pointers.size) gesture = null;
+            return;
+        }
+        gesture = null;
+        if (!g.selectable) return;
+        if (g.moved >= (g.touch ? 8 : 4)) return;
+        if (g.touch && performance.now() < suppressClick) return;
+        if (event.type === 'pointercancel') return;
+        // a tap on the 3D stage picks what is under it
+        const picked = pickAt(event.clientX, event.clientY);
+        if (picked?.kind === 'context') {
+            openCard(picked.id);
+            return;
+        }
+        if (picked?.kind === 'place') {
+            hideCard();
+            host.select(picked.key, false);
+            return;
+        }
+        // empty ground: close the travel card and deselect the story place
+        hideCard();
+        if (host.selectedKey()) host.select(null, false);
+    }
+
+    function onWheel(event) {
+        if (!world3dActive() || !isReady() || !activeScene) return;
+        event.preventDefault();
+        cancelAnim();
+        const pt = eventPoint(event);
+        const factor = Math.exp(-event.deltaY * 0.0012);
+        zoomAt(pt.x, pt.y, factor);
+        syncValues();
+        renderOne();
+    }
+
+    function onClick(event) {
+        const target = event.target;
+        if (!target || !target.closest) return;
+        const btn = target.closest('button');
+        if (btn) {
+            const nodeKey = btn.dataset.w3dNode;
+            if (nodeKey) {
+                hideCard();
+                host.select(nodeKey, false);
+                return;
+            }
+            const ctxId = btn.dataset.w3dContext;
+            if (ctxId) {
+                if (cardFor === ctxId && cardEl && !cardEl.hidden) hideCard();
+                else openCard(ctxId);
+                return;
+            }
+            const act = btn.dataset.mzW3d;
+            if (act === 'rebuild') {
+                if (statusEl) statusEl.textContent = 'Map Agent: describing the world\u2026';
+                window.dispatchEvent(new CustomEvent('meziverse-map-agent', { detail: { action: 'rebuild' } }));
+                return;
+            }
+            if (act === 'json') {
+                showJson(jsonEl ? jsonEl.hidden : false);
+                return;
+            }
+            if (act === 'jsonclose') { showJson(false); return; }
+            if (act === 'cardclose') { hideCard(); return; }
+            if (act === 'travel') {
+                if (!cardFor) return;
+                const id = cardFor;
+                const travel = btn;
+                if (travel) { travel.disabled = true; travel.textContent = 'Travelling\u2026'; }
+                window.dispatchEvent(new CustomEvent('meziverse-map-agent', { detail: { action: 'travel', id } }));
+                return;
+            }
+        }
+    }
+
+    /* ---------- the public stage API (mirrors createDiorama) ---------- */
+
+    function reset() {
+        cancelAnim();
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+        if (motionRaf) cancelAnimationFrame(motionRaf);
+        motionRaf = 0;
+        camState = null;
+        sceneKey = '';
+        model = null;
+        modelDirty = true;
+        activeScene = null;
+        cardFor = null;
+        pointers.clear();
+        gesture = null;
+        disposeScene();
+        hideCard();
+        if (jsonEl) jsonEl.hidden = true;
+    }
+
+    function syncValuesWhenVisible() {
+        const cam = camState;
+        const win = host.win();
+        if (!win || !cam) return;
+        const elevIn = win.querySelector('[data-mz-dio="elev"]');
+        if (elevIn && document.activeElement !== elevIn && elevIn.value !== String(Math.round(cam.elev))) elevIn.value = String(Math.round(cam.elev));
+        const dial = elsDial();
+        if (dial) {
+            const deg = Math.round(cam.ang) % 360;
+            if (dial.ring) dial.ring.style.transform = `rotate(${(-(cam.ang || 0)).toFixed(1)}deg)`;
+            if (dial.deg) dial.deg.textContent = String(deg);
+            dial.el.setAttribute('aria-valuenow', String(deg));
+            dial.el.setAttribute('aria-valuetext', `${deg} degrees`);
+        }
+        const needle = elsCompass();
+        if (needle) needle.setAttribute('transform', `rotate(${(-(cam.ang || 0)).toFixed(1)} 24 24)`);
+    }
+
+    function drawChart() {
+        if (!world3dActive()) return;
+        if (failed) return;
+        const root = ensureRoot();
+        if (!root) return;
+        if (loadState === 'idle') {
+            startLoad();
+            return;
+        }
+        if (loadState === 'loading') {
+            showLoading(true);
+            return;
+        }
+        if (loadState !== 'ready') return;
+        if (!host.atlas() || !host.layout()) return;
+        showLoading(false);
+        const dims = stageSize();
+        const cam = ensureCam();
+        if (!host.view().placed || !cam.placed) {
+            const f = fitCamera(storyBounds(host.layout()), cam, dims.w, dims.h, 28);
+            cam.s = f.s;
+            cam.fx = f.fx;
+            cam.fy = f.fy;
+            cam.placed = true;
+            host.view().placed = true;
+        }
+        ensureScene();
+        requestFrame();
+    }
+
+    /* react to agent / world events: keep the HUD, JSON and card in step */
+    if (typeof window !== 'undefined') {
+        window.addEventListener('meziverse-world', event => {
+            const type = event.detail?.type;
+            if (type === 'status') refreshStatus();
+            if (type === 'updated') {
+                refreshStatus();
+                if (jsonEl && !jsonEl.hidden) updateJsonPanel();
+                // a promoted context place is no longer context
+                if (cardFor && model && !model.context.some(c => c.id === cardFor)) hideCard();
+            }
+            if (type === '3d-ready' || type === '3d-fallback') requestFrame();
+        });
+    }
+
+    return {
+        active: world3dActive,
+        ready: () => loadState === 'ready',
+        fallback: () => failed,
+        stageSize,
+        ensureCam,
+        reset,
+        requestFrame,
+        cancelAnim,
+        cancelTurn,
+        cancelWork() {
+            if (raf) cancelAnimationFrame(raf);
+            raf = 0;
+            if (motionRaf) cancelAnimationFrame(motionRaf);
+            motionRaf = 0;
+            pointers.clear();
+            gesture = null;
+            cancelAnim();
+        },
+        invalidateTerrain() {
+            modelDirty = true;
+            sceneKey = '';
+        },
+        syncValues: syncValuesWhenVisible,
+        glideTo,
+        turnBy,
+        zoomBy(direction) {
+            const cam = ensureCam();
+            const dims = stageSize();
+            const fitS = fitCamera(host.viewBounds(), cam, dims.w, dims.h).s;
+            const next = clampNum(cam.s * (direction > 0 ? 1.35 : 1 / 1.35), zoomFloor(fitS), ZOOM_MAX);
+            glideTo({ s: next });
+        },
+        panToItem(item) {
+            const cam = ensureCam();
+            glideTo({ fx: item.ax, fy: item.ay, s: Math.max(cam.s, item.pin ? 1.4 : 0.9) });
+        },
+        panToNow(item) {
+            const cam = ensureCam();
+            glideTo({ fx: item.ax, fy: item.ay, s: Math.max(cam.s, 1.3) });
+        },
+        fit() {
+            const cam = ensureCam();
+            const dims = stageSize();
+            glideTo(fitCamera(storyBounds(host.layout()), cam, dims.w, dims.h, 28));
+        },
+        setTilt(value) {
+            const cam = ensureCam();
+            cancelAnim();
+            cam.elev = clampNum(value, TILT_MIN, TILT_MAX);
+            requestFrame();
+        },
+        drawChart,
+    };
+}

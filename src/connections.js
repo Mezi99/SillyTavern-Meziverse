@@ -45,6 +45,11 @@ export const CONNECTION_AGENTS = [
         label: 'Portrait agent',
         icon: 'camera',
     },
+    {
+        id: 'mapAgent',
+        label: 'Map agent',
+        icon: 'map',
+    },
 ];
 
 /* ---------- the wire shapes (pure) ---------- */

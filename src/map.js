@@ -30,6 +30,7 @@ import { recordSrc } from './backgrounds.js';
 import { createThreadsUi } from './mapthreadsui.js';
 import { createThreadsOverlay } from './mapthreadsoverlay.js';
 import { createDiorama } from './mapdiorama.js';
+import { createWorld3d } from './mapworld3d.js';
 import { classifyPlaces, resolveLots } from './maplots.js';
 import { fitLabel, placeLotName } from './mapplan.js';
 import { faHtml } from './icons.js';
@@ -168,15 +169,17 @@ function activeLayout() {
 
 /** The land is under the chart: true only once the shader has drawn it. */
 function terrainOn() {
-    if (mapMode() === 'diorama') return false;
+    if (mapMode() === 'diorama' || mapMode() === 'world3d') return false;
     return !!terrainShown && terrainLayerOn();
 }
 
 /** The canvas draws for the land - only where the shader paints it. Flat
-    never uses the canvas: it has no land and no veil; Diorama always does. */
+    never uses the canvas: it has no land and no veil; Diorama always does;
+    World3D draws its own Three.js land instead. */
 function terrainLayerOn() {
     if (!terrain || !terrainCanvas || insideKey) return false;
     if (mapMode() === 'diorama') return true;
+    if (mapMode() === 'world3d') return false;
     return settings().mapTerrain !== 'flat';
 }
 
@@ -398,6 +401,7 @@ const WIN_HTML = `
                 <button type="button" role="tab" data-mz-map-mode="node" aria-selected="false" tabindex="0" title="Node: the classic map" aria-label="Node: the classic map">${svg('nodes')}<span>Node</span></button>
                 <button type="button" role="tab" data-mz-map-mode="floorplan" aria-selected="false" tabindex="-1" title="Floorplan: places as rooms" aria-label="Floorplan: places as rooms">${svg('plan')}<span>Floorplan</span></button>
                 <button type="button" role="tab" data-mz-map-mode="diorama" aria-selected="false" tabindex="-1" title="Diorama: a tabletop you can turn" aria-label="Diorama: a tabletop you can turn">${svg('cube')}<span>Diorama</span></button>
+                <button type="button" role="tab" data-mz-map-mode="world3d" aria-selected="false" tabindex="-1" title="World3D: a living 3D place (lab)" aria-label="World3D: a living 3D place (lab)">${svg('globe')}<span>World3D</span></button>
             </div>
         </div>
         <div class="mz-map-hint" data-mz-map-hint hidden>
@@ -456,6 +460,22 @@ export function initMap({ isOpen } = {}) {
         });
     };
 
+    // the Map Agent / World3D lab events: a new world spec or the Three.js
+    // import finishing redraws the chart; a travel message closes the map
+    window.addEventListener('meziverse-world', event => {
+        const type = event.detail?.type;
+        if (type === 'travel-sent') {
+            closeMapWin();
+            return;
+        }
+        if (!win || win.hidden) return;
+        if (type === 'updated' || type === '3d-ready' || type === '3d-fallback') {
+            stage.invalidateTerrain();
+            syncLookChips();
+            drawChart();
+        }
+    });
+
     on('CHAT_CHANGED', rebuild);
     on('CHAT_CREATED', rebuild);
     on('MESSAGE_EDITED', rebuild);
@@ -478,7 +498,7 @@ export function initMap({ isOpen } = {}) {
         if (win && !win.hidden) {
             terrainDirty = true;
             scheduleTerrain();
-            if (diorama.active()) diorama.requestFrame();
+            if (stage.active()) stage.requestFrame();
         }
     });
 }
@@ -615,9 +635,9 @@ export function openMapWin(nodeKey = null) {
     if (selectedKey) {
         const item = anchorOf(selectedKey);
         if (item) {
-            if (diorama.active()) {
+            if (stage.active()) {
                 // the camera focuses the selected place at once
-                const cam = diorama.ensureCam();
+                const cam = stage.ensureCam();
                 cam.fx = item.ax;
                 cam.fy = item.ay;
                 cam.s = Math.max(cam.s, 1.3);
@@ -689,7 +709,7 @@ function refreshThreads() {
         threadsOverlay?.clear();
         return;
     }
-    if (diorama.active()) diorama.requestFrame();
+    if (stage.active()) stage.requestFrame();
     else drawChart();
 }
 
@@ -743,6 +763,55 @@ export function freshTagAtlas() {
 
 /** The nodes a journey can land on - the layout gives each a real pin (a
     hub) so trails never end on an unmarked blob centre. */
+/**
+ * A compact, plain-data view of the current map for the Map Agent: every
+ * non-vehicle place with its atlas id, level, indoor/outdoor verdict and
+ * scene count, plus where the story is now and the latest scene's
+ * date/time/weather. Built through `ensure()` so it is the same atlas the
+ * chart draws. Null with no chat or no tagged places.
+ */
+export function mapAgentSnapshot() {
+    ensure();
+    if (!atlas || !layout) return null;
+    const nodes = atlas.nodes;
+    const classes = lotClasses || classifyPlaces(atlas);
+    const nowId = derived?.nowId || '';
+    const names = new Map();
+    for (const node of Object.values(nodes)) names.set(node.id, node.name);
+    const places = [];
+    for (const node of Object.values(nodes)) {
+        if (!node || node.kind === 'mobile' || node.kind === 'transient') continue;
+        const kids = (node.children || [])
+            .map(id => nodes[id])
+            .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient');
+        const container = (node.level === 0 || node.level === 1) && kids.length > 0;
+        if (container) continue;
+        places.push({
+            id: node.id,
+            key: node.key,
+            name: node.name,
+            level: node.level,
+            kind: node.kind,
+            indoor: classes.get(node.id) || '',
+            parent: (node.parentId && names.get(node.parentId)) || '',
+            now: node.id === nowId,
+            scenes: node.visits.length,
+        });
+    }
+    const last = atlas.observations[atlas.observations.length - 1] || null;
+    const weather = last ? (weatherAutoTag(last) || last.weather || '') : '';
+    const nowAt = nowNode();
+    return {
+        chatId: currentChatId() || '',
+        signature: lastSignature || '',
+        places,
+        now: nowAt ? { id: nowAt.id, key: nowAt.key, name: nowAt.name } : null,
+        date: last?.date || '',
+        time: last?.time || '',
+        weather: String(weather || ''),
+    };
+}
+
 function landingsFrom(derived) {
     const ids = new Set();
     for (const leg of (derived && derived.legs) || []) {
@@ -764,7 +833,7 @@ function ensure() {
         deckLayout = null;
         view = { tx: 0, ty: 0, s: 1, placed: false };
         // a new chat starts the diorama camera fresh
-        diorama.reset();
+        stage.reset();
         threadsUi?.reset();
         threadsOverlay?.clear();
     }
@@ -2010,8 +2079,8 @@ function syncLookChips() {
     if (!win) return;
     const look = settings().mapTerrain === 'flat' ? 'flat' : 'ink';
     const mode = mapMode();
-    const isDio = mode === 'diorama';
-    /* Flat is ignored in Diorama (the real land is always drawn there) */
+    const isDio = mode === 'diorama' || mode === 'world3d';
+    /* Flat is ignored in the 3D stages (the real land is always drawn there) */
     const flat = !isDio && look === 'flat';
     win.querySelectorAll('[data-mz-map-look]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.mzMapLook === look));
@@ -2032,8 +2101,8 @@ function syncLookChips() {
             if (label) label.textContent = `Auto (${weatherLabel(resolvedWeather)})`;
         }
     });
-    // the three mode tabs; the highlight slides and focus roves
-    const modeIds = ['node', 'floorplan', 'diorama'];
+    // the four mode tabs; the highlight slides and focus roves
+    const modeIds = ['node', 'floorplan', 'diorama', 'world3d'];
     win.querySelectorAll('[data-mz-map-mode]').forEach(button => {
         const on = button.dataset.mzMapMode === mode;
         button.setAttribute('aria-selected', String(on));
@@ -2090,7 +2159,7 @@ function syncLookChips() {
                 : settings().mapDioTags !== false;
             button.setAttribute('aria-pressed', String(on));
         });
-        diorama.syncValues();
+        stage.syncValues();
     }
     threadsUi?.sync();
 }
@@ -2555,8 +2624,8 @@ export async function rederiveTerrainRecord() {
 /** A terrain record changed: the land re-reads it (Diorama or the flat chart). */
 function refreshTerrainAfterChange() {
     terrainStory = null;
-    diorama.invalidateTerrain();
-    if (diorama.active()) diorama.requestFrame();
+    stage.invalidateTerrain();
+    if (stage.active()) stage.requestFrame();
     else scheduleTerrain();
 }
 
@@ -2588,7 +2657,7 @@ function stopTerrainWork() {
 /** Close, hide, or a background tab: every map render loop goes quiet. */
 function stopMapWork() {
     stopTerrainWork();
-    diorama.cancelWork();
+    stage.cancelWork();
     glideCancel();
     pan = null;
 }
@@ -2596,6 +2665,8 @@ function stopMapWork() {
 /** Whether the current mode/look has any use for the shader canvas. */
 function terrainWanted() {
     if (insideKey) return false;
+    /* World3D draws its own land in Three.js - never the 2D shader canvas. */
+    if (mapMode() === 'world3d') return false;
     /* Diorama always draws the real land; Flat in Node/Floorplan never uses
        the canvas (no land, no veil, no weather). */
     if (mapMode() === 'diorama') return true;
@@ -2676,13 +2747,13 @@ function ensureTerrain() {
                 return;
             }
             renderWin();
-            if (diorama.active()) diorama.requestFrame();
+            if (stage.active()) stage.requestFrame();
             else scheduleTerrain();
         });
         /* The chart dresses for the land (has-terrain) only once the first
            real frame has drawn - renderWin runs from drawTerrain/dioDrawTerrain then. */
         renderWin();
-        if (diorama.active()) diorama.requestFrame();
+        if (stage.active()) stage.requestFrame();
         else scheduleTerrain();
     };
     /* show the drawing status and let a frame paint before the shader
@@ -2717,7 +2788,7 @@ function ensureTerrain() {
 }
 
 function scheduleTerrain() {
-    if (diorama.active()) return;
+    if (stage.active()) return;
     if (!terrainWanted() || !win || win.hidden || document.visibilityState === 'hidden') return;
     if (!terrainRaf) {
         terrainRaf = requestAnimationFrame(() => {
@@ -2730,7 +2801,7 @@ function scheduleTerrain() {
 function drawTerrain() {
     /* Diorama draws its own terrain through mapdiorama.js; a deck and Flat
        have no land either. Anything queued for another mode stops here. */
-    if (diorama.active()) return;
+    if (stage.active()) return;
     if (!terrainWanted()) {
         stopTerrainWork();
         return;
@@ -2764,7 +2835,7 @@ function drawTerrain() {
             mode: mapMode(),
             extent: 0,
         });
-        diorama.invalidateTerrain();
+        stage.invalidateTerrain();
         tUpdate = perfNow() - t1;
         if (PERF_DEBUG) perfLog('terrain.updateScene', tUpdate, `(signatureChanged=1)`);
     }
@@ -2826,9 +2897,11 @@ function drawTerrain() {
     if (animate) scheduleTerrain();
 }
 
-/* The Diorama stage: extracted to mapdiorama.js; this host hands it the
-   shared state getters and the chart's own helpers. */
-const diorama = createDiorama({
+/* The map's 3D stages: the Diorama (mapdiorama.js) and the world3d lab
+   (mapworld3d.js) share this host of state getters and chart helpers. The
+   `stage` facade below dispatches each call to whichever one is active;
+   when world3d's Three.js/WebGL2 path fails it falls back to the Diorama. */
+const stageHost = {
     els: () => els,
     win: () => win,
     atlas: () => atlas,
@@ -2869,14 +2942,55 @@ const diorama = createDiorama({
         dialDrag = null;
         els?.dial?.classList.remove('is-drag');
     },
-});
+};
+const diorama = createDiorama(stageHost);
+const world3d = createWorld3d(stageHost);
+
+/** The active 3D stage: world3d when its mode is on and it has not fallen back, else the diorama. */
+function use3dStage() {
+    return world3d.active() && !world3d.fallback();
+}
+
+const stage = {
+    active: () => diorama.active() || world3d.active(),
+    use3d: use3dStage,
+    stageSize: () => (use3dStage() ? world3d.stageSize() : diorama.stageSize()),
+    ensureCam: () => (use3dStage() ? world3d.ensureCam() : diorama.ensureCam()),
+    drawChart: () => (use3dStage() ? world3d.drawChart() : diorama.drawChart()),
+    requestFrame: () => (use3dStage() ? world3d.requestFrame() : diorama.requestFrame()),
+    cancelAnim: () => (use3dStage() ? world3d.cancelAnim() : diorama.cancelAnim()),
+    cancelTurn: () => (use3dStage() ? world3d.cancelTurn() : diorama.cancelTurn()),
+    cancelWork: () => {
+        diorama.cancelWork();
+        world3d.cancelWork();
+    },
+    reset: () => {
+        diorama.reset();
+        world3d.reset();
+    },
+    invalidateTerrain: () => {
+        diorama.invalidateTerrain();
+        world3d.invalidateTerrain();
+    },
+    syncValues: () => {
+        diorama.syncValues();
+        world3d.syncValues();
+    },
+    glideTo: (target, ms) => (use3dStage() ? world3d.glideTo(target, ms) : diorama.glideTo(target, ms)),
+    turnBy: delta => (use3dStage() ? world3d.turnBy(delta) : diorama.turnBy(delta)),
+    zoomBy: direction => (use3dStage() ? world3d.zoomBy(direction) : diorama.zoomBy(direction)),
+    panToItem: item => (use3dStage() ? world3d.panToItem(item) : diorama.panToItem(item)),
+    panToNow: item => (use3dStage() ? world3d.panToNow(item) : diorama.panToNow(item)),
+    fit: () => (use3dStage() ? world3d.fit() : diorama.fit()),
+    setTilt: value => (use3dStage() ? world3d.setTilt(value) : diorama.setTilt(value)),
+};
 
 
 
 function drawChart() {
     if (win.hidden || !atlas) return;
-    if (diorama.active()) {
-        diorama.drawChart();
+    if (stage.active()) {
+        stage.drawChart();
         return;
     }
     const t0 = perfNow();
@@ -2926,8 +3040,8 @@ function deckBar() {
 
 function applyTransform() {
     // the diorama's frame paints the world from the camera
-    if (diorama.active()) {
-        diorama.requestFrame();
+    if (stage.active()) {
+        stage.requestFrame();
         return;
     }
     const chart = els.chart.querySelector('.mzc');
@@ -3042,8 +3156,8 @@ function glideTo(target, ms = 420) {
 
 function zoomBy(direction) {
     // the diorama's zoom buttons glide the camera's scale
-    if (diorama.active()) {
-        diorama.zoomBy(direction);
+    if (stage.active()) {
+        stage.zoomBy(direction);
         return;
     }
     const width = els.stage.clientWidth / 2;
@@ -3227,9 +3341,9 @@ function select(key, panThere) {
     if (panThere && selectedKey) {
         const item = anchorOf(selectedKey);
         if (item) {
-            if (diorama.active()) {
+            if (stage.active()) {
                 // a rail/card pick glides the camera to the place
-                diorama.panToItem(item);
+                stage.panToItem(item);
             } else {
                 glideTo(centerTarget(item.ax, item.ay, Math.max(view.s, item.pin ? 1.4 : 0.9)));
             }
@@ -3572,7 +3686,7 @@ function hideHint() {
 /** The gesture hint: the first three diorama entries only, fading after 9 s. */
 function updateHintToast() {
     if (!els?.hint) return;
-    const showable = mapMode() === 'diorama' && !insideKey && !!win && !win.hidden;
+    const showable = (mapMode() === 'diorama' || mapMode() === 'world3d') && !insideKey && !!win && !win.hidden;
     if (!showable) {
         hideHint();
         return;
@@ -3637,16 +3751,16 @@ function wireDial() {
     if (!dial) return;
 
     const applyAngle = angle => {
-        const cam = diorama.ensureCam();
+        const cam = stage.ensureCam();
         cam.ang = normAngle(angle);
-        diorama.syncValues();
-        diorama.requestFrame();
+        stage.syncValues();
+        stage.requestFrame();
     };
 
     dial.addEventListener('pointerdown', event => {
-        if (event.button > 0 || !diorama.active()) return;
+        if (event.button > 0 || !stage.active()) return;
         event.stopPropagation();
-        diorama.cancelTurn();
+        stage.cancelTurn();
         const rect = dial.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
@@ -3655,7 +3769,7 @@ function wireDial() {
             x: cx,
             y: cy,
             last: pointerAngle(cx, cy, event.clientX, event.clientY),
-            ang: diorama.ensureCam().ang,
+            ang: stage.ensureCam().ang,
         };
         dial.classList.add('is-drag');
         try { dial.setPointerCapture(event.pointerId); } catch { /* the pointer went away */ }
@@ -3680,14 +3794,14 @@ function wireDial() {
     dial.addEventListener('lostpointercapture', endDrag);
 
     dial.addEventListener('dblclick', event => {
-        if (!diorama.active()) return;
+        if (!stage.active()) return;
         event.preventDefault();
-        diorama.cancelTurn();
+        stage.cancelTurn();
         applyAngle(DIAL_RESET);
     });
 
     dial.addEventListener('keydown', event => {
-        if (!diorama.active()) return;
+        if (!stage.active()) return;
         let step = 0;
         if (event.key === 'ArrowRight' || event.key === 'ArrowUp') step = 5;
         else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') step = -5;
@@ -3695,8 +3809,8 @@ function wireDial() {
         event.preventDefault();
         event.stopPropagation();
         if (event.shiftKey) step *= 3;
-        diorama.cancelTurn();
-        const cam = diorama.ensureCam();
+        stage.cancelTurn();
+        const cam = stage.ensureCam();
         applyAngle(cam.ang + step);
     });
 }
@@ -3731,16 +3845,17 @@ function wireWin() {
             view.placed = false;
             renderWin();
         } else if (button.dataset.mzMapMode !== undefined) {
-            // the three mode tabs; Floorplan and Diorama share
+            // the four mode tabs; Floorplan, Diorama and World3D share
             // one layout (the cache key stays plan-on), so ensure() keeps it.
             const next = button.dataset.mzMapMode;
-            if (['node', 'floorplan', 'diorama'].includes(next)) {
+            if (['node', 'floorplan', 'diorama', 'world3d'].includes(next)) {
                 closePopover(false);
-                if (next !== 'diorama') {
-                    diorama.cancelAnim();
+                if (next !== 'diorama' && next !== 'world3d') {
+                    stage.cancelAnim();
                     if (terrainCanvas) terrainCanvas.hidden = true;
                 }
-                diorama.invalidateTerrain();
+                if (next === 'world3d') diorama.cancelAnim();
+                stage.invalidateTerrain();
                 settings().mapMode = next;
                 saveSettings();
                 ensure();
@@ -3754,7 +3869,7 @@ function wireWin() {
             settings().mapTerrainAnim = !settings().mapTerrainAnim;
             saveSettings();
             syncLookChips();
-            if (diorama.active()) diorama.requestFrame();
+            if (stage.active()) stage.requestFrame();
             else {
                 terrainDirty = true;
                 scheduleTerrain();
@@ -3763,7 +3878,7 @@ function wireWin() {
             settings().mapTerrainWeather = settings().mapTerrainWeather === false;
             saveSettings();
             syncLookChips();
-            if (diorama.active()) diorama.requestFrame();
+            if (stage.active()) stage.requestFrame();
             else {
                 terrainDirty = true;
                 scheduleTerrain();
@@ -3773,7 +3888,7 @@ function wireWin() {
                 settings().mapGround = button.dataset.mzGround;
                 saveSettings();
                 syncLookChips();
-                if (diorama.active()) diorama.requestFrame();
+                if (stage.active()) stage.requestFrame();
                 else {
                     terrainDirty = true;
                     scheduleTerrain();
@@ -3793,37 +3908,37 @@ function wireWin() {
         } else if (button.dataset.mzMapZoom) {
             zoomBy(Number(button.dataset.mzMapZoom));
         } else if (button.hasAttribute('data-mz-map-fit')) {
-            if (diorama.active()) {
+            if (stage.active()) {
                 // Fit frames the projected world, keeping angle and tilt
-                diorama.fit();
+                stage.fit();
             } else {
                 glideTo(fitTarget());
             }
         } else if (button.hasAttribute('data-mz-map-now')) {
             const item = (insideKey ? activeLayout().anchor(derived?.nowId || '') : nowAnchor()) || null;
             if (item) {
-                if (diorama.active()) {
-                    diorama.panToNow(item);
+                if (stage.active()) {
+                    stage.panToNow(item);
                 } else {
                     glideTo(centerTarget(item.ax, item.ay, Math.max(view.s, 1.3)));
                 }
             }
         } else if (button.dataset.mzDioTurn !== undefined) {
             // the eased 45 degree turn
-            diorama.turnBy(Number(button.dataset.mzDioTurn) || 0);
+            stage.turnBy(Number(button.dataset.mzDioTurn) || 0);
         } else if (button.dataset.mzDioWalls !== undefined) {
             if (['up', 'cutaway', 'down'].includes(button.dataset.mzDioWalls)) {
                 settings().mapDioWalls = button.dataset.mzDioWalls;
                 saveSettings();
                 syncLookChips();
-                diorama.requestFrame();
+                stage.requestFrame();
             }
         } else if (button.dataset.mzDioToggle !== undefined) {
             if (button.dataset.mzDioToggle === 'wallpaper') settings().mapDioWallpaper = settings().mapDioWallpaper === false;
             else if (button.dataset.mzDioToggle === 'tags') settings().mapDioTags = settings().mapDioTags === false;
             saveSettings();
             syncLookChips();
-            diorama.requestFrame();
+            stage.requestFrame();
         }
     });
 
@@ -3877,21 +3992,21 @@ function wireWin() {
     els.dio?.addEventListener('input', event => {
         const input = event.target.closest('[data-mz-dio="elev"]');
         if (!input) return;
-        diorama.setTilt(Number(input.value));
+        stage.setTilt(Number(input.value));
     });
 
     // Q / E turn 15 degrees while the map is open and not typing
     window.addEventListener('keydown', event => {
-        if (!win || win.hidden || mapMode() !== 'diorama' || insideKey) return;
+        if (!win || win.hidden || (mapMode() !== 'diorama' && mapMode() !== 'world3d') || insideKey) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         const target = event.target;
         if (target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (event.key === 'q' || event.key === 'Q') {
             event.preventDefault();
-            diorama.turnBy(-15);
+            stage.turnBy(-15);
         } else if (event.key === 'e' || event.key === 'E') {
             event.preventDefault();
-            diorama.turnBy(15);
+            stage.turnBy(15);
         }
     });
 }

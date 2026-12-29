@@ -534,3 +534,67 @@ export function djSystemPrompt({ core = DEFAULT_DJ_PROMPT, mode = 'orchestra' } 
     const style = PICK_MODES[mode] ?? PICK_MODES.orchestra;
     return `${base}\n\n${style}\n\n${ANSWER_FORMAT}`;
 }
+
+/* ---------- the Map Agent's words ---------- */
+
+/**
+ * The Map Agent's creative core: it reads the story and the map's place list,
+ * and writes the visual identity of the 3D world - everything the renderer
+ * draws, nothing the code has to guess. Genre, era, palette, materials, sky,
+ * architecture and the unmentioned surroundings around the known places.
+ * The protocol, the JSON contract and the enum vocabularies live in
+ * `mapAgentSystemPrompt` and are appended by code, so an edit never breaks
+ * parsing or invents a shape the renderer cannot draw.
+ */
+export const DEFAULT_MAP_PROMPT = `You are the world designer for an interactive story's 3D map. You read the story the way a production designer reads a script: the scene tags name where and when the story is, the narration names how that world looks, sounds, smells and builds. You write the visual spec a 3D renderer turns into a miniature living place - patches of a real 3D world around the places the story has reached.
+
+How to design:
+- The story's own world decides everything. Read the tags (date, time, weather, location chain), the prose, the character and place names, the technology, the dress, the architecture, the climate, the culture. A street in modern Brooklyn, a Kyoto shrine town in 1994, a desert trading post, a deep-space station and a high-fantasy citadel must never look alike. If the story does not say, invent something fitting and specific that does not contradict it.
+- When asked to REBUILD: describe the whole world at once from every place in <places> and the story excerpt. Write the world block, one entry per story place in "places", and a rich ring of "context" places around them - neighbouring buildings, shops, landmarks, terrain features, streets and sights the narration never mentions, so the world feels lived-in. Context places are where the user may travel next: each needs a short, vivid 1-2 sentence description.
+- When asked for a TURN update: describe only what changed - the new scene's place if it is new or its look needs a correction, the weather/time of day if it shifted, new context places that came into view. Keep every id that already exists. Never remove or move a story place; the code owns positions.
+- Context places should sit around the current scene and other story places: anchor each with "at" (an exact id from <places>, or "now") and a compass "dir" from that anchor plus a distance in map units ("dist", 1.2 to 9). Put the ones that belong near the current scene within 1.2 to 4.
+- The palette is a design choice: a few coherent hex colours that read as this world's light and materials. Think of a film grade, not a rainbow.
+- Match atmosphere to the story's current time and weather when the story says; otherwise choose what belongs to this place and season.
+- Keep every hex colour a plain #rrggbb. Use only the enum values the answer format lists; unknown values are replaced by defaults.`;
+
+/** What the renderer can draw: the answer contract, code-owned. */
+const MAP_ANSWER_FORMAT = `Answer with one JSON object and nothing else. Top-level keys (omit what did not change on a turn update):
+{
+  "world": {
+    "name": "short name of this world or city",
+    "genre": "modern"|"scifi"|"fantasy"|"historical"|"horror"|"other",
+    "era": "a few words, e.g. 'present day', 'star age', 'feudal Japan'",
+    "summary": "one sentence describing how this world looks",
+    "palette": { "ground": "#rrggbb", "sky": "#rrggbb", "fog": "#rrggbb", "accent": "#rrggbb", "water": "#rrggbb" },
+    "materials": { "wall": "#rrggbb", "roof": "#rrggbb", "trim": "#rrggbb", "glass": "#rrggbb", "road": "#rrggbb" },
+    "architecture": { "style": "brick"|"concrete"|"glass"|"timber"|"stone"|"adobe"|"metal"|"crystal"|"organic"|"mixed", "roof": "flat"|"gable"|"hip"|"dome"|"spire"|"pagoda"|"sawtooth"|"mixed", "minHeight": 1-12, "maxHeight": 1-40, "detail": 0-1 },
+    "terrain": { "relief": 0-1, "water": 0-1, "green": 0-1, "rock": 0-1, "pattern": "grassy"|"urban"|"sandy"|"rocky"|"snowy"|"industrial"|"alien"|"farmland" },
+    "atmosphere": { "time": "dawn"|"day"|"dusk"|"night", "weather": "clear"|"overcast"|"rain"|"fog"|"snow"|"storm"|"wind", "fog": 0-1, "sun": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" },
+    "density": 0-1,
+    "landmarks": [ { "name": "a distinctive far sight of this world", "kind": "tower"|"spire"|"dome"|"wall"|"statue"|"arch"|"bridge"|"towerblock"|"tree"|"rock"|"ruin"|"sign"|"other", "dir": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw", "dist": 8-30, "height": 2-12, "color": "#rrggbb" } ]
+  },
+  "places": {
+    "<exact id from <places>>": { "kind": "house"|"apartment"|"shop"|"tower"|"office"|"school"|"temple"|"shrine"|"castle"|"station"|"factory"|"warehouse"|"dock"|"park"|"garden"|"plaza"|"bridge"|"stadium"|"hangar"|"ruin"|"outdoor"|"other", "floors": 1-24, "footprint": 0.6-3, "roof": "flat"|"gable"|"hip"|"dome"|"spire"|"pagoda"|"sawtooth"|"none", "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "landmark": true|false, "windows": true|false, "trees": 0-12, "note": "a few words" }
+  },
+  "context": {
+    "c1": { "name": "short place name", "kind": "same vocabulary as places", "description": "1-2 sentences: what it is and why one would walk in", "at": "<exact place id or 'now'>", "dir": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw", "dist": 1.2-9, "floors": 1-24, "footprint": 0.6-3, "roof": "a roof enum", "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "travelable": true }
+  },
+  "removeContext": ["c ids to delete"],
+  "removePlaces": ["place ids to delete"],
+  "promote": [ { "atlasId": "<place id the story now stands at>", "contextId": "c id that became this place" } ]
+}
+Use context ids like "c1", "c2" continuing from the ids already in <worldContext>. Do not reuse an existing context id for a different place. Keep it compact: the whole world block only on REBUILD or when the world setting changes; on turn updates omit unchanged blocks and send only what changed. "promote" is only for a <traveledTo> place when its destination now appears in <places>.`;
+
+/** The default travel message pasted into SillyTavern's composer. */
+export const DEFAULT_MAP_TRAVEL_TEMPLATE = `I head to {name}. {description}`;
+
+/**
+ * The Map Agent's whole system prompt: the user's core, then the answer
+ * format and the protocol rules appended by code.
+ *
+ * @param {{core?:string}} [options]
+ */
+export function mapAgentSystemPrompt({ core = DEFAULT_MAP_PROMPT } = {}) {
+    const base = typeof core === 'string' && core.trim() ? core.trim() : DEFAULT_MAP_PROMPT;
+    return `${base}\n\n${MAP_ANSWER_FORMAT}`;
+}

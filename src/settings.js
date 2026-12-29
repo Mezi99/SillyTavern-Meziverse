@@ -7,7 +7,7 @@
 
 import { castKey, ctx } from './st.js';
 import { WEATHER_PRESETS } from './terrainweather.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -194,6 +194,17 @@ const DEFAULTS = {
     // or one of the weather presets overrides it. (mapGroundSize is retired
     // and its stored value is ignored.)
     mapGround: 'auto',
+    // The Map Agent (world3d lab): the watcher that writes the 3D world's
+    // visual spec from the story. `mapAgent` is its master switch (on so the
+    // 4th mode has a designer out of the box), `mapAgentAuto` the per-turn
+    // watcher, `mapAgentEveryN` its pace in AI replies, `mapAgentPrompt` the
+    // editable creative core, and `mapTravelTemplate` the message the Travel
+    // button sends through SillyTavern's composer ({name}, {description}).
+    mapAgent: true,
+    mapAgentAuto: true,
+    mapAgentEveryN: 1,
+    mapAgentPrompt: DEFAULT_MAP_PROMPT,
+    mapTravelTemplate: DEFAULT_MAP_TRAVEL_TEMPLATE,
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,
@@ -300,7 +311,7 @@ export function settings() {
         store.meziverse.mapMode = store.meziverse.mapPlan === true ? 'floorplan' : 'node';
         delete store.meziverse.mapPlan;
     }
-    if (!['node', 'floorplan', 'diorama'].includes(store.meziverse.mapMode)) {
+    if (!['node', 'floorplan', 'diorama', 'world3d'].includes(store.meziverse.mapMode)) {
         store.meziverse.mapMode = 'node';
     }
 
@@ -308,12 +319,40 @@ export function settings() {
 }
 
 /**
- * The map's mode: 'node', 'floorplan' or 'diorama'. Unknown
- * values read as Node, the classic map.
+ * The map's mode: 'node', 'floorplan', 'diorama' or 'world3d' (the Three.js
+ * lab). Unknown values read as Node, the classic map.
  */
 export function mapMode() {
     const value = settings().mapMode;
-    return value === 'floorplan' || value === 'diorama' ? value : 'node';
+    return value === 'floorplan' || value === 'diorama' || value === 'world3d' ? value : 'node';
+}
+
+/** Whether the Map Agent may be asked at all. */
+export function mapAgentOn() {
+    return settings().mapAgent !== false;
+}
+
+/** Whether the Map Agent follows each new reply on its own. */
+export function mapAgentAutoOn() {
+    return settings().mapAgentAuto !== false;
+}
+
+/** At most one per-turn Map Agent call every N AI replies. */
+export function mapAgentEveryN() {
+    const n = Number(settings().mapAgentEveryN);
+    return Number.isFinite(n) ? Math.max(1, Math.min(20, Math.trunc(n))) : 1;
+}
+
+/** The Map Agent's editable creative core. */
+export function mapAgentPrompt() {
+    const text = settings().mapAgentPrompt;
+    return typeof text === 'string' && text.trim() ? text : DEFAULT_MAP_PROMPT;
+}
+
+/** The travel message template sent through SillyTavern's composer. */
+export function mapTravelTemplate() {
+    const text = settings().mapTravelTemplate;
+    return typeof text === 'string' && text.trim() ? text : DEFAULT_MAP_TRAVEL_TEMPLATE;
 }
 
 /** Ground weather choices; 'auto' follows the scene's weatherTag. */

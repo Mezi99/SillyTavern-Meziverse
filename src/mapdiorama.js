@@ -124,9 +124,10 @@ function dioTextWidth(text, size, weight, ls = 0) {
     return dioMeasureCtx.measureText(text).width + ls * size * text.length;
 }
 
-/** The diorama is active only on the world map - a vehicle deck keeps its 2D view. */
+/** The diorama is active only on the world map - a vehicle deck keeps its 2D view.
+ *  It also draws the world3d mode when Three.js/WebGL2 is unavailable (fallback). */
 function dioramaActive() {
-    return mapMode() === 'diorama' && !host.insideKey();
+    return (mapMode() === 'diorama' || mapMode() === 'world3d') && !host.insideKey();
 }
 
 /* ---------- camera, animation and the settings row ---------- */

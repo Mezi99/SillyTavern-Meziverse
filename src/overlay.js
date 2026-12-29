@@ -22,7 +22,8 @@ import {
     uiOpened,
 } from './bgchain.js';
 import { sceneUrl, isNoPicture } from './backgrounds.js';
-import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES } from './prompts.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE } from './prompts.js';
+import { getLastMapRequest } from './mapagent.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
 import { getLastPortraitRequest, mountCast, refreshCastSizing, renderCast, renderThoughts, renderTells, clearCascade, redrawCast, setCastExpressions } from './cast.js';
@@ -562,13 +563,14 @@ const FRAME_HTML = `
                         <button type="button" data-mz-step="map-depth" data-dir="1" aria-label="Show more levels">+</button>
                     </div>
                 </div>
-                <!-- the map mode - Node, Floorplan or Diorama -->
+                <!-- the map mode - Node, Floorplan, Diorama or World3D (lab) -->
                 <div class="mz-set-row">
-                    <span class="mz-set-label"><b>Map mode</b><button type="button" class="mz-hint" data-tip="MAP MODE: Node is the classic pin map. Floorplan draws indoor places as rooms on a grid. Diorama tilts the Floorplan world into a rotatable tabletop model." aria-label="MAP MODE: Node is the classic pin map. Floorplan draws indoor places as rooms on a grid. Diorama tilts the Floorplan world into a rotatable tabletop model.">i</button></span>
-                    <div class="mz-seg" role="group" aria-label="Map mode">
+                    <span class="mz-set-label"><b>Map mode</b><button type="button" class="mz-hint" data-tip="MAP MODE: Node is the classic pin map. Floorplan draws indoor places as rooms on a grid. Diorama tilts the Floorplan world into a rotatable tabletop model. World3D (lab) builds a real 3D place driven by the Map Agent." aria-label="MAP MODE: Node is the classic pin map. Floorplan draws indoor places as rooms on a grid. Diorama tilts the Floorplan world into a rotatable tabletop model. World3D (lab) builds a real 3D place driven by the Map Agent.">i</button></span>
+                    <div class="mz-seg mz-seg--wrap" role="group" aria-label="Map mode">
                         <button type="button" data-mz-pick-mapmode="node">Node</button>
                         <button type="button" data-mz-pick-mapmode="floorplan">Floorplan</button>
                         <button type="button" data-mz-pick-mapmode="diorama">Diorama</button>
+                        <button type="button" data-mz-pick-mapmode="world3d">World3D</button>
                     </div>
                 </div>
                 <div class="mz-set-row">
@@ -612,6 +614,20 @@ const FRAME_HTML = `
                     <div class="mz-adv-label"><span>Terrain record</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="terrain-reseed">Reseed noise</button><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="terrain-rederive">Re-derive</button></div>
                     <textarea class="mz-textarea" rows="6" data-mz="terrain-record" aria-label="Terrain record" spellcheck="false"></textarea>
                     <div class="mz-adv-label"><span data-mz="terrain-record-note"></span></div>
+                </div>
+                <!-- World3D lab: the Map Agent that writes the 3D world's look -->
+                <div class="mz-adv-field" data-mz="map-agent-box">
+                    <div class="mz-adv-label"><span>World3D Map Agent</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="map-agent-rebuild">Rebuild now</button></div>
+                    <div class="mz-set-row">
+                        <span class="mz-set-label"><b>Per-turn updates</b><button type="button" class="mz-hint" data-tip="After each new reply the Map Agent updates the world while World3D is the map mode." aria-label="After each new reply the Map Agent updates the world while World3D is the map mode.">i</button></span>
+                        <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Per-turn updates" data-mz-action="map-agent-auto"><i></i></button>
+                    </div>
+                    <div class="mz-adv-label"><span>Travel message</span></div>
+                    <textarea class="mz-textarea" rows="2" data-mz="map-travel" aria-label="Travel message template" spellcheck="false"></textarea>
+                    <div class="mz-adv-label"><span>Agent prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="map-agent-prompt-reset">Restore default</button></div>
+                    <textarea class="mz-textarea" rows="5" data-mz="map-agent-prompt" aria-label="Map Agent prompt"></textarea>
+                    <div class="mz-adv-label"><span></span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="map-agent-show-request">Last request</button></div>
+                    <pre class="mz-bg-request" data-mz="map-agent-request" hidden></pre>
                 </div>
                 <div class="mz-set-foot">
                     <button class="mz-btn-ghost" type="button" data-mz-action="map-open">Open map</button>
@@ -799,6 +815,9 @@ export function mount() {
         musicDjValue: root.querySelector('[data-mz="music-dj-every-value"]'),
         musicDjPrompt: root.querySelector('[data-mz="music-dj-prompt"]'),
         musicDjRequest: root.querySelector('[data-mz="music-dj-request"]'),
+        mapAgentPrompt: root.querySelector('[data-mz="map-agent-prompt"]'),
+        mapTravel: root.querySelector('[data-mz="map-travel"]'),
+        mapAgentRequest: root.querySelector('[data-mz="map-agent-request"]'),
         sceneCluster: root.querySelector('.mz-chatbar-left'),
         date: root.querySelector('[data-mz="date"]'),
         time: root.querySelector('[data-mz="time"]'),
@@ -1722,6 +1741,21 @@ function applyMap() {
     if (recordEl && document.activeElement !== recordEl) {
         const record = terrainRecordView();
         recordEl.value = record ? JSON.stringify(record, null, 2) : '';
+    }
+    for (const button of root.querySelectorAll('[data-mz-action="map-agent-auto"]')) {
+        const isOn = settings().mapAgentAuto !== false;
+        button.classList.toggle('is-on', isOn);
+        button.setAttribute('aria-checked', String(isOn));
+    }
+    const agentPromptEl = root.querySelector('[data-mz="map-agent-prompt"]');
+    if (agentPromptEl && document.activeElement !== agentPromptEl) {
+        const want = settings().mapAgentPrompt ?? DEFAULT_MAP_PROMPT;
+        if (agentPromptEl.value !== want) agentPromptEl.value = want;
+    }
+    const travelEl = root.querySelector('[data-mz="map-travel"]');
+    if (travelEl && document.activeElement !== travelEl) {
+        const want = settings().mapTravelTemplate ?? DEFAULT_MAP_TRAVEL_TEMPLATE;
+        if (travelEl.value !== want) travelEl.value = want;
     }
 
     // The map's own card steps aside with the master switch.
@@ -3070,9 +3104,9 @@ function wireActions() {
             return;
         }
 
-        // the map mode chips (Node / Floorplan / Diorama)
+        // the map mode chips (Node / Floorplan / Diorama / World3D)
         const modePick = event.target.closest('[data-mz-pick-mapmode]');
-        if (modePick && ['node', 'floorplan', 'diorama'].includes(modePick.dataset.mzPickMapmode)) {
+        if (modePick && ['node', 'floorplan', 'diorama', 'world3d'].includes(modePick.dataset.mzPickMapmode)) {
             settings().mapMode = modePick.dataset.mzPickMapmode;
             saveSettings();
             applyMap();
@@ -3361,6 +3395,28 @@ function wireActions() {
                     els.musicDjRequest.hidden = !els.musicDjRequest.hidden;
                 }
                 break;
+            case 'map-agent-auto':
+                settings().mapAgentAuto = settings().mapAgentAuto === false;
+                applyMap();
+                saveSettings();
+                break;
+            case 'map-agent-rebuild':
+                window.dispatchEvent(new CustomEvent('meziverse-map-agent', { detail: { action: 'rebuild' } }));
+                break;
+            case 'map-agent-prompt-reset':
+                settings().mapAgentPrompt = DEFAULT_MAP_PROMPT;
+                applyMap();
+                saveSettings();
+                break;
+            case 'map-agent-show-request':
+                if (els.mapAgentRequest) {
+                    const request = getLastMapRequest();
+                    els.mapAgentRequest.textContent = request
+                        ? requestText(request)
+                        : 'Nothing has been asked yet in this session.';
+                    els.mapAgentRequest.hidden = !els.mapAgentRequest.hidden;
+                }
+                break;
             case 'map':
                 settings().map = !settings().map;
                 applyMap();
@@ -3521,6 +3577,16 @@ function wireActions() {
 
     els.tagRules?.addEventListener('input', () => {
         settings().tagRulesText = els.tagRules.value;
+        saveSettings();
+    });
+
+    els.mapAgentPrompt?.addEventListener('input', () => {
+        settings().mapAgentPrompt = els.mapAgentPrompt.value;
+        saveSettings();
+    });
+
+    els.mapTravel?.addEventListener('input', () => {
+        settings().mapTravelTemplate = els.mapTravel.value;
         saveSettings();
     });
 

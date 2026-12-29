@@ -1114,6 +1114,33 @@ export function saveTerrainRecord(record) {
 }
 
 /**
+ * The open chat's 3D world spec - the Map Agent's written world
+ * (`chatMetadata.meziverse.world`): `{ world, places, context, updatedAt }`.
+ * Non-canon until the story actually visits a place. Null with no chat open
+ * or before the agent has written anything.
+ */
+export function worldStore() {
+    const record = ctx()?.chatMetadata?.meziverse?.world;
+    return record && typeof record === 'object' && !Array.isArray(record) ? record : null;
+}
+
+/**
+ * Writes (or clears) the open chat's world spec and persists it in the chat
+ * file through SillyTavern's metadata save.
+ *
+ * @param {object|null} record the record to keep, or null to clear it
+ * @returns {'saved'|'memory-only'|'failed'}
+ */
+export function saveWorldRecord(record) {
+    const metadata = ctx()?.chatMetadata;
+    if (!metadata || typeof metadata !== 'object') return 'failed';
+    if (!metadata.meziverse || typeof metadata.meziverse !== 'object') metadata.meziverse = {};
+    if (record) metadata.meziverse.world = record;
+    else delete metadata.meziverse.world;
+    return saveChatMetadata() ? 'saved' : 'memory-only';
+}
+
+/**
  * The background SillyTavern has locked to this chat
  * (`chat_metadata.custom_background`), as its raw value, or null.
  */

@@ -11,6 +11,7 @@ import { mount, open, isOpen, applyMusic } from './src/overlay.js';
 import { initBackgrounds } from './src/bgchain.js';
 import { initMusic } from './src/music.js';
 import { initMap, freshTagAtlas } from './src/map.js';
+import { initMapAgent } from './src/mapagent.js';
 import { initMapPrompt } from './src/mapinject.js';
 import { initSceneReview } from './src/scenereview.js';
 import { addLauncher, addDrawerBlock } from './src/launcher.js';
@@ -24,6 +25,7 @@ async function boot() {
     initBackgrounds({ isOpen });
     initMusic({ isOpen, onPickChange: applyMusic });
     initMap({ isOpen });
+    initMapAgent({ isOpen });
     initMapPrompt({ isOpen, cachedTagAtlas: freshTagAtlas });
     initSceneReview({ isOpen });
     addLauncher(open);
