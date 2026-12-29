@@ -18,6 +18,7 @@
 import { CONNECTION_AGENTS, generateOn } from './connections.js';
 import { splitStory, STORY_BUDGET } from './history.js';
 import { mapAgentSnapshot } from './map.js';
+import { buildMapAgentPrompt } from './mapplaces.js';
 import { mapAgentSystemPrompt } from './prompts.js';
 import { mapAgentAutoOn, mapAgentEveryN, mapAgentOn, mapAgentPrompt, mapMode, mapOn, mapTravelTemplate } from './settings.js';
 import { chatMessages, currentChatId, on, saveWorldRecord, sendUserMessage, worldStore } from './st.js';
@@ -36,61 +37,9 @@ export { cleanContext, cleanPlace, cleanWorld, mergeWorldSpec, nextContextId, pa
 const LOG = '[Meziverse map agent]';
 const AGENT_ID = CONNECTION_AGENTS.some(agent => agent.id === 'mapAgent') ? 'mapAgent' : 'backgroundAgent';
 
-/* ---------- the prompt (pure) ---------- */
+/* ---------- the prompt (pure; see mapplaces.js) ---------- */
 
-const placeLines = places => (places || []).map(p => [
-    p.id,
-    p.name,
-    p.level === 0 ? 'world-region' : p.level === 1 ? 'city' : p.kind || 'place',
-    p.indoor === 'outdoor' ? 'outdoor' : p.indoor === 'indoor' ? 'indoor' : '',
-    p.parent ? `in ${p.parent}` : '',
-    p.now ? 'NOW' : '',
-    p.scenes ? `${p.scenes} scenes` : '',
-].filter(Boolean).join(' | ')).join('\n');
-
-const contextLines = context => Object.values(context || {})
-    .map(c => `${c.id} | ${c.name} | ${c.kind} | at ${c.at} ${c.dir} ${c.dist} | ${c.description}`)
-    .join('\n');
-
-/**
- * The Map Agent's user prompt. One builder for both hands (rebuild reads the
- * whole visible chat; turn reads the last turns) so the contract never drifts.
- *
- * @param {object} input
- * @param {'rebuild'|'turn'} input.mode
- * @param {string} input.story
- * @param {string} input.last
- * @param {object|null} input.snapshot mapAgentSnapshot()
- * @param {object|null} input.world existing stored record
- * @param {{id:string,name:string,description:string}|null} [input.traveledTo]
- */
-export function mapAgentUserPrompt({ mode, story, last, snapshot, world, traveledTo }) {
-    const places = snapshot?.places || [];
-    const now = snapshot?.now || null;
-    const current = resolveWorldSpec(world);
-    const parts = [];
-    parts.push(`<task>${mode === 'rebuild'
-        ? 'REBUILD the whole world from the story and every place below. Write the world block, a places entry for every story place that matters, and 8 to 18 context places around them (neighbour buildings, shops, landmarks - each with a 1-2 sentence description).'
-        : 'TURN update: describe only what changed in the latest turn - the current place if it is new or its look needs a correction, the weather or time of day if it shifted, and up to 3 new context places that came into view. Keep every existing id.'}</task>`);
-    const meta = [
-        snapshot?.date ? `date: ${snapshot.date}` : '',
-        snapshot?.time ? `time: ${snapshot.time}` : '',
-        snapshot?.weather ? `weather: ${snapshot.weather}` : '',
-        now ? `now: ${now.id} (${now.name})` : '',
-    ].filter(Boolean).join(' | ');
-    if (meta) parts.push(`<sceneNow>${meta}</sceneNow>`);
-    parts.push(`<places>\n${placeLines(places) || '(no places tagged yet)'}\n</places>`);
-    if (Object.keys(current.context).length) parts.push(`<worldContext>\n${contextLines(current.context)}\n</worldContext>`);
-    if (world && Object.keys(current.places).length) {
-        parts.push(`<worldNow>${JSON.stringify({ world: current.world, places: current.places }).slice(0, 6000)}</worldNow>`);
-    }
-    if (traveledTo) {
-        parts.push(`<traveledTo id="${traveledTo.id}">${traveledTo.name}: ${traveledTo.description}</traveledTo>\nThe user travelled to this context place. If the new scene in the story is there, promote it: find the matching place id in <places> (usually the NOW place) and return it in "promote": [{"atlasId":"...","contextId":"${traveledTo.id}"}].`);
-    }
-    parts.push(`<story>\n${story || '(no story yet)'}\n</story>`);
-    if (last) parts.push(`<latestTurn>\n${last}\n</latestTurn>`);
-    return parts.join('\n\n');
-}
+export const mapAgentUserPrompt = buildMapAgentPrompt;
 
 /** The visible story excerpt for a watcher call (hidden messages never pass splitStory). */
 async function readStory({ turns, budget }) {
@@ -257,8 +206,8 @@ async function askAgent(mode) {
             announce('status', { error: true });
             return null;
         }
-        const knownIds = new Set(snapshot.places.map(p => p.id));
-        const merged = mergeWorldSpec(world, delta, { mode, knownIds });
+        const knownIds = new Set(snapshot.knownIds?.length ? snapshot.knownIds : snapshot.places.map(p => p.id));
+        const merged = mergeWorldSpec(world, delta, { mode, knownIds, placeAlias: snapshot.placeOf || null });
         const saved = saveWorldRecord(merged);
         lastTurnSig = snapshot.signature;
         if (traveled && !merged.context[traveled.id]) pendingTravel = null;

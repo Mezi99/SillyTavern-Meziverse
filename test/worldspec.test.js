@@ -195,6 +195,33 @@ test('mergeWorldSpec assigns ids to context arrays and caps the context ring', (
     assert.equal(merged.context.c1.name, 'First');
 });
 
+test('mergeWorldSpec resolves inner-location aliases to the enclosing map place', () => {
+    const alias = { n6: 'n4', n7: 'n4', n4: 'n4', n12: 'n12' };
+    const merged = mergeWorldSpec({}, {
+        places: {
+            n7: { kind: 'school', floors: 5, wall: '#884433' },   // a room id - lands on its lot
+            n12: { kind: 'shop', floors: 2 },
+        },
+        context: {
+            c1: { name: 'Diner', at: 'n7', dir: 'e', dist: 2 },       // inner room anchor -> lot
+            c2: { name: 'Bookshop', at: 'now', dir: 'w', dist: 2 },
+        },
+        promote: [{ atlasId: 'n7', contextId: 'c2' }],
+    }, { mode: 'rebuild', knownIds: ['n4', 'n12'], placeAlias: alias, now: 77 });
+
+    assert.deepEqual(Object.keys(merged.places).sort(), ['n12', 'n4']);
+    assert.equal(merged.places.n12.floors, 2);
+    assert.equal(merged.places.n4.floors, 5);
+    assert.equal(merged.places.n4.wall, '#884433');
+    assert.equal(merged.context.c1.at, 'n4');
+    assert.equal(merged.context.c2, undefined);
+    assert.equal(merged.places.n4.kind, 'school');   // existing place kept its own kind over the context's
+
+    // a room id given only in removePlaces maps to its lot too
+    const removed = mergeWorldSpec(merged, { removePlaces: ['n6'] }, { mode: 'turn', placeAlias: alias, knownIds: ['n4', 'n12'] });
+    assert.deepEqual(Object.keys(removed.places), ['n12']);
+});
+
 test('mergeWorldSpec is defensive: junk answers change nothing harmful', () => {
     const base = { world: { name: 'Keep' }, places: { n1: { floors: 3 } }, context: { c1: { name: 'C' } } };
     const same = mergeWorldSpec(base, null, { mode: 'turn', now: 9 });

@@ -36,6 +36,7 @@ import {
     zoomFloor,
 } from './mapiso.js';
 import { storyBounds } from './mapstage.js';
+import { buildMapPlaces } from './mapplaces.js';
 import { mapMode, settings } from './settings.js';
 import { worldStore } from './st.js';
 import { resolveWorldSpec } from './worldspec.js';
@@ -397,69 +398,81 @@ export function createWorld3d(host) {
         const spec = resolveWorldSpec(rawRecord);
         const world = spec.world;
         const arch = world.architecture;
-        const record = rawRecord ? rawRecord : {};
-        const chatSeed = hashStr(`${rawRecord ? world.name : ''}|${world.genre}|${world.era}|${host.lastSignature?.() || ''}`.slice(0, 96));
-        const rng = randFrom(chatSeed || 7);
+        const chatSeedText = `${rawRecord ? world.name : ''}|${world.genre}|${world.era}|${host.lastSignature?.() || ''}`.slice(0, 96);
+        const rng = randFrom(hashStr(chatSeedText) || 7);
         const nowId = derived?.nowId || '';
-        const classes = host.lotClasses?.() || null;
         const items = layout?.items || {};
+
+        // the same map-level grouping the Map Agent and the chat injection read:
+        // lots first, other map places outside lots, inner locations as context only
+        const structure = buildMapPlaces(atlas, layout, {
+            classes: host.lotClasses?.() || null,
+            lots: host.lotInfo?.() || null,
+            nowId,
+        });
 
         const bounds = storyBounds(layout);
         const storyCenter = { x: (bounds.x0 + bounds.x1) / 2, y: (bounds.y0 + bounds.y1) / 2 };
 
+        const normAnchor = a => {
+            if (!a) return null;
+            if (Number.isFinite(a.x) && Number.isFinite(a.y)) return { x: a.x, y: a.y };
+            if (Number.isFinite(a.ax) && Number.isFinite(a.ay)) return { x: a.ax, y: a.ay };
+            return null;
+        };
         const anchorOfItem = item => {
             if (!item) return null;
-            if (item.plan) return { x: item.plan.ax, y: item.plan.ay };
-            return { x: item.ax, y: item.ay };
+            if (item.plan && Number.isFinite(item.plan.ax) && Number.isFinite(item.plan.ay)) return { x: item.plan.ax, y: item.plan.ay };
+            return normAnchor({ ax: item.ax, ay: item.ay });
         };
+
+        /* anchors of the map places (lots + standalone places) */
+        const placeAnchors = new Map();
+        for (const mp of structure.places) {
+            const anchor = normAnchor(mp.anchor) || anchorOfItem(items[mp.id]) || normAnchor(layout?.anchor?.(mp.id));
+            if (anchor) placeAnchors.set(mp.id, anchor);
+        }
         const anchorForId = id => {
             if (!id) return null;
-            const it = items[id];
-            if (it) return anchorOfItem(it);
-            const a = layout?.anchor?.(id);
-            return a ? { x: a.ax, y: a.ay } : null;
+            const mapped = structure.placeOf?.[id] || id;
+            if (placeAnchors.has(mapped)) return placeAnchors.get(mapped);
+            if (placeAnchors.has(id)) return placeAnchors.get(id);
+            const it = items[mapped] || items[id];
+            return anchorOfItem(it) || normAnchor(layout?.anchor?.(id));
         };
 
+        /* flatten terrain under every part of every map place (inner rooms too) */
+        const placeIds = new Set(structure.places.map(place => place.id));
         const flatAnchors = [];
+        const seenAnchors = new Set();
+        const pushAnchor = (x, y) => {
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+            const key = `${Math.round(x * 10)}|${Math.round(y * 10)}`;
+            if (seenAnchors.has(key)) return;
+            seenAnchors.add(key);
+            flatAnchors.push([x, y]);
+        };
         for (const it of layout?.order || []) {
-            if (Number.isFinite(it.ax) && Number.isFinite(it.ay)) flatAnchors.push([it.ax, it.ay]);
+            const nid = it?.n?.id;
+            if (!nid) continue;
+            const pid = placeIds.has(nid) ? nid : (structure.placeOf?.[nid] || null);
+            if (!pid) continue;
+            pushAnchor(it.ax, it.ay);
         }
+        for (const anchor of placeAnchors.values()) pushAnchor(anchor.x, anchor.y);
 
-        /* story places: physical nodes (containers stay labels) */
+        /* map-level places: one mass per lot and per standalone place */
         const places = [];
-        const territories = [];
-        const seen = new Set();
-        for (const node of Object.values(atlas?.nodes || {})) {
-            if (!node || seen.has(node.id)) continue;
-            seen.add(node.id);
-            if (node.kind === 'mobile' || node.kind === 'transient') continue;
-            const item = items[node.id];
-            const kids = (node.children || [])
-                .map(id => atlas.nodes[id])
-                .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient');
-            // a room of a parent plate's plan: the plan draws it already
-            if (item && item.room) continue;
-            // a container: any packed layout item with children and no room plan of its own
-            // (regions, cities and lots that only ring their child places)
-            const container = !!(item && !item.plan && Array.isArray(item.kids) && item.kids.length > 0);
-            const anchor = item ? anchorOfItem(item) : anchorForId(node.id);
-            if (container) {
-                if (anchor) territories.push({
-                    id: node.id, key: node.key, name: node.name, level: node.level,
-                    x: anchor.x, y: anchor.y, z: GROUND_Z + 14, priority: (node.level === 0 ? 1 : 2) + node.visits.length * 0.01,
-                });
-                continue;
-            }
-            if (!item || !anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) continue;
-
+        for (const mp of structure.places) {
+            const node = atlas?.nodes?.[mp.id];
+            const anchor = placeAnchors.get(mp.id);
+            if (!node || !anchor) continue;
+            const isLot = mp.kind === 'lot';
             const override = spec.places[node.id] || null;
             const seedKey = node.id;
             const defaultsFloors = Math.round(arch.minHeight + (arch.maxHeight - arch.minHeight) * rnd01('floors', seedKey, node.fold));
-            const planRoomBase = 12 + Math.min(7, clampNum(override?.floors ?? defaultsFloors, 1, 24)) * 2.7;
-            const indoor = classes ? classes.get(node.id) !== 'outdoor' : node.visits.some(v => atlas.observations?.[v]?.locationTag && /outdoor/i.test(String(atlas.observations[v].locationTag))) ? false : true;
-            const kind = override?.kind ?? 'other';
             const style = {
-                kind,
+                kind: override?.kind ?? 'other',
                 floors: clampNum(override?.floors ?? defaultsFloors, 1, 24),
                 footprint: clampNum(override?.footprint ?? (0.85 + rnd01('fp', seedKey) * 0.3), 0.5, 3.5),
                 roof: override?.roof ?? arch.roof,
@@ -473,64 +486,78 @@ export function createWorld3d(host) {
             };
             // per-place tone variation so a street of one material still reads as many buildings
             const tone = 0.9 + rnd01('tone', seedKey) * 0.2;
-            const plan = item.plan && Array.isArray(item.plan.rooms) && item.plan.rooms.length
-                ? {
-                    x: item.plan.ax, y: item.plan.ay,
-                    rooms: item.plan.rooms.map((r, i) => ({
-                        key: `${node.id}:r${i}`,
-                        x: (Number.isFinite(r.ax) ? r.ax : item.plan.ax + r.x) + r.w / 2,
-                        y: (Number.isFinite(r.ay) ? r.ay : item.plan.ay + r.y) + r.h / 2,
-                        w: Math.max(8, r.w), h: Math.max(8, r.h),
-                        name: r.name || '',
-                    })),
-                }
-                : null;
-            let height;
             const outdoorKind = style.kind === 'outdoor' || style.kind === 'park' || style.kind === 'garden' || style.kind === 'plaza';
-            if (plan) {
-                height = outdoorKind ? 2.4 : planRoomBase;   // per-room storey height
+            let halfW;
+            let halfD;
+            if (isLot && mp.outline && Number.isFinite(mp.outline.w) && Number.isFinite(mp.outline.h)) {
+                // the lot's layout plate gives its site footprint; keep the mass
+                // inside the plate so a pad reads around it
+                const base = 0.3 * style.footprint;
+                halfW = clampNum(mp.outline.w * base, 24, 170);
+                halfD = clampNum(mp.outline.h * base, 24, 150);
             } else {
-                const tall = style.kind === 'tower' || style.kind === 'office' ? 1.28 : 1;
-                height = outdoorKind ? 2.0 : style.floors * FLOOR_H * tall;
+                halfW = clampNum(34 * style.footprint, 16, 96);
+                halfD = halfW;
             }
-            const halfW = plan ? 0 : clampNum(34 * style.footprint, 16, 96);
-            const halfD = plan ? 0 : clampNum(34 * style.footprint, 16, 96);
+            const height = outdoorKind ? 2.0 : style.floors * FLOOR_H * (style.kind === 'tower' || style.kind === 'office' ? 1.28 : 1);
             const place = {
-                id: node.id, key: node.key, name: node.name, level: node.level,
-                x: anchor.x, y: anchor.y,
-                isNow: node.id === nowId,
+                id: node.id,
+                key: node.key,
+                name: node.name,
+                level: node.level,
+                kind: mp.kind,
+                x: anchor.x,
+                y: anchor.y,
+                isNow: mp.isNow,
                 visits: node.visits.length,
                 stops: node.stops || 0,
-                indoor,
-                style, tone,
-                halfW, halfD,
-                height,
-                plan,
+                indoor: mp.indoor || '',
+                style, tone, halfW, halfD, height,
+                plan: null,
                 trees: style.trees,
                 isSelected: host.selectedKey() === node.key,
+                nowInside: mp.nowInside || [],
+                interiorCount: (mp.interior || []).length,
             };
             places.push(place);
-            flatAnchors.push([anchor.x, anchor.y]);
-            if (plan) for (const r of plan.rooms.slice(0, 40)) flatAnchors.push([r.x, r.y]);
-            if (style.trees) {
+            if (style.trees && !outdoorKind) {
                 for (let i = 0; i < style.trees; i += 1) {
                     const a = rng() * Math.PI * 2;
                     const d = Math.max(halfW, halfD, 24) + 22 + rng() * 34;
-                    flatAnchors.push([anchor.x + Math.cos(a) * d, anchor.y + Math.sin(a) * d]);
+                    pushAnchor(anchor.x + Math.cos(a) * d, anchor.y + Math.sin(a) * d);
                 }
             }
         }
 
-        const nowPlace = places.find(p => p.isNow) || null;
-        const nowAnchor = nowPlace ? { x: nowPlace.x, y: nowPlace.y } : anchorForId(nowId) || storyCenter;
+        /* geographic containers (regions, cities, areas) stay quiet territory labels */
+        const territories = [];
+        for (const node of Object.values(atlas?.nodes || {})) {
+            if (!node || node.kind === 'mobile' || node.kind === 'transient') continue;
+            if (placeIds.has(node.id)) continue;
+            if (structure.placeOf?.[node.id]) continue;   // inside a lot - an inner location
+            const item = items[node.id];
+            if (!item || item.room) continue;
+            const kids = (node.children || [])
+                .map(id => atlas.nodes[id])
+                .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient');
+            if (!kids.length) continue;
+            const anchor = anchorOfItem(item) || anchorForId(node.id);
+            if (!anchor) continue;
+            territories.push({
+                id: node.id, key: node.key, name: node.name, level: node.level,
+                x: anchor.x, y: anchor.y, z: GROUND_Z + 14,
+                priority: (node.level === 0 ? 1 : 2) + node.visits.length * 0.01,
+            });
+        }
+
+        const nowPlace = places.find(place => place.isNow) || null;
+        const nowAnchor = nowPlace ? { x: nowPlace.x, y: nowPlace.y } : anchorForId(structure.now?.placeId || nowId) || storyCenter;
 
         /* context places (the Map Agent's surroundings) */
         const context = [];
         const ctxEntries = Object.entries(spec.context).slice(0, 70);
         for (const [id, c] of ctxEntries) {
-            let anchor = null;
-            if (c.at === 'now' || !c.at) anchor = nowAnchor;
-            else anchor = anchorForId(c.at) || nowAnchor;
+            const anchor = c.at === 'now' || !c.at ? nowAnchor : (anchorForId(c.at) || nowAnchor);
             const [dx, dy] = DIR_VEC[c.dir] || DIR_VEC.e;
             const spread = (rnd01('ctx', id, c.name) - 0.5) * 30;
             const x = anchor.x + dx * c.dist * DIST_UNIT + (-dy) * spread;
@@ -558,7 +585,7 @@ export function createWorld3d(host) {
                 landmark: false,
             };
             context.push(entry);
-            flatAnchors.push([x, y]);
+            pushAnchor(x, y);
         }
 
         /* the world's far landmarks */
@@ -587,7 +614,7 @@ export function createWorld3d(host) {
         const outerSpan = 420;
         const amp = 20 + world.terrain.relief * 95;
         const basinDepth = 26 + world.terrain.water * 84;
-        const seed = (chatSeed ^ 0x9e3779b9) >>> 0;
+        const seed = (hashStr(chatSeedText) ^ 0x9e3779b9) >>> 0;
         const zAt = (x, y) => {
             let minD = Infinity;
             for (let i = 0; i < flatAnchors.length; i += 1) {
@@ -609,7 +636,7 @@ export function createWorld3d(host) {
         };
 
         return {
-            spec, world, record, places, context, landmarks, territories,
+            spec, world, record: rawRecord ? rawRecord : {}, places, context, landmarks, territories, structure,
             bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed,
             anchors: flatAnchors, nowId, nowPlace,
             empty: !rawRecord || (!rawRecord.world && !places.length),

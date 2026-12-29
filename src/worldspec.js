@@ -256,13 +256,18 @@ export function nextContextId(existing) {
  *
  * @param {object|null} base existing stored record
  * @param {object} delta parsed agent JSON
- * @param {{mode?:'rebuild'|'turn', knownIds?:Set<string>|string[]|null, now?:number}} [options]
+ * @param {{mode?:'rebuild'|'turn', knownIds?:Set<string>|string[]|null, placeAlias?:object|null, now?:number}} [options]
+ *   `placeAlias` maps inner node ids to their map place id (the agent sometimes
+ *   names a room where its lot is meant)
  * @returns {{world:object, places:object, context:object, updatedAt:number}}
  */
-export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, now = Date.now() } = {}) {
+export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, placeAlias = null, now = Date.now() } = {}) {
     const current = resolveWorldSpec(base);
     const src = delta && typeof delta === 'object' && !Array.isArray(delta) ? delta : {};
     const known = knownIds instanceof Set ? knownIds : Array.isArray(knownIds) ? new Set(knownIds) : null;
+    const alias = id => (typeof id === 'string' && placeAlias && Object.prototype.hasOwnProperty.call(placeAlias, id) && placeAlias[id]
+        ? placeAlias[id]
+        : id);
 
     const world = src.world && typeof src.world === 'object' ? cleanWorld(src.world, current.world) : current.world;
 
@@ -272,7 +277,8 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, no
     }
     const rawPlaces = src.places && typeof src.places === 'object' ? src.places : null;
     if (rawPlaces) {
-        for (const [id, patch] of Object.entries(rawPlaces).slice(0, 240)) {
+        for (const [rawId, patch] of Object.entries(rawPlaces).slice(0, 240)) {
+            const id = alias(rawId);
             if (!/^[a-zA-Z0-9_:-]{1,32}$/.test(id)) continue;
             if (known && !known.has(id)) continue;
             const basePlace = places[id] || {
@@ -285,7 +291,7 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, no
         }
     }
     if (Array.isArray(src.removePlaces)) {
-        for (const id of src.removePlaces) if (typeof id === 'string') delete places[id];
+        for (const rawId of src.removePlaces) if (typeof rawId === 'string') delete places[alias(rawId)];
     }
 
     let context = { ...current.context };
@@ -302,8 +308,13 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, no
                 roofColor: world.materials.roof,
                 accent: world.palette.accent,
             };
-            context[id] = cleanContext({ ...(item && typeof item === 'object' ? item : {}), id }, { ...baseCtx, id });
+            const cleaned = cleanContext({ ...(item && typeof item === 'object' ? item : {}), id }, { ...baseCtx, id });
+            if (cleaned.at !== 'now') cleaned.at = alias(cleaned.at) || cleaned.at;
+            context[id] = cleaned;
         }
+    }
+    for (const entry of Object.values(context)) {
+        if (entry.at && entry.at !== 'now') entry.at = alias(entry.at) || entry.at;
     }
     if (Array.isArray(src.removeContext)) {
         for (const id of src.removeContext) if (typeof id === 'string') delete context[id];
@@ -312,7 +323,8 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, no
     if (Array.isArray(src.promote)) {
         for (const item of src.promote) {
             const ctxId = cleanContextId(item?.contextId);
-            const atlasId = typeof item?.atlasId === 'string' ? item.atlasId : '';
+            const rawAtlasId = typeof item?.atlasId === 'string' ? item.atlasId : '';
+            const atlasId = rawAtlasId ? alias(rawAtlasId) : '';
             if (!ctxId || !atlasId || !context[ctxId]) continue;
             if (known && !known.has(atlasId)) continue;
             const c = context[ctxId];

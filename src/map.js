@@ -32,6 +32,7 @@ import { createThreadsOverlay } from './mapthreadsoverlay.js';
 import { createDiorama } from './mapdiorama.js';
 import { createWorld3d } from './mapworld3d.js';
 import { classifyPlaces, resolveLots } from './maplots.js';
+import { buildMapPlaces } from './mapplaces.js';
 import { fitLabel, placeLotName } from './mapplan.js';
 import { faHtml } from './icons.js';
 import { locationTagValue } from './scene.js';
@@ -761,57 +762,39 @@ export function freshTagAtlas() {
     return atlas;
 }
 
-/** The nodes a journey can land on - the layout gives each a real pin (a
-    hub) so trails never end on an unmarked blob centre. */
 /**
- * A compact, plain-data view of the current map for the Map Agent: every
- * non-vehicle place with its atlas id, level, indoor/outdoor verdict and
- * scene count, plus where the story is now and the latest scene's
- * date/time/weather. Built through `ensure()` so it is the same atlas the
- * chart draws. Null with no chat or no tagged places.
+ * The current map for the Map Agent, in the same grouping the KnownLocations
+ * injection uses: each lot with its inner location chains, other map places
+ * outside lots, transports, and the exact current location resolved to the
+ * map place it belongs to. `places` and `knownIds` hold map-level ids only
+ * (lots + standalone places); `placeOf` maps every inner node to its place.
+ * Built through `ensure()` so it is the same atlas the chart draws. Null with
+ * no chat or no tagged places.
  */
 export function mapAgentSnapshot() {
     ensure();
     if (!atlas || !layout) return null;
-    const nodes = atlas.nodes;
     const classes = lotClasses || classifyPlaces(atlas);
-    const nowId = derived?.nowId || '';
-    const names = new Map();
-    for (const node of Object.values(nodes)) names.set(node.id, node.name);
-    const places = [];
-    for (const node of Object.values(nodes)) {
-        if (!node || node.kind === 'mobile' || node.kind === 'transient') continue;
-        const kids = (node.children || [])
-            .map(id => nodes[id])
-            .filter(kid => kid && kid.kind !== 'mobile' && kid.kind !== 'transient');
-        const container = (node.level === 0 || node.level === 1) && kids.length > 0;
-        if (container) continue;
-        places.push({
-            id: node.id,
-            key: node.key,
-            name: node.name,
-            level: node.level,
-            kind: node.kind,
-            indoor: classes.get(node.id) || '',
-            parent: (node.parentId && names.get(node.parentId)) || '',
-            now: node.id === nowId,
-            scenes: node.visits.length,
-        });
-    }
+    const lots = labelLots || resolveLots(atlas, classes, lotOverrides());
     const last = atlas.observations[atlas.observations.length - 1] || null;
     const weather = last ? (weatherAutoTag(last) || last.weather || '') : '';
-    const nowAt = nowNode();
+    const structure = buildMapPlaces(atlas, layout, {
+        classes,
+        lots,
+        nowId: derived?.nowId || last?.nodeId || '',
+    });
     return {
+        ...structure,
         chatId: currentChatId() || '',
         signature: lastSignature || '',
-        places,
-        now: nowAt ? { id: nowAt.id, key: nowAt.key, name: nowAt.name } : null,
         date: last?.date || '',
         time: last?.time || '',
         weather: String(weather || ''),
     };
 }
 
+/** The nodes a journey can land on - the layout gives each a real pin (a
+    hub) so trails never end on an unmarked blob centre. */
 function landingsFrom(derived) {
     const ids = new Set();
     for (const leg of (derived && derived.legs) || []) {
