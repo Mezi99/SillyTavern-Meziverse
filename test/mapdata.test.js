@@ -621,14 +621,30 @@ test('travelMode speaks the tag medium only - a name is never parsed', () => {
 test("a journey's mode is the tag's transportMedium - the name decides nothing", () => {
     const ride = (chain, transportMedium) => ({ ...obs(chain)[0], transportMedium });
     const atlas = buildAtlas([
-        ride(['Garage', 'En Route', 'Starship Nightjar'], 'walk'),
-        ride(['Docks', 'En Route', 'Starship Nightjar'], 'walk'),
+        ...obs(['Garage']),
+        ride(['Town', 'En Route', 'Starship Nightjar'], 'walk'),
+        ...obs(['Docks']),
     ]);
-    const leg = deriveLegs(atlas).legs.find(item => item.mode);
-    assert.ok(leg, 'the ride closes a leg');
-    assert.equal(leg.mode.glyph, 'walk', 'the tag says Walk, so it is a walk - the ship-like name never speaks');
-    const ship = Object.values(atlas.nodes).find(node => node.fold === 'starship nightjar');
-    assert.equal(ship.medium, 'walk', 'the vehicle remembers its tag medium');
+    const [leg] = deriveLegs(atlas).legs;
+    assert.equal(leg.mode.glyph, 'walk');
+    assert.equal(leg.vehicle, null);
+    assert.equal(atlas.order.length, 2);
+});
+
+test('walking along an established street preserves its land subtree and arrival', () => {
+    const street = ['Town', 'Market Street'];
+    const start = obs([...street, 'Gallery', 'Sidewalk']);
+    const walk = { chain: ['Town', 'En Route', 'Market Street'], transportMedium: 'walk' };
+    const before = buildAtlas(start);
+    const during = buildAtlas([...start, walk]);
+    assert.deepEqual(during.nodes, before.nodes);
+    assert.equal(deriveLegs(during).transitMode.glyph, 'walk');
+
+    const after = buildAtlas([...start, walk, ...obs([...street, 'Deli', 'Shop'])]);
+    const { nowId, legs } = deriveLegs(after);
+    assert.equal(after.nodes[nowId].key, 'town/market street/deli/shop');
+    assert.equal(legs[0].mode.glyph, 'walk');
+    assert.equal(legs[0].vehicle, null);
 });
 
 test('an untagged ride keeps the generic route (old chats, no name guessing)', () => {
