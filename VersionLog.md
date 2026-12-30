@@ -1,5 +1,9 @@
 # Meziverse — version log
 
+## 2.20.1 - 2026-12-30
+
+- Fixed a map bug where walking along a street tagged `En Route` could turn that street into a vehicle and move earlier locations inside it. Walking still appears as travel on foot. Existing chats reflect the fix when the map rebuilds.
+
 ## 2.20.0 - 2026-12-28
 
 **THE CHAT PROMPT LEARNS THE STORY'S RULES AND ITS KNOWN PLACES** — the extension now hooks SillyTavern's outgoing chat prompt itself. While the Meziverse scene is open, every story generation carries the scene and speech tag instructions; while Map and Send map data are on, the same single injection adds a copy-ready `<KnownLocations>` list and a Current location line built from the same all-history atlas as the map. No extra LLM call and no after-the-fact curator: the model is given the exact spellings to copy.

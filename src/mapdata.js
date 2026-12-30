@@ -18,7 +18,7 @@
  *
  *   Shape 2 - an explicit ride:
  *     USA | New York City | En Route | Jin's Lotus Emira - Interior
- *     ...the level right after `En Route` is a MOBILE place (the vehicle),
+ *     ...except on foot, the level after `En Route` is a MOBILE place,
  *     and the route context above it is not a place at all. Nothing else
  *     makes a place mobile: `Mike's backyard | Mike's bike` is a bike sitting
  *     in a backyard, so every level is a place. One mobile node per vehicle,
@@ -387,6 +387,13 @@ export function buildAtlas(observations, { equivalences = [], verdicts = null } 
        backyard is a place inside that backyard. */
     const vehicleFolds = new Set();
     for (const entry of obs) {
+        // Walking names a route, never a vehicle. Handle it before collecting
+        // global vehicle names or a street can absorb its entire land subtree.
+        if (entry.transportMedium === 'walk' && enRouteKeyword(entry.parts) >= 0) {
+            entry.parts = [];
+            entry.transit = true;
+            continue;
+        }
         for (let i = 0; i < entry.parts.length - 1; i += 1) {
             if (entry.parts[i].fold === 'en route') vehicleFolds.add(entry.parts[i + 1].fold);
         }
