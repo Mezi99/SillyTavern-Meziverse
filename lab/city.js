@@ -1,7 +1,8 @@
 import * as T from '../vendor/three.module.js';
 
 import {grade,rows,columns} from './grade.js';
-import {brickMap,asphalt,paving,surface} from './materials.js';
+import {masonryWall,sidewalk,asphalt,steel} from './materials.js';
+import {displacement} from './movement.js';
 
 // Fixed art-direction study. Local metres, river to the north (-Z).
 let seed = 1983;
@@ -44,8 +45,7 @@ const sky = new T.Mesh(new T.SphereGeometry(2100,48,32), new T.ShaderMaterial({
 scene.add(sky);
 
 // Repeat windows in metres, with a stable light pattern per building.
-const masonryWall=surface(brickMap,3,.025);
-const sidewalk=surface(paving,6,.035);
+const brickMap=masonryWall.map;
 const facade = new T.MeshStandardMaterial({roughness:.82});
 facade.onBeforeCompile = shader=>{
     shader.uniforms.night=night;
@@ -62,7 +62,7 @@ facade.onBeforeCompile = shader=>{
         #include <color_fragment>
         vec2 st=vec2(wall.x+wall.z,wall.y)/vec2(2.5,3.4);
         vec2 cell=fract(st);
-        diffuseColor.rgb*=texture2D(brickMap,vec2(wall.x+wall.z,wall.y)/3.).rgb;
+        diffuseColor.rgb*=mix(vec3(1.),texture2D(brickMap,vec2(wall.x+wall.z,wall.y)/3.2).rgb*1.9,1.-roof);
         float r=fract(sin(dot(floor(st),vec2(12.37,63.4))+floor(key+.5))*4375.5);
         float win=step(.16,cell.x)*step(cell.x,.84)*step(.18,cell.y)*step(cell.y,.84)*(1.-roof);
         float lit=step(.79,r)*night*win;
@@ -157,9 +157,7 @@ for(const [j,[z]] of rows.entries())for(const [i,[x]] of columns.entries()){
     street.attributes.uv.setXY(n,x/7,z/7);
 }
 street.computeVertexNormals();
-const road=new T.Mesh(street,new T.MeshStandardMaterial({
-    color:0x555867,map:asphalt,bumpMap:asphalt,bumpScale:.035,roughness:.74,
-}));
+const road=new T.Mesh(street,asphalt);
 road.receiveShadow=true;
 scene.add(road);
 box(0,-4,-90,1800,3.96,.5,iron);
@@ -183,7 +181,7 @@ function tree(x,z){
 }
 for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
     const x=i*68,z=j*50;
-    box(x,0,z,54,.22,36,0xadaaa3,sidewalk);
+    box(x,0,z,54,.22,36,0xffffff,sidewalk);
     for(let k=-2;k<=2;k++){
         if(!(i===0&&j===1&&k>=-1) && !(i===0&&j===0) && !(i===0&&j===-1) && !(i===1&&j===0&&k===-2))
             building(x+k*10,z,9.95,25,2+Math.floor(random()*(j===-1?3:6)));
@@ -265,7 +263,7 @@ function shop(x,z,w,d,h,name,brick,gallery=false){
         box(a,h-1.9,front+.15,3.3,.22,.52,0xb5967e);
         box(a-1.8,0,front,.6,h,.6,brick,masonryWall);
     }
-    box(x,0,front+.3,5,4,.65,iron);
+    box(x,0,front+.3,5,4,.65,0xe6e1d7,steel);
     for(const side of [-1,1]){
         box(x+side*.78,.1,front+.65,1.49,3,.12,0x966347);
         box(x+side*.78,.7,front+.72,1.24,2.2,.06,0x523128,glow);
@@ -273,13 +271,13 @@ function shop(x,z,w,d,h,name,brick,gallery=false){
     }
     for(const side of [-1,1]) for(let i=-2;i<=2;i++)
         box(x+side*w/2,0,z+5*i,.45,h,.55,brick,masonryWall);
-    box(x,3.8,front+1,7,.2,2,iron);
+    box(x,3.8,front+1,7,.2,2,0xffffff,steel);
     sign(name,x,h-.75,front+1.15,Math.min(w-1,15));
     box(x,h,z,w+.5,.4,d+.5,iron);
 }
-shop(0,0,36,24,9,'T H E   F O U N D R Y',0xab5132,true);
+shop(0,0,36,24,9,'T H E   F O U N D R Y',0xefaa91,true);
 for(let i=-2;i<=2;i++){
-    box(i*7,9.4,0,6.8,1,23,iron);
+    box(i*7,9.4,0,6.8,1,23,0xffffff,steel);
     for(let j=-5;j<=5;j++){
         box(i*7,10.4,j*2,4.6,.15,1.85,0xb89872,glow);
         box(i*7,10.55,j*2,.1,.1,2,iron);
@@ -347,7 +345,7 @@ function setWalk(active){
     held.clear();
     panel.hidden=active || selected===0;
     walkButton.setAttribute('aria-pressed',String(active));
-    hint.textContent=active?'↑ ↓ Move　·　← → Turn　·　Shift Faster　·　Drag to look　·　Esc Exit':orbitHint;
+    hint.textContent=active?'WASD Move　·　← → Turn　·　Shift Faster　·　Drag to look　·　Esc Exit':orbitHint;
     camera.fov=active?70:42;
     camera.updateProjectionMatrix();
     // Start in the open lane outside the selected frontage.
@@ -362,12 +360,12 @@ function clearAt(x,z){
 function stroll(dt){
     const w=walker;
     w.yaw+=(held.has('ArrowLeft')-held.has('ArrowRight'))*dt*1.65;
-    const distance=(held.has('ArrowUp')-held.has('ArrowDown'))*dt*(held.has('Shift')?10:2.6);
+    const {dx,dz}=displacement(held,w.yaw,dt);
     // Small steps and independent axes allow sliding along walls.
-    const steps=Math.ceil(Math.abs(distance)/.25);
+    const steps=Math.ceil(Math.hypot(dx,dz)/.25);
     for(let i=0;i<steps;i++){
-        const x=w.x-Math.sin(w.yaw)*distance/steps;
-        const z=w.z-Math.cos(w.yaw)*distance/steps;
+        const x=w.x+dx/steps;
+        const z=w.z+dz/steps;
         if(clearAt(x,w.z)) w.x=x;
         if(clearAt(w.x,z)) w.z=z;
     }
@@ -413,10 +411,10 @@ canvas.onpointermove=e=>{
 canvas.onwheel=e=>{if(!walker)target[2]=T.MathUtils.clamp(target[2]*Math.exp(e.deltaY*.001),26,245);};
 window.onkeydown=e=>{
     if(e.altKey || e.ctrlKey || e.metaKey)return;
-    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)){
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
         e.preventDefault();
         if(!walker && !e.repeat)setWalk(true);
-        if(walker)held.add(e.key);
+        if(walker)held.add(e.code);
         if(e.shiftKey)held.add('Shift');
         return;
     }
@@ -425,7 +423,7 @@ window.onkeydown=e=>{
     if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');
     if(e.key==='Escape')walker?setWalk(false):buttons[0].click();
 };
-window.onkeyup=e=>held.delete(e.key);
+window.onkeyup=e=>held.delete(e.key==='Shift'?e.key:e.code);
 window.onblur=()=>held.clear();
 let lastFrame=0;
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
