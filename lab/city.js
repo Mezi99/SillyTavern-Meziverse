@@ -1,5 +1,6 @@
 import * as T from '../vendor/three.module.js';
 
+import {bend,ground,shore,onLand,parcels,piers} from './district.js';
 import {grade,rows,columns} from './grade.js';
 import {masonryWall,sidewalk,asphalt,steel} from './materials.js';
 import {displacement} from './movement.js';
@@ -90,11 +91,12 @@ function box(x,y,z,w,h,d,color,material=solid,geometry=cube,rotation=0){
     }
     const id=geometry.uuid+material.uuid;
     if(!batches.has(id)) batches.set(id,{geometry,material,items:[]});
-    dummy.position.set(x,y+h/2+grade(x,z),z);
+    dummy.position.set(x,y+h/2+ground(x,z),z);
     dummy.rotation.set(0,0,rotation);
     if(y===.01 || (w===4.5 && d===2) || (w===2.7 && d===1.9)){
-        dummy.rotation.x=-Math.atan((grade(x,z+.1)-grade(x,z-.1))*5);
-        dummy.rotation.z=Math.atan((grade(x+.1,z)-grade(x-.1,z))*5);
+        if(d===3) dummy.rotation.y=Math.atan((bend(z+.1)-bend(z-.1))*5);
+        dummy.rotation.x=-Math.atan((ground(x,z+.1)-ground(x,z-.1))*5);
+        dummy.rotation.z=Math.atan((ground(x+.1,z)-ground(x-.1,z))*5);
     }
     dummy.scale.set(w,h,d);
     dummy.updateMatrix();
@@ -119,19 +121,61 @@ function tower(x,y,z){
     for(const dy of [3.3,4.7,6.6]) box(x,y+dy,z,3.7,.12,3.7,iron,solid,cylinder);
     box(x,y+7,z,4.4,1.35,4.4,iron,solid,cap);
 }
-function building(x,z,w,d,floors){
+function building({x,z,width:w,depth:d,floors,style}){
     const h=floors*3.4;
+    const trim=[0xefe0bd,iron,0x956645,0x63878a][style];
+    const paint=[0x254942,0x902f22,0x243248,0xce923e][style];
     box(x,0,z,w,h,d,pick(masonry),facade);
-    box(x,h-.6,z,w+.45,.45,d+.45,iron);
-    box(x,h,z,w*.35,2,d*.4,0x777579);
-    for(let i=0;i<3;i++) box(x-w*.32,h,z+i*2,1.3,1,1.5,0xa9aba8);
-    if(random()<.36) tower(x+w*.24,h,z-d*.22);
+    box(x,h-.5,z,w+.45,.45,d+.45,trim);
+    if(style===0){
+        box(x,h,z,w*.76,3.4,d*.66,0xd7d3c4,facade);
+        box(x,h+3.4,z,w*.8,.25,d*.7,iron);
+    }else if(style===1){
+        tower(x,h,z);
+    }else if(style===2){
+        // Stepped parapet with a recessed roof terrace.
+        for(let n=0;n<3;n++) box(x,h+n*.52,z,w*(.88-.18*n),.55,d*.78,0x936354);
+        for(const side of [-1,1])box(x+side*.43*w,h,z,.3,.85,d,trim);
+    }else{
+        box(x,h,z,w*.4,2,d*.4,0x777579);
+        for(let n=-1;n<=1;n++) box(x-w*.32,h,z+n*2,1.3,1,1.5,0xa9aba8);
+    }
+    // Corner blocks have shop windows on the avenue as well.
     for(const side of [-1,1]){
+        const end=x+side*w/2;
+        if(Math.abs(end-bend(z)-Math.round((end-bend(z))/68)*68)>19){
+            box(end,.22,z,.22,3,d-.1,paint);
+            for(let n=-2;n<=2;n++){
+                const v=z+n*d/5;
+                box(end+side*.13,.68,v,.1,1.9,d*.15,0xc18952,glow);
+                box(end+side*.21,.65,v,.08,2,.08,iron);
+                box(end+side*.21,1.98,v,.08,.08,d*.15,iron);
+            }
+            box(end+side*.45,2.91,z,.98,.3,d,paint);
+        }
         const face=z+side*d/2;
-        for(let i=1;i<floors;i++){
-            box(x,3.4*i,face,4,.12,2,iron);
-            box(x,3.4*i+1,face+side,4,.1,.1,iron);
-            for(const dx of [-1.9,0,1.9]) box(x+dx,3.4*i,face+side,.08,1,.08,iron);
+        if(style===1 || style===3){
+            for(let i=1;i<floors;i++){
+                box(x,3.4*i,face,4,.12,2,iron);
+                box(x,3.4*i+1,face+side,4,.1,.1,iron);
+                for(const dx of [-1.9,0,1.9]) box(x+dx,3.4*i,face+side,.08,1,.08,iron);
+            }
+        }
+        // Glazed shopfronts and stoops on the two public elevations.
+        box(x,.22,face,w-.25,3,.32,paint);
+        box(x,.22,face+side*.19,1.5,2.52,.12,iron);
+        for(const dir of [-1,1]){
+            const a=x+dir*w*.29;
+            box(a,.8,face+side*.18,w*.31,1.85,.13,style===1?0x435361:0xb48057,style===1?solid:glow);
+            box(a,.8,face+side*.27,.09,1.85,.09,iron);
+        }
+        if(style!==1){
+            box(x,2.88,face+side*.84,w-.18,.16,1.6,paint);
+            box(x,2.6,face+side*1.6,w-.18,.4,.09,paint);
+            if(style===2) for(let n=-3;n<=3;n++)
+                box(x+n*w/8,2.59,face+side*1.62,w/16,.41,.13,0xeee1bc);
+        }else{
+            for(let n=0;n<3;n++) box(x,.22,face+side*(1.1-.35*n),2.3,.16*(n+1),.4,0xb19077);
         }
     }
 }
@@ -149,18 +193,56 @@ for(const [x,z,h] of [[-170,-550,205],[55,-650,240],[310,-540,180]]){
     box(x,h,z,1,35,1,iron);
     box(x,h+35,z,2,2,2,0xff4632,glow);
 }
-// Shared grade breaks keep crosswalks, pavement and the walking camera aligned.
-const street=new T.PlaneGeometry(1,1,columns.length-1,rows.length-1);
-for(const [j,[z]] of rows.entries())for(const [i,[x]] of columns.entries()){
-    const n=j*columns.length+i;
-    street.attributes.position.setXYZ(n,x,grade(x,z)-.025,z);
+// Sample both the grade breaks and the bends. The mesh and markings use
+// the same centreline, including the final descent to the quay.
+function subdivide(profile){
+    const points=[profile[0][0]];
+    for(const [end] of profile.slice(1)){
+        const start=points.at(-1);
+        const count=Math.ceil((end-start)/4);
+        for(let i=1;i<=count;i++)points.push(start+(end-start)*i/count);
+    }
+    return points;
+}
+const xs=subdivide(columns),zs=subdivide(rows);
+const street=new T.PlaneGeometry(1,1,xs.length-1,zs.length-1);
+for(const [j,z] of zs.entries())for(const [i,u] of xs.entries()){
+    const n=j*xs.length+i,x=u+bend(z);
+    street.attributes.position.setXYZ(n,x,grade(u,z)-.025,z);
     street.attributes.uv.setXY(n,x/7,z/7);
 }
 street.computeVertexNormals();
 const road=new T.Mesh(street,asphalt);
 road.receiveShadow=true;
 scene.add(road);
-box(0,-4,-90,1800,3.96,.5,iron);
+
+// Form the curbs and quay as strips with vertical sides, using real-world UVs.
+const deckMaterial=new T.MeshStandardMaterial({
+    map:sidewalk.map,normalMap:sidewalk.normalMap,roughnessMap:sidewalk.roughnessMap,
+    side:T.DoubleSide,
+});
+function deck(points,depth){
+    const positions=[],indices=[],uv=[];
+    for(const [i,[x,y,z,X,Z]] of points.entries()){
+        positions.push(x,y-depth,z,x,y,z,X,y,Z,X,y-depth,Z);
+        uv.push(x/5,(z-depth)/5,x/5,z/5,X/5,Z/5,X/5,(Z+depth)/5);
+        if(i)for(let k=0;k<3;k++){
+            const n=(i-1)*4+k;
+            indices.push(n,n+4,n+1,n+1,n+4,n+5);
+        }
+    }
+    for(const n of [0,positions.length/3-4]) indices.push(n,n+1,n+2,n,n+2,n+3);
+    const geo=new T.BufferGeometry();
+    geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    geo.setIndex(indices);
+    const flat=geo.toNonIndexed();
+    flat.computeVertexNormals();
+    const mesh=new T.Mesh(flat,deckMaterial);
+    mesh.receiveShadow=true;
+    scene.add(mesh);
+}
+deck(xs.map(x=>[x,.16,-88,x,shore(x)]),2);
 const leaf=new T.IcosahedronGeometry(.5,0);
 function tree(x,z){
     box(x,0,z,.28,4.7,.28,0x493729,solid,cylinder);
@@ -181,27 +263,44 @@ function tree(x,z){
 }
 for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
     const x=i*68,z=j*50;
-    box(x,0,z,54,.22,36,0xffffff,sidewalk);
+    deck(Array.from({length:13},(_,n)=>{
+        const v=z-18+n*3,c=x+bend(v);
+        return [c-27,grade(x,z)+.22,v,c+27,v];
+    }),.32);
+    for(const lot of parcels(i,j))building(lot);
+    const front=x+bend(z+16);
     for(let k=-2;k<=2;k++){
-        if(!(i===0&&j===1&&k>=-1) && !(i===0&&j===0) && !(i===0&&j===-1) && !(i===1&&j===0&&k===-2))
-            building(x+k*10,z,9.95,25,2+Math.floor(random()*(j===-1?3:6)));
-        box(x+k*13,.01,z+25,4,.02,.15,0xecc991);
-        box(x+34,.01,z+k*10,.15,.02,3,0xecc991);
-        if(k%2===0) tree(x+k*10+(j===0 && k===0 && i===0 ? -8 : 0),z+(j===0 && i===1 && k===-2 ? -16 : 16));
-        if(random()<.65){
+        box(x+bend(z+25)+k*13,.01,z+25,4,.02,.15,0xecc991);
+        const v=z+k*10;
+        box(x+34+bend(v),.01,v,.15,.02,3,0xecc991);
+        if(k%2===0 && !(j===0 && i===1 && k===-2))
+            tree(front+k*10+(j===0 && k===0 && i===0 ? -8 : 0),z+16);
+        if(random()<.48){
             const car=pick([iron,0xb9b3a5,0xc17b18,0x843738]);
-            box(x+k*10,0,z+19.6,4.5,1,2,car);
-            box(x+k*10,1,z+19.6,2.7,.65,1.9,0x394251);
+            box(front+k*10,0,z+19.6,4.5,1,2,car);
+            box(front+k*10,1,z+19.6,2.7,.65,1.9,0x394251);
         }
-        for(const side of [-1,1]) box(x+side*28,.01,z+25+k*1.6,2,.02,.7,0xc1bdaf);
+        for(const side of [-1,1]) box(x+bend(z+25+k*1.6)+side*28,.01,z+25+k*1.6,2,.02,.7,0xc1bdaf);
     }
-    box(x+24,0,z+16,.16,6,.16,iron);
-    box(x+24,6,z+16,.6,.7,.6,0xffda83,glow);
+    box(front+24,0,z+16,.16,6,.16,iron);
+    box(front+24,6,z+16,.6,.7,.6,0xffda83,glow);
 }
-for(let i=-8;i<=8;i++){
-    box(i*18,0,-85,16,.25,7,0x927763);
-    if(i%3===0) box(i*18,-1,-107,9,1,43,0x705349);
-    tree(i*18,-82);
+for(const {x,width,length} of piers){
+    const end=shore(x)-length;
+    box(x,-1,(end-89)/2,width,1.15,-89-end,0x886953);
+    for(let v=end+.35;v<shore(x)-1;v+=.7)
+        box(x,.15,v,width,.035,.66,0xa37e60);
+    for(const side of [-1,1])for(let n=end+1;n<shore(x)-2;n+=5)
+        box(x+side*(width/2-.28),-1.6,n,.48,2.65,.48,iron,solid,cylinder);
+}
+for(let x=-410;x<420;x+=9){
+    const edge=shore(x);
+    tree(x,-84);
+    if(!piers.some(p=>Math.abs(p.x-x)<p.width/2)) box(x,.16,edge+.6,.3,.85,.3,iron,solid,cylinder);
+    if(edge<-96 && !piers.some(p=>Math.abs(p.x-x)<p.width/2+2)){
+        box(x,.16,edge+3,3,.46,.64,0x805740);
+        box(x,.58,edge+2.7,3,.5,.1,0x996949);
+    }
 }
 function sign(name,x,y,z,w){
     const c=document.createElement('canvas');
@@ -212,7 +311,7 @@ function sign(name,x,y,z,w){
     const map=new T.CanvasTexture(c);
     map.colorSpace=T.SRGBColorSpace;
     const panel=new T.Mesh(new T.PlaneGeometry(w,w/8),new T.MeshBasicMaterial({map}));
-    panel.position.set(x,y+grade(x,z),z);
+    panel.position.set(x,y+ground(x,z),z);
     scene.add(panel);
 }
 
@@ -292,7 +391,7 @@ finish();
 
 // Moving broken reflections on the channel.
 const time={value:0};
-const water=new T.Mesh(new T.PlaneGeometry(2300,270),new T.ShaderMaterial({
+const water=new T.Mesh(new T.PlaneGeometry(2300,290),new T.ShaderMaterial({
     uniforms:{night,time,horizon},
     vertexShader:`varying vec3 p;void main(){p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
     fragmentShader:`varying vec3 p;uniform vec3 horizon;uniform float night,time;
@@ -333,6 +432,7 @@ const views=[
     ['Foundry',0,2,39,.22,.31,'Established','The Foundry Gallery','A converted brick workshop on Bedford Avenue.'],
     ['Deli',48,6,26,.24,-.25,'Established','Los Primos Deli','The next stop along Bedford Avenue.'],
     ['Pier Press',-12,-55,39,.27,-.23,'Suggested · Sample','Pier Press','An independent print studio by the pier. What would you bring to an open print night?'],
+    ['Quay',0,-38,187,.89,2.52,'Explore','Waterfront','Walk to the end of the pier or follow the promenade along the river.'],
 ];
 let target=views[0].slice(1,6),current=[...target];
 const panel=document.querySelector('aside');
@@ -349,12 +449,12 @@ function setWalk(active){
     camera.fov=active?70:42;
     camera.updateProjectionMatrix();
     // Start in the open lane outside the selected frontage.
-    const [x,z]=[[0,24],[0,24],[48,24],[-12,-25]][selected];
+    const [x,z]=[[0,24],[0,24],[48,24],[-12,-25],[9,-91]][selected];
     walker=active?{x,z,yaw:0,pitch:.08}:null;
 }
 walkButton.onclick=()=>setWalk(!walker);
 function clearAt(x,z){
-    return Math.abs(x)<423 && z>-87 && z<216 &&
+    return onLand(x,z) &&
         !obstacles.some(([left,right,back,front])=>x>left && x<right && z>back && z<front);
 }
 function stroll(dt){
@@ -369,7 +469,7 @@ function stroll(dt){
         if(clearAt(x,w.z)) w.x=x;
         if(clearAt(w.x,z)) w.z=z;
     }
-    camera.position.set(w.x,1.85+grade(w.x,w.z),w.z);
+    camera.position.set(w.x,1.85+ground(w.x,w.z),w.z);
     camera.rotation.set(w.pitch,w.yaw,0,'YXZ');
 }
 const buttons=views.map((v,i)=>{
@@ -435,8 +535,8 @@ renderer.setAnimationLoop(ms=>{
     else {
         current=current.map((v,i)=>T.MathUtils.lerp(v,target[i],reduce.matches?1:.14));
         const [x,z,r,a,b]=current;
-        camera.position.set(x+r*Math.cos(a)*Math.sin(b),grade(x,z)+6+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
-        camera.lookAt(x,grade(x,z)+(r<55?3+(r-26)*.1:6),z);
+        camera.position.set(x+r*Math.cos(a)*Math.sin(b),ground(x,z)+6+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
+        camera.lookAt(x,ground(x,z)+(r<55?3+(r-26)*.1:6),z);
     }
     sky.position.copy(camera.position);
     renderer.render(scene,camera);
