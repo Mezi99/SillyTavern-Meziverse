@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bend,ground,onLand,parcels,piers,shore} from '../lab/district.js';
+import {streetZ,localZ,bend,ground,onLand,parcels,piers,shore} from '../lab/district.js';
 
 test('buildings stay within bent curbs and sit on level pads',()=>{
     for(let i=-6;i<=6;i++)for(let j=-1;j<=4;j++){
@@ -16,7 +16,7 @@ test('buildings stay within bent curbs and sit on level pads',()=>{
             for(const side of [-1,1]){
                 const x=p.x+side*p.width/2;
                 for(let z=p.z-p.depth/2;z<=p.z+p.depth/2;z+=.5){
-                    assert.ok(Math.abs(x-bend(z)-i*68)<27);
+                    assert.ok(Math.abs(x-bend(localZ(x,z))-i*68)<27);
                     assert.ok(Math.abs(ground(x,z)-ground(p.x,p.z))<1e-8);
                 }
             }
@@ -32,4 +32,16 @@ test('each pier can be crossed from the quay but ends before open water',()=>{
         assert.ok(!onLand(x,edge-length));
         assert.ok(!onLand(x+width/2,edge-length/2));
     }
+});
+
+test('cross-street bends preserve the shoreline and invert along the entire approach',()=>{
+    for(let x=-425;x<=425;x+=5){
+        assert.equal(streetZ(x,-90),-90);
+        for(let v=-100;v<220;v++){
+            const z=streetZ(x,v);
+            assert.ok(z<streetZ(x,v+1));
+            assert.ok(Math.abs(localZ(x,z)-v)<1e-8);
+        }
+    }
+    assert.ok(Math.abs(streetZ(90,25)-streetZ(-90,25))>10);
 });

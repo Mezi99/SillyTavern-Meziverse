@@ -6,12 +6,26 @@ export function bend(z) {
     return 13*Math.sin(z/40) - 4*Math.sin(z/19);
 }
 
+// Second shear is evaluated after the avenue bend. Fade it at the quay.
+export function cross(x){
+    return 7*Math.sin(x/54)-2.4*Math.sin(x/21);
+}
+export function streetZ(x,v){
+    return v+cross(x)*Math.max(0,Math.min(1,(v+90)/22));
+}
+export function localZ(x,z){
+    const offset=cross(x);
+    if(z<=-90)return z;
+    return z>=-68+offset ? z-offset : -90+(z+90)*22/(22+offset);
+}
+
 export function shore(x) {
     return -97 + 5*Math.sin(x/29) + 3*Math.cos(x/16);
 }
 
 export function ground(x,z) {
-    return grade(x-bend(z),z);
+    const v=localZ(x,z);
+    return grade(x-bend(v),v);
 }
 
 export const piers = [
@@ -42,9 +56,9 @@ export function parcels(i,j) {
         const span=(b-a)/count;
         for(let k=0;k<count;k++){
             const id=key+lots.length*7;
+            const x=i*68+bend(j*50)+a+span*(k+.5);
             lots.push({
-                x:i*68+bend(j*50)+a+span*(k+.5),
-                z:j*50+id%5-2,
+                x, z:streetZ(x,j*50+id%5-2),
                 width:span-.45, depth:16+id%7,
                 floors:2+id%(j===-1?3:6), style:id%4,
             });
