@@ -374,6 +374,7 @@ export function createWorld3d(host) {
                 <div class="mzc-w3d-labels"></div>
                 <div class="mz-w3d-hud" data-mz-w3d-hud>
                     <span class="mz-w3d-hud-dot" aria-hidden="true"></span>
+                    <button type="button" class="mz-w3d-btn" data-mz-w3d="lab" title="Open the Williamsburg sample in a new tab">Waterfront lab</button>
                     <button type="button" class="mz-w3d-btn" data-mz-w3d="rebuild" title="Ask the Map Agent to describe the whole world again">Rebuild world</button>
                     <button type="button" class="mz-w3d-btn" data-mz-w3d="json" aria-expanded="false" title="Show the Map Agent's world spec">World JSON</button>
                     <span class="mz-w3d-status" data-mz-w3d-status role="status" aria-live="polite"></span>
@@ -3402,6 +3403,10 @@ export function createWorld3d(host) {
                 return;
             }
             const act = btn.dataset.mzW3d;
+            if (act === 'lab') {
+                window.open(new URL('../lab/index.html', import.meta.url), '_blank', 'noopener');
+                return;
+            }
             if (act === 'rebuild') {
                 if (statusEl) statusEl.textContent = 'Map Agent: describing the world\u2026';
                 window.dispatchEvent(new CustomEvent('meziverse-map-agent', { detail: { action: 'rebuild' } }));

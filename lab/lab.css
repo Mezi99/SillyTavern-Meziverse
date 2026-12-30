@@ -1,0 +1,15 @@
+body{margin:0;background:#131d2b;color:#fff;font:14px system-ui;overflow:hidden}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(#07122677,transparent 23%,transparent 78%,#07122688)}
+canvas{display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+header,footer,nav,aside,#status{position:fixed;z-index:2;text-shadow:0 2px 6px #000;left:4vw}
+header{top:5vh;pointer-events:none}
+h1,h2{font:normal clamp(30px,4vw,60px) Georgia;margin:5px 0}
+small{font:bold 10px system-ui;letter-spacing:2px;color:#ffdc9b}
+nav,aside,#status,#places{background:#101925dc;padding:6px;border:1px solid #fff3;border-radius:22px;backdrop-filter:blur(14px)}
+nav,aside{left:auto;right:4vw;top:5vh}
+aside{top:auto;bottom:16vh;padding:18px;max-width:260px;line-height:1.55;border-radius:12px}
+h2{font-size:25px}footer{bottom:4vh}p{font-size:12px;text-align:center;margin:10px 0}
+button{color:white;background:none;border:0;border-radius:20px;padding:8px 14px;cursor:pointer}
+button:hover{background:#fff2}button[aria-pressed=true]{color:#1f242a;background:#ffdea4}
+#status{top:48%;padding:14px}body.clean>:not(canvas){display:none}
+@media(max-width:720px){nav{top:19vh;right:auto;left:4vw}button{padding:7px;font-size:12px}footer{max-width:92vw}aside{bottom:23vh}}
