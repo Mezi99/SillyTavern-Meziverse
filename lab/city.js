@@ -1,5 +1,6 @@
 import * as T from '../vendor/three.module.js';
 
+import {foundryKit,exhibition} from './foundry.js';
 import {displays,sideBays,pane} from './frontages.js';
 import {pool,illuminate,weather,traffic,wet} from './atmosphere.js';
 import {streetZ,localZ,bend,ground,shore,onLand,parcels,piers} from './district.js';
@@ -327,12 +328,13 @@ for(let x=-410;x<420;x+=9){
         box(x,.58,edge+2.7,3,.5,.1,0x996949);
     }
 }
+const kit=foundryKit({box,glow,solid,cylinder,cube,masonryWall});
 function sign(name,x,y,z,w){
     const c=document.createElement('canvas');
     c.width=1024;c.height=128;
     const g=c.getContext('2d');
     g.fillStyle='#19212a';g.fillRect(0,0,1024,128);
-    g.font='bold 72px sans-serif';g.textAlign='center';g.fillStyle='#ffe2a5';g.fillText(name,512,90);
+    g.font='bold 74px Georgia';g.textAlign='center';g.fillStyle='#ffe2a5';g.fillText(name,512,90);
     const map=new T.CanvasTexture(c);
     map.colorSpace=T.SRGBColorSpace;
     const panel=new T.Mesh(new T.PlaneGeometry(w,w/8),new T.MeshBasicMaterial({map}));
@@ -344,16 +346,11 @@ function sign(name,x,y,z,w){
 // viewer walks by. Keep the fixtures independent of interactive destinations.
 function exhibit(x,z,index){
     const wall=z-2.2;
-    box(x,.8,wall,3.55,6.45,.12,0xeab57a,glow);
+    box(x,.8,wall,3.55,6.45,1,0xffffff,exhibition(index),pane);
     for(const side of [-1,1]){
         box(x+side*1.65,.8,z-1.1,.3,6.45,2.2,0x966750);
         box(x+side*1.5,.9,z,.12,6.2,.22,iron);
     }
-    const palette=[0xbb3925,0x32585d,0xc79942,0x5e3342];
-    box(x,2,wall+.11,2.2,2.9,.12,iron);
-    box(x,2.1,wall+.18,2,2.7,.04,0xffddb5,glow);
-    box(x-.28,2.36,wall+.24,1.04,2.2,.04,palette[index%4]);
-    box(x+.33,2.68,wall+.3,.95,1.4,.04,palette[(index+1)%4]);
     box(x,5.7,z-1.15,.04,1.6,.04,iron);
     box(x,5.52,z-1.15,.7,.25,.7,iron,solid,cylinder);
     box(x,5.43,z-1.15,.57,.1,.57,0xffdc91,glow,cylinder);
@@ -388,26 +385,33 @@ function shop(x,z,w,d,h,name,brick,gallery=false){
         box(a,h-1.9,front+.15,3.3,.22,.52,0xb5967e);
         box(a-1.8,0,front,.6,h,.6,brick,masonryWall);
     }
-    box(x,0,front+.3,5,4,.65,0xe6e1d7,steel);
-    for(const side of [-1,1]){
-        box(x+side*.78,.1,front+.65,1.49,3,.12,0x966347);
-        box(x+side*.78,.7,front+.72,1.24,2.2,.06,0x523128,glow);
-        box(x+side*.25,1.1,front+.83,.06,.58,.08,0xffd184,glow);
+    if(gallery){
+        kit.facade();
+        // Door plaques remain decorative in this fixture.
+        for(const side of [-1,1]){
+            box(x+side*2.35,1.33,front+.68,.64,.48,.06,0x362b21);
+            for(let k=0;k<4;k++)
+                box(x+side*2.35,1.44+k*.065,front+.72,.44-k*.04,.013,.01,0xd4b996);
+        }
+        sign(name,x,4.31,front+2.76,4.08);
+        pool(x,front+2,4,4,1);
+    }else{
+        kit.cornice(x,h-.63,front,w);
+        for(const side of [-1,1])kit.lantern(x+side*(w/2-.4),2.7,front+.4);
+        box(x,0,front+.3,5,4,.65,0xe6e1d7,steel);
+        for(const side of [-1,1]){
+            box(x+side*.78,.1,front+.65,1.49,3,.12,0x966347);
+            box(x+side*.78,.7,front+.72,1.24,2.2,.06,0x523128,glow);
+            box(x+side*.25,1.1,front+.83,.06,.58,.08,0xffd184,glow);
+        }
+        for(const side of [-1,1]) for(let i=-2;i<=2;i++)
+            box(x+side*w/2,0,z+5*i,.45,h,.55,brick,masonryWall);
+        box(x,3.8,front+1,7,.2,2,0xffffff,steel);
+        sign(name,x,h-.75,front+1.15,Math.min(w-1,15));
     }
-    for(const side of [-1,1]) for(let i=-2;i<=2;i++)
-        box(x+side*w/2,0,z+5*i,.45,h,.55,brick,masonryWall);
-    box(x,3.8,front+1,7,.2,2,0xffffff,steel);
-    sign(name,x,h-.75,front+1.15,Math.min(w-1,15));
     box(x,h,z,w+.5,.4,d+.5,iron);
 }
 shop(0,0,36,24,9,'T H E   F O U N D R Y',0xefaa91,true);
-for(let i=-2;i<=2;i++){
-    box(i*7,9.4,0,6.8,1,23,0xffffff,steel);
-    for(let j=-5;j<=5;j++){
-        box(i*7,10.4,j*2,4.6,.15,1.85,0xb89872,glow);
-        box(i*7,10.55,j*2,.1,.1,2,iron);
-    }
-}
 box(-15,8,-8,2,17,2,0x8c4231,solid,cylinder);
 tower(13,9,-7);
 shop(48,0,8,24,5,'LOS PRIMOS',0x46635d);
@@ -480,6 +484,7 @@ const views=[
     ['Foundry',0,2,39,.22,.31,'Established','The Foundry Gallery','A converted brick workshop on Bedford Avenue.'],
     ['Deli',48,6,26,.24,-.25,'Established','Los Primos Deli','The next stop along Bedford Avenue.'],
     ['Pier Press',-12,-55,39,.27,-.23,'Suggested · Sample','Pier Press','An independent print studio by the pier. What would you bring to an open print night?'],
+    ['Street',-1,12,16,-.018,.61,'Camera study','Bedford Avenue','The Foundry entrance at eye level.'],
     ['Quay',0,-38,187,.89,2.52,'Explore','Waterfront','Walk to the end of the pier or follow the promenade along the river.'],
 ];
 let target=views[0].slice(1,6),current=[...target];
@@ -497,7 +502,7 @@ function setWalk(active){
     camera.fov=active?70:42;
     camera.updateProjectionMatrix();
     // Start in the open lane outside the selected frontage.
-    const [x,z]=[[0,24],[0,24],[48,24],[-12,-25],[9,-91]][selected];
+    const [x,z]=[[0,24],[0,24],[48,24],[-12,-25],[8,23],[9,-91]][selected];
     walker=active?{x,z,yaw:0,pitch:.08}:null;
 }
 walkButton.onclick=()=>setWalk(!walker);
@@ -554,9 +559,9 @@ canvas.onpointermove=e=>{
         return;
     }
     target[4]-=e.movementX*.006;
-    target[3]=T.MathUtils.clamp(target[3]+e.movementY*.005,.18,1.43);
+    target[3]=T.MathUtils.clamp(target[3]+e.movementY*.005,target[2]<26?-.04:0,1.43);
 };
-canvas.onwheel=e=>{if(!walker)target[2]=T.MathUtils.clamp(target[2]*Math.exp(e.deltaY*.001),26,245);};
+canvas.onwheel=e=>{if(!walker)target[2]=T.MathUtils.clamp(target[2]*Math.exp(e.deltaY*.001),selected===4?13:26,245);};
 window.onkeydown=e=>{
     if(e.altKey || e.ctrlKey || e.metaKey)return;
     if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
@@ -583,8 +588,10 @@ renderer.setAnimationLoop(ms=>{
     else {
         current=current.map((v,i)=>T.MathUtils.lerp(v,target[i],reduce.matches?1:.14));
         const [x,z,r,a,b]=current;
-        camera.position.set(x+r*Math.cos(a)*Math.sin(b),ground(x,z)+6+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
-        camera.lookAt(x,ground(x,z)+(r<55?3+(r-26)*.1:6),z);
+        const focusHeight=ground(x,z)+3+.9*(1-T.MathUtils.smoothstep(r,16,26))+3*T.MathUtils.smoothstep(r,26,56);
+        const eyeHeight=ground(x,z)+T.MathUtils.smoothstep(r,16,30)*4+2;
+        camera.position.set(x+r*Math.cos(a)*Math.sin(b),eyeHeight+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
+        camera.lookAt(x,focusHeight,z);
     }
     rain.visible=!!wet.value && !reduce.matches;
     drive(time.value);
