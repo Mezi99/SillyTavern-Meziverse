@@ -2,7 +2,8 @@ import * as T from '../vendor/three.module.js';
 
 import {foundryKit,exhibition} from './foundry.js';
 import {displays,sideBays,pane} from './frontages.js';
-import {pool,illuminate,weather,traffic,wet} from './atmosphere.js';
+import {canopy,galleryGlass} from './finishes.js';
+import {contact,pool,illuminate,weather,traffic,wet} from './atmosphere.js';
 import {streetZ,localZ,bend,ground,shore,onLand,parcels,piers} from './district.js';
 import {grade,rows,columns} from './grade.js';
 import {masonryWall,sidewalk,asphalt,steel} from './materials.js';
@@ -80,9 +81,9 @@ facade.onBeforeCompile = shader=>{
 };
 const solid=new T.MeshStandardMaterial();
 const glow=new T.MeshBasicMaterial();
-const glass=new T.MeshStandardMaterial({
-    color:0x9ec8ed,transparent:true,opacity:.16,roughness:.18,depthWrite:false,
-});
+const reflection=galleryGlass(night,wet,horizon);
+const glass=reflection.material;
+T.DefaultLoadingManager.onLoad=reflection.invalidate;
 const cube=new T.BoxGeometry();
 const cylinder=new T.CylinderGeometry(.5,.5,1,12);
 const batches=new Map();
@@ -93,6 +94,7 @@ function box(x,y,z,w,h,d,color,material=solid,geometry=cube,rotation=0,yaw=0){
     if(y<2 && y+h>.35 && z>-90 && z<230){
         obstacles.push([x-w/2-.55,x+w/2+.55,z-d/2-.55,z+d/2+.55]);
     }
+    if(y===0 && h>.35 && z>-90 && z<230) contact(x,z,w,d);
     const id=geometry.uuid+material.uuid;
     if(!batches.has(id)) batches.set(id,{geometry,material,items:[]});
     dummy.position.set(x,y+h/2+ground(x,z),z);
@@ -249,15 +251,9 @@ function deck(points,depth){
     scene.add(mesh);
 }
 deck(xs.map(x=>[x,.16,-88,x,shore(x)]),2);
-const foliage=solid.clone();
-foliage.onBeforeCompile=shader=>{
-    shader.uniforms.time=time;
-    shader.vertexShader='uniform float time;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
-        #include <begin_vertex>
-        transformed.x+=.085*sin(time*1.7+instanceMatrix[3].x*.38+instanceMatrix[3].y*.5);
-    `);
-};
-const leaf=new T.IcosahedronGeometry(.5,0);
+const foliage=canopy(time);
+const leaf=new T.PlaneGeometry();
+leaf.rotateX(-.48);
 function tree(x,z){
     box(x,0,z,.28,4.7,.28,0x493729,solid,cylinder);
     // Keep tree variation local to the tree so changing foliage leaves the street intact.
@@ -268,10 +264,10 @@ function tree(x,z){
         const tint=pick([0xab5325,0xb58142,0x706032,0x73432a]);
         box(x+dx*.5,2,z,.13,2.8,.13,0x493729,solid,cylinder,-dx*.38);
         for(let k=0;k<6;k++){
-            const size=.6+jitter()*1.25;
-            const shade=new T.Color(tint).multiplyScalar(.65+jitter()*.9);
+            const size=1.6+jitter()*1.8;
+            const shade=new T.Color(tint).multiplyScalar(.95+jitter()*1.2);
             box(x+dx+jitter()*2-1,base+jitter()*1.9,z+dz+jitter()*2-1,
-                size,size*1.1,size,shade,foliage,leaf,jitter()*3);
+                size,size*1.1,size,shade,foliage,leaf,jitter()-.5,jitter()*Math.PI);
         }
     }
 }
@@ -356,7 +352,7 @@ function exhibit(x,z,index){
     box(x,5.43,z-1.15,.57,.1,.57,0xffdc91,glow,cylinder);
     box(x,.7,z-1,3.4,.3,2.4,0x715048);
     box(x,7,z-1,3.4,.3,2.4,iron);
-    box(x,1,z,3,6,.05,0xffffff,glass);
+    box(x,1,z,3,4.52,.05,0xffffff,glass,pane);
     for(const dx of [-.5,.5]) box(x+dx,1,z+.07,.065,6,.1,iron);
     for(const y of [2.4,5.2,6.2]) box(x,y,z+.08,3,.065,.1,iron);
 }
@@ -444,6 +440,13 @@ const water=new T.Mesh(new T.PlaneGeometry(2300,290),new T.ShaderMaterial({
 water.rotation.x=-Math.PI/2;
 water.position.set(0,-1.2,-225);
 scene.add(water);
+// Small local sources model the light under the canopy and the wall sconces.
+const entryLights=[-6,0,6].map(x=>{
+    const lamp=new T.PointLight(0xffb16b,0,8,2);
+    lamp.position.set(x,ground(x,14)+(x===0?3.46:3.37),x===0?14:13.45);
+    scene.add(lamp);
+    return lamp;
+});
 const presets=[
     [0xffe6bc,0xc0e1fc,0x2868aa,2.2,1.8,.04,.0012],
     [0xffae72,0xf6a181,0x374979,2.1,1.05,.72,.00155],
@@ -452,11 +455,13 @@ const presets=[
 let hour=1;
 function light(index){
     hour=index;
+    reflection.invalidate();
     const [color,fog,skyColor,key,fill,lit,density]=presets[index];
     sun.color.set(color);sun.intensity=key;
     ambient.intensity=fill;
     scene.fog.color.set(fog);scene.fog.density=density;
     zenith.value.set(skyColor);night.value=lit;
+    for(const lamp of entryLights)lamp.intensity=lit*18;
     glow.color.setScalar(.52+lit);
     sun.position.y=[145,65,90][index];
     renderer.shadowMap.needsUpdate=true;
@@ -595,6 +600,7 @@ renderer.setAnimationLoop(ms=>{
     }
     rain.visible=!!wet.value && !reduce.matches;
     drive(time.value);
+    reflection.capture(renderer,scene,sky);
     sky.position.copy(camera.position);
     renderer.render(scene,camera);
     document.querySelector('#status').hidden=true;

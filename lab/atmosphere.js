@@ -23,17 +23,34 @@ export function pool(x,z,w,d,strength){
     g.fillRect(-1,-1,2,2);
     g.restore();
 }
+// Bake soft footprint occlusion in the same coordinates as the light map.
+const shade=document.createElement('canvas');
+shade.width=c.width;
+shade.height=c.height;
+const pen=shade.getContext('2d');
+pen.fillStyle='#fff';
+pen.fillRect(0,0,shade.width,shade.height);
+const occlusion=new T.CanvasTexture(shade);
+occlusion.flipY=false;
+export function contact(x,z,w,d){
+    const spread=Math.min(3, .72+Math.min(w,d)*.3);
+    for(let i=1;i<=9;i++){
+        const pad=spread*i/9;
+        pen.fillStyle='rgba(0,0,0,'+(.18*(1-i/10))+')';
+        pen.fillRect(1024+2*x-w-pad,512+2*z-d-pad,2*(w+pad),2*(d+pad));
+    }
+}
 export const wet={value:0};
 const lights=new T.CanvasTexture(c);
 lights.flipY=false;
 export function illuminate(material,night){
     material.onBeforeCompile=shader=>{
-        Object.assign(shader.uniforms,{lit:{value:lights},night,wet});
+        Object.assign(shader.uniforms,{lit:{value:lights},occlusion:{value:occlusion},night,wet});
         shader.vertexShader='varying vec3 streetPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
             #include <begin_vertex>
             streetPoint=position;
         `);
-        shader.fragmentShader='varying vec3 streetPoint; uniform sampler2D lit; uniform float night,wet;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+        shader.fragmentShader='varying vec3 streetPoint; uniform sampler2D lit,occlusion; uniform float night,wet;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
             vec2 uvLight=.5+streetPoint.xz/vec2(1024.,512.);
             vec3 spill=texture2D(lit,uvLight).rgb;
             vec3 ray=normalize(streetPoint-cameraPosition);
@@ -43,6 +60,7 @@ export function illuminate(material,night){
             outgoingLight*=1.-wet*.35;
             outgoingLight+=night*(spill*.31+wet*grazing*sheen*.56);
             outgoingLight+=wet*grazing*vec3(.04,.062,.1);
+            outgoingLight*=texture2D(occlusion,uvLight).r;
             #include <opaque_fragment>
         `);
     };
