@@ -13,3 +13,7 @@ button{color:white;background:none;border:0;border-radius:20px;padding:8px 14px;
 button:hover{background:#fff2}button[aria-pressed=true]{color:#1f242a;background:#ffdea4}
 #status{top:48%;padding:14px}body.clean>:not(canvas){display:none}
 @media(max-width:720px){nav{top:19vh;right:auto;left:4vw}button{padding:7px;font-size:12px}footer{max-width:92vw}aside{bottom:23vh}}
+#benchmark{position:fixed;top:calc(5vh + 56px);right:4vw;z-index:3;max-width:90vw;background:#101925eb;color:#ffdea4;border:1px solid #fff3;border-radius:20px;padding:8px 14px;cursor:pointer}
+header h1{max-width:58vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#places button{max-width:175px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;vertical-align:middle}
+@media(max-width:720px){#benchmark{right:auto;left:4vw;top:calc(19vh + 48px)}}

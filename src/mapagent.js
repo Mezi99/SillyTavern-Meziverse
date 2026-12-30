@@ -17,6 +17,7 @@
 
 import { CONNECTION_AGENTS, generateOn } from './connections.js';
 import { splitStory, STORY_BUDGET } from './history.js';
+import { rememberStreet } from './labblock.js';
 import { mapAgentSnapshot } from './map.js';
 import { buildMapAgentPrompt } from './mapplaces.js';
 import { mapAgentSystemPrompt } from './prompts.js';
@@ -175,6 +176,7 @@ async function askAgent(mode) {
         const read = mode === 'rebuild'
             ? await readStory({ turns: 100, budget: 24000 })
             : await readStory({ turns: 3, budget: STORY_BUDGET });
+        if (currentChatId() !== chatId) return null;
         const world = worldStore();
         const traveled = pendingTravel;
         const request = {
@@ -216,6 +218,8 @@ async function askAgent(mode) {
             newPlaceIds: mode === 'turn' ? newPlaceIds : null,
             nowPlaceId: snapshot.now?.placeId || '',
         });
+        if (currentChatId() !== chatId) return null;
+        merged.labStreets = rememberStreet(snapshot, merged, world, delta.promote);
         const saved = saveWorldRecord(merged);
         lastTurnSig = snapshot.signature;
         if (traveled && !merged.context[traveled.id]) pendingTravel = null;

@@ -1,5 +1,7 @@
 import * as T from '../vendor/three.module.js';
 
+import {study} from './benchmark.js';
+import {buildStreet} from './midtown.js';
 import {foundryKit,exhibition} from './foundry.js';
 import {displays,sideBays,pane} from './frontages.js';
 import {canopy,galleryGlass} from './finishes.js';
@@ -285,18 +287,24 @@ for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
     const curb=new T.Mesh(pad,deckMaterial);
     curb.receiveShadow=true;
     scene.add(curb);
-    for(const lot of parcels(i,j))building(lot);
+    const reserved=study && j===0 && Math.abs(i)<=1;
+    if(!reserved){
+        for(const lot of parcels(i,j)){
+            if(study && j!==1)lot.floors+=4+lot.style;
+            building(lot);
+        }
+    }
     const front=x+bend(z+16);
     for(let k=-2;k<=2;k++){
         streetBox(x+bend(z+25)+k*13,.01,z+25,4,.02,.15,0xecc991);
         const v=z+k*10;
         streetBox(x+34+bend(v),.01,v,.15,.02,3,0xecc991);
-        if(k%2===0 && !(j===0 && i===1 && k===-2))
+        if(!(reserved && k===0) && k%2===0 && !(j===0 && i===1 && k===-2))
             {
             const tx=front+k*10+(j===0 && k===0 && i===0 ? -8 : 0);
             tree(tx,streetZ(tx,z+16));
         }
-        if(random()<.48){
+        if(random()<.48 && !(reserved && Math.abs(k)<=1)){
             const car=pick([iron,0xb9b3a5,0xc17b18,0x843738]);
             streetBox(front+k*10,0,z+19.6,4.5,1,2,car);
             streetBox(front+k*10,1,z+19.6,2.7,.65,1.9,0x394251);
@@ -307,7 +315,21 @@ for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
     streetBox(front+24,0,z+16,.16,6,.16,iron);
     streetBox(front+24,6,z+16,.6,.7,.6,0xffda83,glow);
 }
-for(const {x,width,length} of piers){
+if(study){
+    // Close the inland street with a deeper skyline beyond the walkable blocks.
+    for(let i=-16;i<=16;i++)for(let row=0;row<5;row++){
+        const x=i*30+row*6,z=-108-row*42;
+        const h=25+((i*i+row*11+23)%17)*5+row*13;
+        box(x,-2,z,26,h,28,pick(masonry),facade);
+        box(x,h-2,z,19,10,19,0xa7a093,facade);
+    }
+    for(const i of [-1,0,1]){
+        const x=i*68;
+        for(const side of [-1,1]){
+            building({x:x+side*21,z:streetZ(x+side*21,0),width:6,depth:21,floors:5+(i+1)*2,style:i+1});
+        }
+    }
+}else for(const {x,width,length} of piers){
     const end=shore(x)-length;
     box(x,-1,(end-89)/2,width,1.15,-89-end,0x886953);
     for(let v=end+.35;v<shore(x)-1;v+=.7)
@@ -315,7 +337,7 @@ for(const {x,width,length} of piers){
     for(const side of [-1,1])for(let n=end+1;n<shore(x)-2;n+=5)
         box(x+side*(width/2-.28),-1.6,n,.48,2.65,.48,iron,solid,cylinder);
 }
-for(let x=-410;x<420;x+=9){
+if(!study)for(let x=-410;x<420;x+=9){
     const edge=shore(x);
     tree(x,-84);
     if(!piers.some(p=>Math.abs(p.x-x)<p.width/2)) box(x,.16,edge+.6,.3,.85,.3,iron,solid,cylinder);
@@ -330,7 +352,7 @@ function sign(name,x,y,z,w){
     c.width=1024;c.height=128;
     const g=c.getContext('2d');
     g.fillStyle='#19212a';g.fillRect(0,0,1024,128);
-    g.font='bold 74px Georgia';g.textAlign='center';g.fillStyle='#ffe2a5';g.fillText(name,512,90);
+    g.font='bold 74px Georgia';g.textAlign='center';g.fillStyle='#ffe2a5';g.fillText(name,512,90,980);
     const map=new T.CanvasTexture(c);
     map.colorSpace=T.SRGBColorSpace;
     const panel=new T.Mesh(new T.PlaneGeometry(w,w/8),new T.MeshBasicMaterial({map}));
@@ -407,12 +429,15 @@ function shop(x,z,w,d,h,name,brick,gallery=false){
     }
     box(x,h,z,w+.5,.4,d+.5,iron);
 }
-shop(0,0,36,24,9,'T H E   F O U N D R Y',0xefaa91,true);
-box(-15,8,-8,2,17,2,0x8c4231,solid,cylinder);
-tower(13,9,-7);
-shop(48,0,8,24,5,'LOS PRIMOS',0x46635d);
-shop(-12,-54,16,16,6,'PIER PRESS',0x757887);
-for(let i=0;i<8;i++) tree(i*5-17,-69);
+const studyViews=study?buildStreet(study,{box,sign,pool,facade,glow,iron,kit,displays:sideBays,pane}):null;
+if(!study){
+    shop(0,0,36,24,9,'T H E   F O U N D R Y',0xefaa91,true);
+    box(-15,8,-8,2,17,2,0x8c4231,solid,cylinder);
+    tower(13,9,-7);
+    shop(48,0,8,24,5,'LOS PRIMOS',0x46635d);
+    shop(-12,-54,16,16,6,'PIER PRESS',0x757887);
+    for(let i=0;i<8;i++) tree(i*5-17,-69);
+ }
 finish();
 illuminate(asphalt,night);
 illuminate(deckMaterial,night);
@@ -439,11 +464,12 @@ const water=new T.Mesh(new T.PlaneGeometry(2300,290),new T.ShaderMaterial({
 }));
 water.rotation.x=-Math.PI/2;
 water.position.set(0,-1.2,-225);
-scene.add(water);
+if(!study)scene.add(water);
 // Small local sources model the light under the canopy and the wall sconces.
-const entryLights=[-6,0,6].map(x=>{
+const entryLights=(study?studyViews.slice(1).map(v=>v[1]):[-6,0,6]).map(x=>{
     const lamp=new T.PointLight(0xffb16b,0,8,2);
-    lamp.position.set(x,ground(x,14)+(x===0?3.46:3.37),x===0?14:13.45);
+    const z=study?streetZ(x,13.4):x===0?14:13.45;
+    lamp.position.set(x,ground(x,z)+(x===0?3.46:3.37),z);
     scene.add(lamp);
     return lamp;
 });
@@ -483,8 +509,9 @@ rainButton.onclick=()=>{
     deckMaterial.roughness=wet.value?.48:1;
     light(hour);
 };
-light(1);
-const views=[
+light(study?({night:2,day:0}[study.atmosphere.time]??1):1);
+if(study && ['rain','storm'].includes(study.atmosphere.weather))rainButton.click();
+const views=studyViews||[
     ['Overview',0,-15,98,.24,.14],
     ['Foundry',0,2,39,.22,.31,'Established','The Foundry Gallery','A converted brick workshop on Bedford Avenue.'],
     ['Deli',48,6,26,.24,-.25,'Established','Los Primos Deli','The next stop along Bedford Avenue.'],
@@ -507,12 +534,12 @@ function setWalk(active){
     camera.fov=active?70:42;
     camera.updateProjectionMatrix();
     // Start in the open lane outside the selected frontage.
-    const [x,z]=[[0,24],[0,24],[48,24],[-12,-25],[8,23],[9,-91]][selected];
+    const [x,z]=views[selected][9] || [[0,24],[0,24],[48,24],[-12,-25],[8,23],[9,-91]][selected];
     walker=active?{x,z,yaw:0,pitch:.08}:null;
 }
 walkButton.onclick=()=>setWalk(!walker);
 function clearAt(x,z){
-    return onLand(x,z) &&
+    return (!study || z>-84) && onLand(x,z) &&
         !obstacles.some(([left,right,back,front])=>x>left && x<right && z>back && z<front);
 }
 function stroll(dt){
@@ -566,8 +593,9 @@ canvas.onpointermove=e=>{
     target[4]-=e.movementX*.006;
     target[3]=T.MathUtils.clamp(target[3]+e.movementY*.005,target[2]<26?-.04:0,1.43);
 };
-canvas.onwheel=e=>{if(!walker)target[2]=T.MathUtils.clamp(target[2]*Math.exp(e.deltaY*.001),selected===4?13:26,245);};
+canvas.onwheel=e=>{if(!walker)target[2]=T.MathUtils.clamp(target[2]*Math.exp(e.deltaY*.001),views[selected][3]<26?13:26,245);};
 window.onkeydown=e=>{
+    if(e.target instanceof HTMLSelectElement)return;
     if(e.altKey || e.ctrlKey || e.metaKey)return;
     if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
         e.preventDefault();

@@ -39,6 +39,7 @@ import {
 import { storyBounds } from './mapstage.js';
 import { buildMapPlaces } from './mapplaces.js';
 import { mapMode, settings } from './settings.js';
+import { streetStudy } from './labblock.js';
 import { worldStore } from './st.js';
 import { resolveWorldSpec } from './worldspec.js';
 
@@ -374,7 +375,8 @@ export function createWorld3d(host) {
                 <div class="mzc-w3d-labels"></div>
                 <div class="mz-w3d-hud" data-mz-w3d-hud>
                     <span class="mz-w3d-hud-dot" aria-hidden="true"></span>
-                    <button type="button" class="mz-w3d-btn" data-mz-w3d="lab" title="Open the Williamsburg sample in a new tab">Waterfront lab</button>
+                    <button type="button" class="mz-w3d-btn" data-mz-w3d="lab" title="Open Williamsburg or the Manhattan replay in a new tab">City lab</button>
+                    <button type="button" class="mz-w3d-btn" data-mz-w3d="chatlab" title="Preview the current street using saved Map Agent data">Chat street</button>
                     <button type="button" class="mz-w3d-btn" data-mz-w3d="rebuild" title="Ask the Map Agent to describe the whole world again">Rebuild world</button>
                     <button type="button" class="mz-w3d-btn" data-mz-w3d="json" aria-expanded="false" title="Show the Map Agent's world spec">World JSON</button>
                     <span class="mz-w3d-status" data-mz-w3d-status role="status" aria-live="polite"></span>
@@ -3403,6 +3405,24 @@ export function createWorld3d(host) {
                 return;
             }
             const act = btn.dataset.mzW3d;
+            if (act === 'chatlab') {
+                const study = model?.structure && streetStudy(model.structure, worldStore());
+                if (!study) {
+                    if (statusEl) statusEl.textContent = 'A current land location is required.';
+                    return;
+                }
+                const tab = window.open('about:blank', '_blank');
+                try {
+                    if (!tab) throw new Error('Popup blocked');
+                    tab.opener = null;
+                    tab.sessionStorage.setItem('meziverse.lab.street', JSON.stringify(study));
+                    tab.location.replace(new URL('../lab/index.html?study=chat', import.meta.url).href);
+                } catch {
+                    tab?.close();
+                    if (statusEl) statusEl.textContent = 'Allow popups and session storage to open Chat street.';
+                }
+                return;
+            }
             if (act === 'lab') {
                 window.open(new URL('../lab/index.html', import.meta.url), '_blank', 'noopener');
                 return;
