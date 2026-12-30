@@ -1,5 +1,8 @@
 import * as T from '../vendor/three.module.js';
 
+import {grade,rows,columns} from './grade.js';
+import {brickMap,asphalt,paving,surface} from './materials.js';
+
 // Fixed art-direction study. Local metres, river to the north (-Z).
 let seed = 1983;
 function random() {
@@ -41,9 +44,12 @@ const sky = new T.Mesh(new T.SphereGeometry(2100,48,32), new T.ShaderMaterial({
 scene.add(sky);
 
 // Repeat windows in metres, with a stable light pattern per building.
+const masonryWall=surface(brickMap,3,.025);
+const sidewalk=surface(paving,6,.035);
 const facade = new T.MeshStandardMaterial({roughness:.82});
 facade.onBeforeCompile = shader=>{
     shader.uniforms.night=night;
+    shader.uniforms.brickMap={value:brickMap};
     const vary='varying vec3 wall; varying float roof; varying float key;\n';
     shader.vertexShader=vary+shader.vertexShader.replace('#include <begin_vertex>',`
         #include <begin_vertex>
@@ -52,10 +58,11 @@ facade.onBeforeCompile = shader=>{
         wall=(position+.5)*size;
         key=mod(floor(instanceMatrix[3].x),79.);
     `);
-    shader.fragmentShader='uniform float night;\n'+vary+shader.fragmentShader.replace('#include <color_fragment>',`
+    shader.fragmentShader='uniform sampler2D brickMap; uniform float night;\n'+vary+shader.fragmentShader.replace('#include <color_fragment>',`
         #include <color_fragment>
         vec2 st=vec2(wall.x+wall.z,wall.y)/vec2(2.5,3.4);
         vec2 cell=fract(st);
+        diffuseColor.rgb*=texture2D(brickMap,vec2(wall.x+wall.z,wall.y)/3.).rgb;
         float r=fract(sin(dot(floor(st),vec2(12.37,63.4))+floor(key+.5))*4375.5);
         float win=step(.16,cell.x)*step(cell.x,.84)*step(.18,cell.y)*step(cell.y,.84)*(1.-roof);
         float lit=step(.79,r)*night*win;
@@ -68,6 +75,9 @@ facade.onBeforeCompile = shader=>{
 };
 const solid=new T.MeshStandardMaterial();
 const glow=new T.MeshBasicMaterial();
+const glass=new T.MeshStandardMaterial({
+    color:0x9ec8ed,transparent:true,opacity:.16,roughness:.18,depthWrite:false,
+});
 const cube=new T.BoxGeometry();
 const cylinder=new T.CylinderGeometry(.5,.5,1,12);
 const batches=new Map();
@@ -80,8 +90,12 @@ function box(x,y,z,w,h,d,color,material=solid,geometry=cube,rotation=0){
     }
     const id=geometry.uuid+material.uuid;
     if(!batches.has(id)) batches.set(id,{geometry,material,items:[]});
-    dummy.position.set(x,y+h/2,z);
-    dummy.rotation.z=rotation;
+    dummy.position.set(x,y+h/2+grade(x,z),z);
+    dummy.rotation.set(0,0,rotation);
+    if(y===.01 || (w===4.5 && d===2) || (w===2.7 && d===1.9)){
+        dummy.rotation.x=-Math.atan((grade(x,z+.1)-grade(x,z-.1))*5);
+        dummy.rotation.z=Math.atan((grade(x+.1,z)-grade(x-.1,z))*5);
+    }
     dummy.scale.set(w,h,d);
     dummy.updateMatrix();
     batches.get(id).items.push([dummy.matrix.clone(),new T.Color(color)]);
@@ -90,7 +104,7 @@ function finish(){
     for(const {geometry,material,items} of batches.values()){
         const mesh=new T.InstancedMesh(geometry,material,items.length);
         items.forEach(([m,c],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,c);});
-        mesh.castShadow=mesh.receiveShadow=material!==glow;
+        mesh.castShadow=mesh.receiveShadow=material!==glow && material!==glass;
         scene.add(mesh);
     }
     batches.clear();
@@ -135,15 +149,41 @@ for(const [x,z,h] of [[-170,-550,205],[55,-650,240],[310,-540,180]]){
     box(x,h,z,1,35,1,iron);
     box(x,h+35,z,2,2,2,0xff4632,glow);
 }
-box(0,-7,310,1800,6.97,800,0x373947);
-const leaf=new T.IcosahedronGeometry(.5,1);
+// Shared grade breaks keep crosswalks, pavement and the walking camera aligned.
+const street=new T.PlaneGeometry(1,1,columns.length-1,rows.length-1);
+for(const [j,[z]] of rows.entries())for(const [i,[x]] of columns.entries()){
+    const n=j*columns.length+i;
+    street.attributes.position.setXYZ(n,x,grade(x,z)-.025,z);
+    street.attributes.uv.setXY(n,x/7,z/7);
+}
+street.computeVertexNormals();
+const road=new T.Mesh(street,new T.MeshStandardMaterial({
+    color:0x555867,map:asphalt,bumpMap:asphalt,bumpScale:.035,roughness:.74,
+}));
+road.receiveShadow=true;
+scene.add(road);
+box(0,-4,-90,1800,3.96,.5,iron);
+const leaf=new T.IcosahedronGeometry(.5,0);
 function tree(x,z){
-    box(x,0,z,.34,5,.34,0x43332a);
-    for(let i=0;i<5;i++) box(x+random()*3-1.5,3+random()*2,z+random()*2-1,3,3.7,3,pick([0xab5325,0xb58142,0x706032,0x73432a]),solid,leaf);
+    box(x,0,z,.28,4.7,.28,0x493729,solid,cylinder);
+    // Keep tree variation local to the tree so changing foliage leaves the street intact.
+    let state=Math.round(x*391+z*117);
+    const jitter=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
+    for(let i=0;i<5;i++){
+        const dx=random()*3-1.5,base=3+random()*2,dz=random()*2-1;
+        const tint=pick([0xab5325,0xb58142,0x706032,0x73432a]);
+        box(x+dx*.5,2,z,.13,2.8,.13,0x493729,solid,cylinder,-dx*.38);
+        for(let k=0;k<6;k++){
+            const size=.6+jitter()*1.25;
+            const shade=new T.Color(tint).multiplyScalar(.65+jitter()*.9);
+            box(x+dx+jitter()*2-1,base+jitter()*1.9,z+dz+jitter()*2-1,
+                size,size*1.1,size,shade,solid,leaf,jitter()*3);
+        }
+    }
 }
 for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
     const x=i*68,z=j*50;
-    box(x,0,z,54,.22,36,0x928e89);
+    box(x,0,z,54,.22,36,0xadaaa3,sidewalk);
     for(let k=-2;k<=2;k++){
         if(!(i===0&&j===1&&k>=-1) && !(i===0&&j===0) && !(i===0&&j===-1) && !(i===1&&j===0&&k===-2))
             building(x+k*10,z,9.95,25,2+Math.floor(random()*(j===-1?3:6)));
@@ -174,25 +214,56 @@ function sign(name,x,y,z,w){
     const map=new T.CanvasTexture(c);
     map.colorSpace=T.SRGBColorSpace;
     const panel=new T.Mesh(new T.PlaneGeometry(w,w/8),new T.MeshBasicMaterial({map}));
-    panel.position.set(x,y,z);
+    panel.position.set(x,y+grade(x,z),z);
     scene.add(panel);
 }
 
-function shop(x,z,w,d,h,name,brick){
-    box(x,0,z,w,h,d,brick);
+// A shallow display bay lets the frames move against the exhibits as the
+// viewer walks by. Keep the fixtures independent of interactive destinations.
+function exhibit(x,z,index){
+    const wall=z-2.2;
+    box(x,.8,wall,3.55,6.45,.12,0xeab57a,glow);
+    for(const side of [-1,1]){
+        box(x+side*1.65,.8,z-1.1,.3,6.45,2.2,0x966750);
+        box(x+side*1.5,.9,z,.12,6.2,.22,iron);
+    }
+    const palette=[0xbb3925,0x32585d,0xc79942,0x5e3342];
+    box(x,2,wall+.11,2.2,2.9,.12,iron);
+    box(x,2.1,wall+.18,2,2.7,.04,0xffddb5,glow);
+    box(x-.28,2.36,wall+.24,1.04,2.2,.04,palette[index%4]);
+    box(x+.33,2.68,wall+.3,.95,1.4,.04,palette[(index+1)%4]);
+    box(x,5.7,z-1.15,.04,1.6,.04,iron);
+    box(x,5.52,z-1.15,.7,.25,.7,iron,solid,cylinder);
+    box(x,5.43,z-1.15,.57,.1,.57,0xffdc91,glow,cylinder);
+    box(x,.7,z-1,3.4,.3,2.4,0x715048);
+    box(x,7,z-1,3.4,.3,2.4,iron);
+    box(x,1,z,3,6,.05,0xffffff,glass);
+    for(const dx of [-.5,.5]) box(x+dx,1,z+.07,.065,6,.1,iron);
+    for(const y of [2.4,5.2,6.2]) box(x,y,z+.08,3,.065,.1,iron);
+}
+
+function shop(x,z,w,d,h,name,brick,gallery=false){
+    const inset=gallery?2.4:0;
+    box(x,0,z-inset/2,w,h,d-inset,brick,masonryWall);
     const front=z+d/2;
     for(let i=0;i<w/4;i++){
         const a=x-w/2+2+i*4;
-        box(a,.85,front,3,h-2.7,.16,iron);
-        const rows=h>6?4:2;
-        const pane=(h-2.95)/rows;
-        for(let l=0;l<rows;l++) for(let m=-1;m<=1;m++){
-            box(a+m*.94,1+l*pane,front+.09,.85,pane-.09,.05,
-                pick([0xd38951,0xffcb82,0xedab6c,0x966040,0xffdf99]),glow);
+        if(gallery){
+            box(a,0,front-1.2,4,1,2.4,brick,masonryWall);
+            box(a,7,front-1.2,4,h-7,2.4,brick,masonryWall);
+            if(a!==x) exhibit(a,front,i);
+            else box(x,0,front-1.2,4,h,2.4,brick,masonryWall);
+        }else{
+            box(a,.85,front,3,h-2.7,.16,iron);
+            const pane=(h-2.95)/2;
+            for(let l=0;l<2;l++) for(let m=-1;m<=1;m++){
+                const tint=pick([0xd38951,0xffcb82,0xedab6c,0x966040,0xffdf99]);
+                box(a+m*.94,1+l*pane,front+.09,.85,pane-.09,.05,tint,glow);
+            }
         }
         box(a,.73,front+.15,3.3,.22,.52,0xb5967e);
         box(a,h-1.9,front+.15,3.3,.22,.52,0xb5967e);
-        box(a-1.8,0,front,.6,h,.6,brick);
+        box(a-1.8,0,front,.6,h,.6,brick,masonryWall);
     }
     box(x,0,front+.3,5,4,.65,iron);
     for(const side of [-1,1]){
@@ -201,12 +272,12 @@ function shop(x,z,w,d,h,name,brick){
         box(x+side*.25,1.1,front+.83,.06,.58,.08,0xffd184,glow);
     }
     for(const side of [-1,1]) for(let i=-2;i<=2;i++)
-        box(x+side*w/2,0,z+5*i,.45,h,.55,brick);
+        box(x+side*w/2,0,z+5*i,.45,h,.55,brick,masonryWall);
     box(x,3.8,front+1,7,.2,2,iron);
     sign(name,x,h-.75,front+1.15,Math.min(w-1,15));
     box(x,h,z,w+.5,.4,d+.5,iron);
 }
-shop(0,0,36,24,9,'T H E   F O U N D R Y',0xab5132);
+shop(0,0,36,24,9,'T H E   F O U N D R Y',0xab5132,true);
 for(let i=-2;i<=2;i++){
     box(i*7,9.4,0,6.8,1,23,iron);
     for(let j=-5;j<=5;j++){
@@ -300,7 +371,7 @@ function stroll(dt){
         if(clearAt(x,w.z)) w.x=x;
         if(clearAt(w.x,z)) w.z=z;
     }
-    camera.position.set(w.x,1.85,w.z);
+    camera.position.set(w.x,1.85+grade(w.x,w.z),w.z);
     camera.rotation.set(w.pitch,w.yaw,0,'YXZ');
 }
 const buttons=views.map((v,i)=>{
@@ -366,8 +437,8 @@ renderer.setAnimationLoop(ms=>{
     else {
         current=current.map((v,i)=>T.MathUtils.lerp(v,target[i],reduce.matches?1:.14));
         const [x,z,r,a,b]=current;
-        camera.position.set(x+r*Math.cos(a)*Math.sin(b),6+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
-        camera.lookAt(x,r<55?3+(r-26)*.1:6,z);
+        camera.position.set(x+r*Math.cos(a)*Math.sin(b),grade(x,z)+6+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
+        camera.lookAt(x,grade(x,z)+(r<55?3+(r-26)*.1:6),z);
     }
     sky.position.copy(camera.position);
     renderer.render(scene,camera);
