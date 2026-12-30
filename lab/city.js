@@ -71,8 +71,13 @@ const glow=new T.MeshBasicMaterial();
 const cube=new T.BoxGeometry();
 const cylinder=new T.CylinderGeometry(.5,.5,1,12);
 const batches=new Map();
+const obstacles=[];
 const dummy=new T.Object3D();
 function box(x,y,z,w,h,d,color,material=solid,geometry=cube,rotation=0){
+    // Footprints intersecting a pedestrian, excluding pavement and road markings.
+    if(y<2 && y+h>.35 && z>-90 && z<230){
+        obstacles.push([x-w/2-.55,x+w/2+.55,z-d/2-.55,z+d/2+.55]);
+    }
     const id=geometry.uuid+material.uuid;
     if(!batches.has(id)) batches.set(id,{geometry,material,items:[]});
     dummy.position.set(x,y+h/2,z);
@@ -262,10 +267,48 @@ const views=[
 ];
 let target=views[0].slice(1,6),current=[...target];
 const panel=document.querySelector('aside');
+const walkButton=document.querySelector('#walk');
+const hint=document.querySelector('footer p');
+const orbitHint=hint.textContent;
+const held=new Set();
+let walker=null, selected=0;
+function setWalk(active){
+    held.clear();
+    panel.hidden=active || selected===0;
+    walkButton.setAttribute('aria-pressed',String(active));
+    hint.textContent=active?'↑ ↓ Move　·　← → Turn　·　Shift Faster　·　Drag to look　·　Esc Exit':orbitHint;
+    camera.fov=active?70:42;
+    camera.updateProjectionMatrix();
+    // Start in the open lane outside the selected frontage.
+    const [x,z]=[[0,24],[0,24],[48,24],[-12,-25]][selected];
+    walker=active?{x,z,yaw:0,pitch:.08}:null;
+}
+walkButton.onclick=()=>setWalk(!walker);
+function clearAt(x,z){
+    return Math.abs(x)<423 && z>-87 && z<216 &&
+        !obstacles.some(([left,right,back,front])=>x>left && x<right && z>back && z<front);
+}
+function stroll(dt){
+    const w=walker;
+    w.yaw+=(held.has('ArrowLeft')-held.has('ArrowRight'))*dt*1.65;
+    const distance=(held.has('ArrowUp')-held.has('ArrowDown'))*dt*(held.has('Shift')?10:2.6);
+    // Small steps and independent axes allow sliding along walls.
+    const steps=Math.ceil(Math.abs(distance)/.25);
+    for(let i=0;i<steps;i++){
+        const x=w.x-Math.sin(w.yaw)*distance/steps;
+        const z=w.z-Math.cos(w.yaw)*distance/steps;
+        if(clearAt(x,w.z)) w.x=x;
+        if(clearAt(w.x,z)) w.z=z;
+    }
+    camera.position.set(w.x,1.85,w.z);
+    camera.rotation.set(w.pitch,w.yaw,0,'YXZ');
+}
 const buttons=views.map((v,i)=>{
     const button=document.createElement('button');
     button.textContent=v[0];
     button.onclick=()=>{
+        selected=i;
+        setWalk(false);
         target=v.slice(1,6);
         panel.hidden=!i;
         if(i) [...panel.children].forEach((el,j)=>el.textContent=v[6+j]);
@@ -288,21 +331,44 @@ window.onresize=resize;
 canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
 canvas.onpointermove=e=>{
     if(!canvas.hasPointerCapture(e.pointerId))return;
+    if(walker){
+        walker.yaw-=e.movementX*.004;
+        walker.pitch=T.MathUtils.clamp(walker.pitch-e.movementY*.004,-1.3,1.3);
+        return;
+    }
     target[4]-=e.movementX*.006;
     target[3]=T.MathUtils.clamp(target[3]+e.movementY*.005,.18,1.43);
 };
-canvas.onwheel=e=>target[2]=T.MathUtils.clamp(target[2]*Math.exp(e.deltaY*.001),26,245);
+canvas.onwheel=e=>{if(!walker)target[2]=T.MathUtils.clamp(target[2]*Math.exp(e.deltaY*.001),26,245);};
 window.onkeydown=e=>{
+    if(e.altKey || e.ctrlKey || e.metaKey)return;
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)){
+        e.preventDefault();
+        if(!walker && !e.repeat)setWalk(true);
+        if(walker)held.add(e.key);
+        if(e.shiftKey)held.add('Shift');
+        return;
+    }
+    if(e.key==='Shift')held.add('Shift');
+    if(e.repeat)return;
     if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');
-    if(e.key==='Escape')buttons[0].click();
+    if(e.key==='Escape')walker?setWalk(false):buttons[0].click();
 };
+window.onkeyup=e=>held.delete(e.key);
+window.onblur=()=>held.clear();
+let lastFrame=0;
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 renderer.setAnimationLoop(ms=>{
     time.value=reduce.matches?0:ms*.001;
-    current=current.map((v,i)=>T.MathUtils.lerp(v,target[i],reduce.matches?1:.14));
-    const [x,z,r,a,b]=current;
-    camera.position.set(x+r*Math.cos(a)*Math.sin(b),6+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
-    camera.lookAt(x,r<55?3+(r-26)*.1:6,z);
+    const dt=Math.min(.1,(ms-lastFrame)/1000);
+    lastFrame=ms;
+    if(walker) stroll(dt);
+    else {
+        current=current.map((v,i)=>T.MathUtils.lerp(v,target[i],reduce.matches?1:.14));
+        const [x,z,r,a,b]=current;
+        camera.position.set(x+r*Math.cos(a)*Math.sin(b),6+r*Math.sin(a),z+r*Math.cos(a)*Math.cos(b));
+        camera.lookAt(x,r<55?3+(r-26)*.1:6,z);
+    }
     sky.position.copy(camera.position);
     renderer.render(scene,camera);
     document.querySelector('#status').hidden=true;
