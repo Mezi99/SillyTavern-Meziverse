@@ -1,11 +1,13 @@
 import * as T from '../vendor/three.module.js';
 
+import {traffic} from './vehicles.js';
+import {streetscape} from './streetscape.js';
 import {study} from './benchmark.js';
 import {buildStreet} from './midtown.js';
 import {foundryKit,exhibition} from './foundry.js';
 import {displays,sideBays,pane} from './frontages.js';
-import {canopy,galleryGlass} from './finishes.js';
-import {contact,pool,illuminate,weather,traffic,wet} from './atmosphere.js';
+import {galleryGlass} from './finishes.js';
+import {contact,pool,illuminate,weather,wet} from './atmosphere.js';
 import {streetZ,localZ,bend,ground,shore,onLand,parcels,piers} from './district.js';
 import {grade,rows,columns} from './grade.js';
 import {masonryWall,sidewalk,asphalt,steel} from './materials.js';
@@ -101,7 +103,7 @@ function box(x,y,z,w,h,d,color,material=solid,geometry=cube,rotation=0,yaw=0){
     if(!batches.has(id)) batches.set(id,{geometry,material,items:[]});
     dummy.position.set(x,y+h/2+ground(x,z),z);
     dummy.rotation.set(0,yaw,rotation);
-    if(y===.01 || (w===4.5 && d===2) || (w===2.7 && d===1.9)){
+    if(y===.01){
         const v=localZ(x,z);
         dummy.rotation.y=d===3?Math.atan((bend(v+.1)-bend(v-.1))*5)
             :-Math.atan((streetZ(x+.1,v)-streetZ(x-.1,v))*5);
@@ -219,7 +221,7 @@ const street=new T.PlaneGeometry(1,1,xs.length-1,zs.length-1);
 for(const [j,z] of zs.entries())for(const [i,u] of xs.entries()){
     const n=j*xs.length+i,x=u+bend(z);
     street.attributes.position.setXYZ(n,x,grade(u,z)-.025,streetZ(x,z));
-    street.attributes.uv.setXY(n,x/7,z/7);
+    street.attributes.uv.setXY(n,u/7,z/7);
 }
 street.computeVertexNormals();
 const road=new T.Mesh(street,asphalt);
@@ -231,6 +233,7 @@ const deckMaterial=new T.MeshStandardMaterial({
     map:sidewalk.map,normalMap:sidewalk.normalMap,roughnessMap:sidewalk.roughnessMap,
     side:T.DoubleSide,
 });
+const pavement=deckMaterial.clone();
 function deck(points,depth){
     const positions=[],indices=[],uv=[];
     for(const [i,[x,y,z,X,Z]] of points.entries()){
@@ -253,25 +256,12 @@ function deck(points,depth){
     scene.add(mesh);
 }
 deck(xs.map(x=>[x,.16,-88,x,shore(x)]),2);
-const foliage=canopy(time);
-const leaf=new T.PlaneGeometry();
-leaf.rotateX(-.48);
-function tree(x,z){
-    box(x,0,z,.28,4.7,.28,0x493729,solid,cylinder);
-    // Keep tree variation local to the tree so changing foliage leaves the street intact.
-    let state=Math.round(x*391+z*117);
-    const jitter=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
-    for(let i=0;i<5;i++){
-        const dx=random()*3-1.5,base=3+random()*2,dz=random()*2-1;
-        const tint=pick([0xab5325,0xb58142,0x706032,0x73432a]);
-        box(x+dx*.5,2,z,.13,2.8,.13,0x493729,solid,cylinder,-dx*.38);
-        for(let k=0;k<6;k++){
-            const size=1.6+jitter()*1.8;
-            const shade=new T.Color(tint).multiplyScalar(.95+jitter()*1.2);
-            box(x+dx+jitter()*2-1,base+jitter()*1.9,z+dz+jitter()*2-1,
-                size,size*1.1,size,shade,foliage,leaf,jitter()-.5,jitter()*Math.PI);
-        }
-    }
+const parked=[];
+const {tree,furniture}=streetscape({box,time,solid,cylinder,glow});
+function plant(x,z){
+    // Preserve the original district seed sequence when swapping tree models.
+    for(let i=0;i<20;i++)random();
+    tree(x,z);
 }
 function streetBox(x,y,v,...args){box(x,y,streetZ(x,v),...args);}
 for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
@@ -279,12 +269,12 @@ for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
     const pad=new T.BoxGeometry(54,.32,36,18,1,12);
     const pos=pad.attributes.position;
     for(let n=0;n<pos.count;n++){
-        const v=z+pos.getZ(n),u=x+pos.getX(n)+bend(v);
+        const dx=pos.getX(n),v=z+pos.getZ(n),u=x+dx+bend(v);
         pos.setXYZ(n,u,grade(x,z)+.06+pos.getY(n),streetZ(u,v));
-        pad.attributes.uv.setXY(n,u/5,streetZ(u,v)/5);
+        pad.attributes.uv.setXY(n,dx/5,(v-z)/5);
     }
     pad.computeVertexNormals();
-    const curb=new T.Mesh(pad,deckMaterial);
+    const curb=new T.Mesh(pad,pavement);
     curb.receiveShadow=true;
     scene.add(curb);
     const reserved=study && j===0 && Math.abs(i)<=1;
@@ -302,18 +292,19 @@ for(let i=-6;i<=6;i++) for(let j=-1;j<=4;j++){
         if(!(reserved && k===0) && k%2===0 && !(j===0 && i===1 && k===-2))
             {
             const tx=front+k*10+(j===0 && k===0 && i===0 ? -8 : 0);
-            tree(tx,streetZ(tx,z+16));
+            plant(tx,streetZ(tx,z+16));
         }
         if(random()<.48 && !(reserved && Math.abs(k)<=1)){
             const car=pick([iron,0xb9b3a5,0xc17b18,0x843738]);
-            streetBox(front+k*10,0,z+19.6,4.5,1,2,car);
-            streetBox(front+k*10,1,z+19.6,2.7,.65,1.9,0x394251);
+            const u=front+k*10,v=z+19.76,t=streetZ(u,v);
+            parked.push({x:u,v,color:car});
+            contact(u,t,4.35,1.88);
+            obstacles.push([u-2.6,u+2.6,t-1.42,t+1.42]);
         }
         for(const side of [-1,1]) streetBox(x+bend(z+25+k*1.6)+side*28,.01,z+25+k*1.6,2,.02,.7,0xc1bdaf);
     }
     pool(front+24,streetZ(front+24,z+16),10,10,.88);
-    streetBox(front+24,0,z+16,.16,6,.16,iron);
-    streetBox(front+24,6,z+16,.6,.7,.6,0xffda83,glow);
+    furniture(x,z,i+j);
 }
 if(study){
     // Close the inland street with a deeper skyline beyond the walkable blocks.
@@ -339,7 +330,7 @@ if(study){
 }
 if(!study)for(let x=-410;x<420;x+=9){
     const edge=shore(x);
-    tree(x,-84);
+    plant(x,-84);
     if(!piers.some(p=>Math.abs(p.x-x)<p.width/2)) box(x,.16,edge+.6,.3,.85,.3,iron,solid,cylinder);
     if(edge<-96 && !piers.some(p=>Math.abs(p.x-x)<p.width/2+2)){
         box(x,.16,edge+3,3,.46,.64,0x805740);
@@ -436,13 +427,14 @@ if(!study){
     tower(13,9,-7);
     shop(48,0,8,24,5,'LOS PRIMOS',0x46635d);
     shop(-12,-54,16,16,6,'PIER PRESS',0x757887);
-    for(let i=0;i<8;i++) tree(i*5-17,-69);
+    for(let i=0;i<8;i++) plant(i*5-17,-69);
  }
 finish();
-illuminate(asphalt,night);
+illuminate(asphalt,night,'road');
+illuminate(pavement,night,'pavement');
 illuminate(deckMaterial,night);
 const rain=weather(scene,time);
-const drive=traffic(scene);
+const drive=traffic(scene,parked);
 
 // Moving broken reflections on the channel.
 const water=new T.Mesh(new T.PlaneGeometry(2300,290),new T.ShaderMaterial({
@@ -506,7 +498,7 @@ rainButton.onclick=()=>{
     wet.value=1-wet.value;
     rainButton.setAttribute('aria-pressed',String(!!wet.value));
     asphalt.roughness=wet.value?.33:1;
-    deckMaterial.roughness=wet.value?.48:1;
+    pavement.roughness=deckMaterial.roughness=wet.value?.48:1;
     light(hour);
 };
 light(study?({night:2,day:0}[study.atmosphere.time]??1):1);

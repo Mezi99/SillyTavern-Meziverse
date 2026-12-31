@@ -1,5 +1,4 @@
 import * as T from '../vendor/three.module.js';
-import {ground,streetZ} from './district.js';
 
 // Bake light footprints once for the district instead of adding hundreds
 // of light sources to the forward renderer.
@@ -43,8 +42,40 @@ export function contact(x,z,w,d){
 export const wet={value:0};
 const lights=new T.CanvasTexture(c);
 lights.flipY=false;
-export function illuminate(material,night){
+export function illuminate(material,night,surface='quay'){
+    material.customProgramCacheKey=()=>surface;
     material.onBeforeCompile=shader=>{
+        if(surface==='pavement')shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+            #include <map_fragment>
+            vec2 metres=vMapUv*5.;
+            vec2 edge=vec2(27.,18.)-abs(metres);
+            float border=min(edge.x,edge.y);
+            vec2 cell=metres/1.5;
+            vec2 seam=abs(fract(cell+.5)-.5)*1.5;
+            float aa=max(.002,length(fwidth(metres))*.45);
+            float line=min(min(seam.x,seam.y),abs(border-.32));
+            float joint=1.-smoothstep(.016-aa,.016+aa,line);
+            float variation=fract(sin(dot(floor(cell),vec2(43.1,17.4)))*3584.);
+            diffuseColor.rgb*=vec3(1.7,1.56,1.39)*(.9+.22*variation);
+            diffuseColor.rgb*=1.+.42*(1.-smoothstep(.30,.34,border));
+            diffuseColor.rgb*=1.-.72*joint*(1.-smoothstep(.04,.17,aa));
+        `);
+        if(surface==='road')shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+            #include <map_fragment>
+            vec2 p=vMapUv*7.;
+            // Block-local distance keeps gutter strips out of the junctions.
+            vec2 block=abs(mod(p+vec2(34.,25.),vec2(68.,50.))-vec2(34.,25.));
+            float edge=max(block.x-27.,block.y-18.);
+            float gutter=1.-smoothstep(.46,.53,edge);
+            float wear=texture2D(map,vMapUv*.29).g;
+            float track=abs(abs(edge-5.15)-.86);
+            diffuseColor.rgb*=vec3(.51,.57,.65)*(.76+wear*1.6);
+            diffuseColor.rgb*=1.-.18*(1.-smoothstep(.05,.46,track));
+            diffuseColor.rgb*=1.+gutter*(.65-wet);
+        `).replace('#include <roughnessmap_fragment>',`
+            #include <roughnessmap_fragment>
+            roughnessFactor=mix(roughnessFactor,.09,wet*max(gutter,smoothstep(.16,.29,wear)));
+        `);
         Object.assign(shader.uniforms,{lit:{value:lights},occlusion:{value:occlusion},night,wet});
         shader.vertexShader='varying vec3 streetPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
             #include <begin_vertex>
@@ -88,38 +119,4 @@ export function weather(scene,time){
     rain.frustumCulled=false;
     scene.add(rain);
     return rain;
-}
-
-// Ambient vehicles run on parallel lanes, with no narrative or collision state.
-export function traffic(scene){
-    const cars=[];
-    const cube=new T.BoxGeometry();
-    for(let i=0;i<12;i++){
-        const car=new T.Group();
-        function part(x,y,z,w,h,d,color,lit=false){
-            const material=lit?new T.MeshBasicMaterial({color}):new T.MeshStandardMaterial({color});
-            const mesh=new T.Mesh(cube,material);
-            mesh.position.set(x,y,z);
-            mesh.scale.set(w,h,d);
-            car.add(mesh);
-        }
-        part(0,.64,0,4.2,.82,1.8,[0xc78922,0x354151,0x963831,0xd3cabb][i%4]);
-        part(-.1,1.22,0,2.6,.64,1.62,0x293443);
-        for(const s of [-1,1]){
-            part(2.11,.75,s*.6,.07,.2,.4,0xffefb5,true);
-            part(-2.11,.75,s*.6,.07,.18,.38,0xff3211,true);
-            for(const end of [-1,1])part(end*1.35,.35,s*.83,.68,.68,.22,0x171820);
-        }
-        scene.add(car);
-        cars.push(car);
-    }
-    return seconds=>cars.forEach((car,i)=>{
-        const dir=i%2?1:-1;
-        const x=dir*((seconds*(dir>0?7:9)+i*141+460)%920-460);
-        const v=25+50*(i%3-1)+dir*1.85;
-        const z=streetZ(x,v);
-        const next=streetZ(x+dir,v);
-        car.position.set(x,ground(x,z),z);
-        car.rotation.set(0,-Math.atan2(next-z,dir),Math.atan(ground(x+dir,next)-ground(x,z)),'YXZ');
-    });
 }
