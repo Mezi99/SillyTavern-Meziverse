@@ -15,6 +15,7 @@
 import {
     PIN_R,
     activeStamp,
+    activeSwipeText,
     buildAtlas,
     deriveLegs,
     extractObservations,
@@ -32,6 +33,7 @@ import { createThreadsOverlay } from './mapthreadsoverlay.js';
 import { createDiorama } from './mapdiorama.js';
 import { createWorld3d } from './mapworld3d.js';
 import { classifyPlaces, resolveLots } from './maplots.js';
+import { reconcileWorld } from './worldidentity.js';
 import { buildMapPlaces } from './mapplaces.js';
 import { fitLabel, placeLotName } from './mapplan.js';
 import { faHtml } from './icons.js';
@@ -48,7 +50,7 @@ import {
     normAngle,
     pointerAngle,
 } from './maphud.js';
-import { bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
+import { worldStore, saveWorldRecord, bgStore, chatMessages, currentChatId, lotOverrides, mapVerdicts, on, personaName, saveTerrainRecord, terrainStore } from './st.js';
 import { MAP_GROUNDS, addMapDioHint, mapDioHintsSeen, mapGroundChoice, mapMiniOn, mapMode, mapOn, saveSettings, settings } from './settings.js';
 import { WEATHER_PRESETS, weatherAutoTag, weatherChip, weatherGroups, weatherLabel } from './terrainweather.js';
 import { TERRAIN_QUALITY, createTerrain, deriveTerrainRecord, inkTint, mapInk, skyFor, validateTerrainRecord } from './terrain.js';
@@ -726,7 +728,7 @@ const sigParts = new WeakMap();
 function sigPart(message) {
     const swipes = Array.isArray(message.swipes) ? message.swipes.length : 0;
     const swipeId = Number(message.swipe_id ?? 0);
-    const text = typeof message.mes === 'string' ? message.mes : '';
+    const text = activeSwipeText(message);
     const keep = message && typeof message === 'object';
     const cached = keep ? sigParts.get(message) : null;
     if (cached && cached.text === text && cached.swipeId === swipeId && cached.swipes === swipes) return cached.part;
@@ -774,7 +776,11 @@ export function freshTagAtlas() {
  */
 export function mapAgentSnapshot() {
     ensure();
-    if (!atlas || !layout) return null;
+    if (!atlasFromTags || !atlas || !layout) return null;
+    return snapshotOfAtlas();
+}
+
+function snapshotOfAtlas() {
     const classes = lotClasses || classifyPlaces(atlas);
     const lots = labelLots || resolveLots(atlas, classes, lotOverrides());
     const last = atlas.observations[atlas.observations.length - 1] || null;
@@ -807,6 +813,9 @@ function landingsFrom(derived) {
     return ids;
 }
 
+// Reconcile independently of request pacing. Swipes, edits and deletions
+// rebuild the atlas without necessarily producing a generation callback.
+let projectedRecord = null;
 function ensure() {
     const tEnsure = perfNow();
     const chatId = currentChatId();
@@ -906,6 +915,15 @@ function ensure() {
     } else {
         deckLayout = null;
     }
+    const record = worldStore();
+    if (chatId && record && uiIsOpen() && mapOn() && mapMode() === 'world3d') {
+        if (rebuilt || builtLayout || projectedRecord !== record) {
+            const snapshot = atlasFromTags && atlas && layout ? snapshotOfAtlas() : buildMapPlaces(null, null);
+            const next = reconcileWorld(record, snapshot);
+            if (next !== record) saveWorldRecord(next);
+            projectedRecord = next;
+        }
+    } else projectedRecord = null;
     syncThreadsData();
     if (PERF_DEBUG) perfLog('ensure.total', perfNow() - tEnsure, `(rebuilt=${rebuilt} layout=${builtLayout} deck=${builtDeck})`);
 }
@@ -917,6 +935,7 @@ function findByKey(key) {
 function anchorOf(key) {
     const node = findByKey(key);
     const lay = activeLayout();
+    if (node && use3dStage()) return world3d.travelAnchor(node.id) || lay?.anchor(node.id);
     return node && lay ? lay.anchor(node.id) : null;
 }
 
@@ -3900,7 +3919,8 @@ function wireWin() {
                 glideTo(fitTarget());
             }
         } else if (button.hasAttribute('data-mz-map-now')) {
-            const item = (insideKey ? activeLayout().anchor(derived?.nowId || '') : nowAnchor()) || null;
+            const item = (use3dStage() && world3d.travelAnchor(derived?.nowId))
+                || (insideKey ? activeLayout().anchor(derived?.nowId || '') : nowAnchor()) || null;
             if (item) {
                 if (stage.active()) {
                     stage.panToNow(item);

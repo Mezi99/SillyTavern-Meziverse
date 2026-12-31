@@ -11,12 +11,15 @@ globalThis.SillyTavern = { getContext: () => ctx };
 const agent = await import('../src/mapagent.js');
 const scene = (name, room = '', tag = 'Indoor') => '<scene date="Monday" time="21:19" weather="Rain" weatherTag="Rain" location="USA | City | ' + name + (room ? ' | ' + room : '') + '" lot="' + name + '" locationTag="' + tag + '" present="Jin" />';
 
-const { mapAgentSnapshot } = await import('../src/map.js');
+const { mapAgentSnapshot, initMap } = await import('../src/map.js');
 const { mergeAgentAnswer } = await import('../src/worldspec.js');
 const events = {};
 ctx.eventTypes = new Proxy({}, { get: (_, key) => key });
 ctx.eventSource = { on: (name, handler) => { events[name] = handler; } };
 globalThis.window = new EventTarget();
+globalThis.document = new EventTarget();
+initMap({ isOpen: () => true });
+delete globalThis.document;
 agent.initMapAgent();
 const push = mes => ctx.chat.push({ mes });
 const generate = ctx.generateRaw;
@@ -213,4 +216,78 @@ test('draft and direct travel use the native composer and recheck the selected d
     assert.match(act(), /changed/);
     assert.equal(sent.length, 1);
     assert.equal(agent.worldRecordView(), null);
+});
+
+test('arrival survives a rejected agent call, swiping, editing and deleting with updates disabled', async () => {
+    reset();
+    push(scene('Park'));
+    const park = mapAgentSnapshot().places[0];
+    ctx.chatMetadata.meziverse = { world: { expandedKeys: [park.key], context: {
+        c1: { at: park.id, location: 'USA | City | Books', lot: 'Books', locationTag: 'Indoor',
+            description: 'A bookshop.', name: 'Books', floors: 5 },
+    } } };
+    mapAgentSnapshot();
+    const arrived = scene('Books', 'Aisle');
+    const interrupted = scene('Park');
+    ctx.chat.push({ mes: interrupted, swipes: [arrived, interrupted], swipe_id: 0 });
+    ctx.generateRaw = async req => { calls.push(req); return 'not JSON'; };
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].prompt.includes('Write only context entries'));
+    assert.match(calls[0].prompt.split('<latestTurn>')[1], /Books \| Aisle/);
+    const record = agent.worldRecordView();
+    const bookId = mapAgentSnapshot().now.placeId;
+    assert.equal(record.identity.promoted[bookId], 'c1');
+    assert.equal(record.context.c1, undefined);
+    assert.equal(record.places[bookId].floors, 5);
+    assert.deepEqual(record.expandedKeys, [park.key]);
+
+    prefs.mapAgentAuto = false;
+    ctx.chat[1].swipe_id = 1;
+    await agent.mapAgentArrived();
+    assert.equal(agent.worldRecordView().context.c1.name, 'Books');
+    ctx.chat[1].swipe_id = 0;
+    mapAgentSnapshot();
+    assert.equal(agent.worldRecordView().context.c1, undefined);
+    ctx.chat[1].swipes[0] = scene('Library');
+    mapAgentSnapshot();
+    assert.equal(agent.worldRecordView().context.c1.name, 'Books');
+    ctx.chat[1].swipes[0] = arrived;
+    mapAgentSnapshot();
+    ctx.chat.pop();
+    mapAgentSnapshot();
+    assert.equal(agent.worldRecordView().context.c1.name, 'Books');
+    assert.equal(calls.length, 1);
+});
+
+test('passing a suggested location promotes it without an API call until the first actual stop', async () => {
+    reset();
+    push(scene('Park'));
+    const park = mapAgentSnapshot().places[0];
+    ctx.chatMetadata.meziverse = { world: { context: {
+        c1: { at: park.id, location: 'USA | City | Books', lot: 'Books', locationTag: 'Indoor',
+            description: 'A bookshop.', name: 'Books', floors: 5 },
+    } } };
+    push(scene('Books') + scene('Park'));
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 0);
+    assert.equal(agent.worldRecordView().context.c1, undefined);
+    push(scene('Books', 'Aisle'));
+    const books = mapAgentSnapshot().places.find(p => p.name === 'Books');
+    ctx.generateRaw = async req => {
+        calls.push(req);
+        return JSON.stringify({ context: { c2: { at: books.id, name: 'Cafe', lot: 'Cafe', locationTag: 'Indoor',
+            location: 'USA | City | Cafe', description: 'A small cafe.' } } });
+    };
+    await agent.mapAgentArrived();
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 1);
+    assert.equal(agent.worldRecordView().context.c2.at, books.id);
+    ctx.chat.pop();
+    mapAgentSnapshot();
+    assert.deepEqual(agent.worldRecordView().context, {});
+    push(scene('Books'));
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 1);
+    assert.equal(agent.worldRecordView().context.c2.at, books.id);
 });

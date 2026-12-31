@@ -658,10 +658,12 @@ export function buildMapAgentPrompt({ mode, story, last, snapshot, world, anchor
     if (!rebuild && !anchor) return '';
     const anchors = rebuild ? unexpandedStops(snapshot, world) : [anchor];
     const ids = anchors.map(p => p.id).join(', ');
+    const requested = world?.identity?.promoted?.[anchor?.id]
+        ? 'context entries' : `places.${anchor?.id} and context entries`;
     const task = rebuild
         ? `REBUILD world and style every numbered map place. Generate neighbours only for these narrated stops: ${ids || 'none'}.`
-        : `TURN update for ${anchor.id} (${anchor.name}) only. Write only places.${anchor.id} and context entries with at="${anchor.id}". ${world ? 'Omit world.' : 'Include the initial world design.'}`;
-    parts.push(`<task>${task} For each requested stop add 4 to 6 new destinations, starting at ${nextContextId(current.context)}. Inner locations are reference only.</task>`);
+        : `TURN update for ${anchor.id} (${anchor.name}) only. Write only ${requested} with at="${anchor.id}". ${world ? 'Omit world.' : 'Include the initial world design.'}`;
+    parts.push(`<task>${task} For each requested stop add 4 to 6 new destinations, starting at ${nextContextId({ ...world?.identity?.dormant, ...current.context })}. Inner locations are reference only.</task>`);
 
     const nowLines = [];
     const meta = [

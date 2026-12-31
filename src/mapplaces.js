@@ -88,7 +88,7 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
     const nodes = atlas?.nodes || {};
     const empty = {
         places: [], transports: [], placeOf: {}, knownIds: [], knownOnly: [], now: null,
-        destinations: [], destinationOf: {}, firstStops: new Map(), lotIds: [], nowId: '',
+        destinations: [], destinationOf: {}, firstStops: new Map(), narratedKeys: new Set(), lotIds: [], nowId: '',
     };
     if (!Object.keys(nodes).length) return empty;
 
@@ -321,19 +321,21 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
     // Rebuild from the current branch's narrated endings. Intermediate
     // observations never consume the first stop, even on a multi-scene turn.
     const firstStops = new Map();
+    const narratedKeys = new Set();
     for (const o of atlas.observations || []) {
-        if (!o.last || o.transit || o.moving) continue;
+        if (o.transit || o.moving) continue;
         const reply = messages?.[o.at.msgIndex];
         // ST also sets is_system when hiding old character replies. Their
         // tags are still atlas history, though splitStory omits their prose.
         if (messages && (!reply || reply.is_user)) continue;
         if (reply?.is_system && !reply.gen_finished && !Array.isArray(reply.swipes)) continue;
         const key = nodes[placeOf[o.nodeId]]?.key;
-        if (key && !firstStops.has(key)) firstStops.set(key, o.at.msgIndex);
+        if (key) narratedKeys.add(key);
+        if (o.last && key && !firstStops.has(key)) firstStops.set(key, o.at.msgIndex);
     }
 
     return {
-        places, destinations, destinationOf, firstStops,
+        places, destinations, destinationOf, firstStops, narratedKeys,
         transports,
         placeOf,
         knownIds: places.map(place => place.id),

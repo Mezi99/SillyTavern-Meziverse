@@ -431,19 +431,20 @@ export function mergeAgentAnswer(base, delta, snapshot, anchor = null) {
     const styles = anchor ? stops : sites;
     const places = {};
     for (const p of styles) {
+        if (anchor && base?.identity?.promoted?.[p.id]) continue;
         const patch = delta.places?.[p.id];
         if (patch && typeof patch === 'object' && !Array.isArray(patch)) places[p.id] = patch;
     }
     const current = resolveWorldSpec(base);
     const context = {};
     const counts = new Map();
-    const seen = new Set(Object.values(current.context).map(c => {
+    const seen = new Set(Object.values({ ...base?.identity?.dormant, ...current.context }).map(c => {
         const near = sites.find(p => p.id === c.at);
         return (c.location || [...(near?.chain.slice(0, -1) || []), c.name].join(' | ')).toLowerCase();
     }));
     const expanded = new Set(Array.isArray(base?.expandedKeys) ? base.expandedKeys : []);
     for (const [id, item] of Object.entries(contextList(delta.context))) {
-        if (!/^c\d{1,15}$/.test(id) || current.context[id] || !allowed.has(item?.at)) continue;
+        if (!/^c\d{1,15}$/.test(id) || current.context[id] || base?.identity?.dormant?.[id] || !allowed.has(item?.at)) continue;
         const count = counts.get(item.at) || 0;
         if (Object.keys(current.context).length + Object.keys(context).length >= 140 || Object.keys(context).length >= 64) break;
         if (count >= 6 || !item.description?.trim?.() || !item.name?.trim?.()) continue;
@@ -463,5 +464,5 @@ export function mergeAgentAnswer(base, delta, snapshot, anchor = null) {
     for (const stop of stops) {
         if (Object.values(merged.context).some(c => c.at === stop.id && context[c.id])) expanded.add(stop.key);
     }
-    return { ...merged, expandedKeys: [...expanded] };
+    return { ...merged, expandedKeys: [...expanded], ...(base?.identity ? { identity: base.identity } : {}) };
 }

@@ -17,7 +17,9 @@
 
 import { CONNECTION_AGENTS, generateOn } from './connections.js';
 import { splitStory, STORY_BUDGET } from './history.js';
+import { reconcileWorld } from './worldidentity.js';
 import { travelOffer } from './maptravel.js';
+import { activeSwipeText } from './mapdata.js';
 import { mapAgentSnapshot } from './map.js';
 import { buildMapAgentPrompt, firstStopForReply } from './mapplaces.js';
 import { mapAgentSystemPrompt } from './prompts.js';
@@ -38,14 +40,18 @@ export { cleanContext, cleanPlace, cleanWorld, mergeWorldSpec, nextContextId, pa
 const LOG = '[Meziverse map agent]';
 const AGENT_ID = CONNECTION_AGENTS.some(agent => agent.id === 'mapAgent') ? 'mapAgent' : 'backgroundAgent';
 
-/* ---------- the prompt (pure; see mapplaces.js) ---------- */
+/* ---------- the prompt (pure; see prompts.js) ---------- */
 
 export const mapAgentUserPrompt = buildMapAgentPrompt;
 
 /** The visible story excerpt for a watcher call (hidden messages never pass splitStory). */
 async function readStory({ turns, budget }) {
     const messages = chatMessages();
-    const { history, last } = await splitStory(turns === 0 ? messages.slice(-1) : messages, { turns, budget });
+    const selected = (turns === 0 ? messages.slice(-1) : messages).map(message => {
+        const mes = activeSwipeText(message);
+        return mes === message?.mes ? message : { ...message, mes };
+    });
+    const { history, last } = await splitStory(selected, { turns, budget });
     const story = history.map(turn => `${turn.role === 'user' ? 'User' : 'Narrator'}: ${turn.text}`).join('\n\n');
     const latest = last ? `${last.role === 'user' ? 'User' : 'Narrator'}: ${last.text}` : '';
     return { story, last: latest };
@@ -63,7 +69,6 @@ let lastChatId = null;
 let lastRequest = null;
 let lastStatus = '';
 let lastError = '';
-let pendingTravel = null;
 
 /** Event broadcast so the map window/HUD and world3d update after a write. */
 function announce(type, extra = {}) {
@@ -85,7 +90,7 @@ export function mapAgentStatus() {
     return { status: lastStatus, error: lastError, busy };
 }
 
-/** A chat change forgets the pace and any pending travel. */
+/** A chat change forgets the pace and invalidates outstanding requests. */
 export function resetMapAgentPacing() {
     active?.controller?.abort();
     active = null;
@@ -94,22 +99,9 @@ export function resetMapAgentPacing() {
     sinceAgent = 0;
     lastTurnSig = '';
     lastChatId = null;
-    pendingTravel = null;
     lastStatus = '';
     lastError = '';
     lastRequest = null;
-}
-
-/** Records the destination the user chose in the travel card. */
-export function markTravelTarget(id) {
-    const ctx = worldStore()?.context?.[id];
-    pendingTravel = ctx ? { id, name: ctx.name || 'Place', description: ctx.description || '' } : null;
-    if (pendingTravel) announce('travel-pending', { id });
-}
-
-/** The context place waiting for the story's next scene (or null). */
-export function pendingTravelTarget() {
-    return pendingTravel;
 }
 
 /**
@@ -124,14 +116,14 @@ export function initMapAgent({ isOpen } = {}) {
     // and quiet/background generations do not represent narrator replies.
     on('GENERATION_STARTED', (type, options, dryRun) => {
         if (dryRun || type === 'quiet' || type === 'impersonate') return;
-        generation = { chatId: currentChatId(), before: chatMessages().at(-1)?.mes };
+        generation = { chatId: currentChatId(), before: activeSwipeText(chatMessages().at(-1)) };
     });
     on('GENERATION_STOPPED', () => { generation = null; });
     on('GENERATION_ENDED', length => {
         const started = generation;
         generation = null;
         const chat = chatMessages();
-        if (!started || started.chatId !== currentChatId() || started.before === chat.at(-1)?.mes) return;
+        if (!started || started.chatId !== currentChatId() || started.before === activeSwipeText(chat.at(-1))) return;
         if (Number.isInteger(length) && length !== chat.length) return;
         void mapAgentArrived();
     });
@@ -154,7 +146,10 @@ function autoEnabled() {
 }
 
 export async function mapAgentArrived() {
-    if (!autoEnabled()) return null;
+    if (!autoEnabled()) {
+        if (uiIsOpen() && mapOn() && mapMode() === 'world3d' && worldStore()) mapAgentSnapshot();
+        return null;
+    }
     try {
         return await askAgent('turn');
     } catch (error) {
@@ -185,7 +180,8 @@ async function askAgent(mode) {
         if (lastChatId !== null) resetMapAgentPacing();
         lastChatId = chatId;
     }
-    const world = worldStore();
+    const stored = worldStore();
+    const world = reconcileWorld(stored, snapshot);
     let anchor = null;
     if (mode === 'turn') {
         if (snapshot.signature === lastTurnSig) return null;
@@ -207,8 +203,8 @@ async function askAgent(mode) {
     const token = { controller };
     active = token;
     const fresh = () => active === token && chatId === currentChatId() && mapAgentOn()
-        && (mode === 'rebuild' || autoEnabled()) && worldStore() === world
-        && mapAgentSnapshot()?.signature === snapshot.signature;
+        && (mode === 'rebuild' || autoEnabled()) && mapAgentSnapshot()?.signature === snapshot.signature
+        && worldStore() === stored;
     const stallTimer = controller ? setTimeout(() => controller.abort(), 120000) : 0;
     try {
         const count = Math.trunc(settings().mapAgentHistory);
@@ -247,7 +243,7 @@ async function askAgent(mode) {
             announce('status', { error: true });
             return null;
         }
-        const merged = mergeAgentAnswer(world, delta, snapshot, anchor);
+        const merged = reconcileWorld(mergeAgentAnswer(world, delta, snapshot, anchor), snapshot);
         const saved = saveWorldRecord(merged);
         if (saved === 'failed') throw new Error('Could not save the world to this chat.');
         lastStatus = `World updated (${saved})${mode === 'rebuild' ? ' \u00b7 rebuilt' : ''}`;
@@ -277,7 +273,8 @@ async function askAgent(mode) {
 function submitTravel(offer, edit) {
     const changed = 'The map changed. Select the destination again.';
     if (!offer || offer.chatId !== currentChatId() || mapMode() !== 'world3d') return changed;
-    const fresh = travelOffer(mapAgentSnapshot(), worldStore(), offer, mapTravelTemplate(offer.known));
+    const snapshot = mapAgentSnapshot();
+    const fresh = travelOffer(snapshot, worldStore(), offer, mapTravelTemplate(offer.known));
     if (!fresh || fresh.key !== offer.key || fresh.text !== offer.text) return changed;
     if (fresh.reason) return fresh.reason;
     const box = stComposer();
@@ -296,8 +293,6 @@ function submitTravel(offer, edit) {
     if (box.value.trim()) return 'Your draft is still in the composer. Append this trip or finish the draft first.';
     const button = document.getElementById('send_but');
     if (!button || button.disabled || !sendUserMessage(fresh.text)) return 'The chat composer cannot send right now.';
-    if (fresh.known) pendingTravel = null;
-    else markTravelTarget(fresh.id);
     announce('travel-sent', { id: fresh.id });
     return '';
 }

@@ -38,6 +38,7 @@ import {
 } from './mapiso.js';
 import { storyBounds } from './mapstage.js';
 import { buildMapPlaces } from './mapplaces.js';
+import { promotedAnchors } from './worldidentity.js';
 import { travelOffer } from './maptravel.js';
 import { mapMode, settings, mapTravelTemplate } from './settings.js';
 import { worldStore, currentChatId, stComposer } from './st.js';
@@ -128,6 +129,27 @@ const DIR_VEC = {
     n: [0, -1], ne: [0.7071, -0.7071], e: [1, 0], se: [0.7071, 0.7071],
     s: [0, 1], sw: [-0.7071, 0.7071], w: [-1, 0], nw: [-0.7071, -0.7071],
 };
+
+function neighbourPosition(anchor, item) {
+    const [dx, dy] = DIR_VEC[item.dir] || DIR_VEC.e;
+    const spread = (rnd01('ctx', item.id, item.name) - 0.5) * 30;
+    return {
+        x: anchor.x + dx * item.dist * DIST_UNIT - dy * spread,
+        y: anchor.y + dy * item.dist * DIST_UNIT + dx * spread,
+    };
+}
+
+function neighbourShape(id, name, style) {
+    const seed = `ctx|${id}|${name}`;
+    const outdoor = ['park', 'garden', 'plaza', 'outdoor'].includes(style.kind);
+    const halfW = clampNum(34 * clampNum(style.footprint, 0.5, 3.5), 16, 92);
+    return {
+        outdoor, halfW, halfD: halfW,
+        height: outdoor ? 2 : clampNum(style.floors, 1, 24) * FLOOR_H * (0.8 + rnd01('ctxh', seed) * 0.2),
+        tone: 0.9 + rnd01('ctxtone', seed) * 0.2,
+        trees: outdoor ? 4 : Math.round(rnd01('ctxt', seed) * 2),
+    };
+}
 
 function smoothstep(a, b, x) {
     const t = Math.max(0, Math.min(1, (x - a) / (b - a || 1)));
@@ -555,11 +577,13 @@ export function createWorld3d(host) {
         };
 
         /* anchors of the map places (lots + standalone places) */
-        const placeAnchors = new Map();
+        const originalAnchors = new Map();
         for (const mp of structure.places) {
             const anchor = normAnchor(mp.anchor) || anchorOfItem(items[mp.id]) || normAnchor(layout?.anchor?.(mp.id));
-            if (anchor) placeAnchors.set(mp.id, anchor);
+            if (anchor) originalAnchors.set(mp.id, anchor);
         }
+        const identity = rawRecord?.identity;
+        const placeAnchors = promotedAnchors(originalAnchors, identity, neighbourPosition);
         const anchorForId = id => {
             if (!id) return null;
             const mapped = structure.placeOf?.[id] || id;
@@ -597,7 +621,8 @@ export function createWorld3d(host) {
             if (!node || !anchor) continue;
             const isLot = mp.kind === 'lot';
             const override = spec.places[node.id] || null;
-            const seedKey = node.id;
+            const source = identity?.dormant?.[identity.promoted?.[mp.id]];
+            const seedKey = source?.id || mp.key;
             const defaultsFloors = Math.round(arch.minHeight + (arch.maxHeight - arch.minHeight) * rnd01('floors', seedKey, node.fold));
             const style = {
                 kind: override?.kind ?? (mp.kind === 'place' && mp.indoor === 'outdoor' ? 'outdoor' : 'other'),
@@ -629,7 +654,7 @@ export function createWorld3d(host) {
             }
             const height = outdoorKind ? 2.0 : style.floors * FLOOR_H * (style.kind === 'tower' || style.kind === 'office' ? 1.28 : 1);
             const place = {
-                id: node.id,
+                id: node.id, seedKey,
                 key: node.key,
                 name: node.name,
                 level: node.level,
@@ -647,6 +672,7 @@ export function createWorld3d(host) {
                 nowInside: mp.nowInside || [],
                 interiorCount: (mp.interior || []).length,
             };
+            if (source) Object.assign(place, neighbourShape(source.id, source.name, style));
             places.push(place);
             if (style.trees && !outdoorKind) {
                 for (let i = 0; i < style.trees; i += 1) {
@@ -710,30 +736,18 @@ export function createWorld3d(host) {
         const ctxEntries = Object.entries(spec.context);
         for (const [id, c] of ctxEntries) {
             const anchor = c.at === 'now' || !c.at ? nowAnchor : (anchorForId(c.at) || nowAnchor);
-            const [dx, dy] = DIR_VEC[c.dir] || DIR_VEC.e;
-            const spread = (rnd01('ctx', id, c.name) - 0.5) * 30;
-            const x = anchor.x + dx * c.dist * DIST_UNIT + (-dy) * spread;
-            const y = anchor.y + dy * c.dist * DIST_UNIT + (dx) * spread;
-            const seed = `ctx|${id}|${c.name}`;
+            const { x, y } = neighbourPosition(anchor, c);
             const kind = c.kind || 'other';
-            const outdoor = kind === 'park' || kind === 'garden' || kind === 'plaza' || kind === 'outdoor';
-            const footprint = clampNum(c.footprint, 0.5, 3.5);
-            const halfW = clampNum(34 * footprint, 16, 92);
-            const halfD = clampNum(34 * footprint, 16, 92);
-            const height = outdoor ? 2.0 : clampNum(c.floors, 1, 24) * FLOOR_H * (0.8 + rnd01('ctxh', seed) * 0.2);
             const entry = {
                 id, name: c.name, kind, description: c.description, travelable: c.travelable,
                 at: c.at, dir: c.dir, dist: c.dist,
-                x, y, halfW, halfD, height,
+                x, y, ...neighbourShape(id, c.name, c),
                 roof: c.roof,
                 wall: c.wall,
                 roofColor: c.roofColor,
                 accent: c.accent,
                 floors: c.floors,
                 windows: true,
-                trees: outdoor ? 4 : Math.round(rnd01('ctxt', seed) * 2),
-                outdoor,
-                tone: 0.9 + rnd01('ctxtone', seed) * 0.2,
                 landmark: false,
             };
             context.push(entry);
@@ -1985,7 +1999,7 @@ export function createWorld3d(host) {
                     x: p.x, y: p.y, halfW: p.halfW, halfD: p.halfD, height: p.height,
                     wall, roofColor, roof: p.style.roof, floors: p.style.floors,
                     windows: p.style.windows, landmark: p.style.landmark,
-                    kind: p.style.kind, accent: p.style.accent, seedKey: p.id,
+                    kind: p.style.kind, accent: p.style.accent, seedKey: p.seedKey,
                 });
             }
             if (p.trees && !(p.style.kind === 'park' || p.style.kind === 'garden' || p.style.plaza || p.style.kind === 'outdoor')) {
@@ -3592,6 +3606,11 @@ export function createWorld3d(host) {
             const fitS = fitCamera(host.viewBounds(), cam, dims.w, dims.h).s;
             const next = clampNum(cam.s * (direction > 0 ? 1.35 : 1 / 1.35), zoomFloor(fitS), ZOOM_MAX);
             glideTo({ s: next });
+        },
+        travelAnchor(id) {
+            const target = model?.structure.destinationOf[id];
+            const pin = model?.attachments.find(p => p.id === target) || model?.places.find(p => p.id === target);
+            return pin ? { ax: pin.x, ay: pin.y, pin: true } : null;
         },
         panToItem(item) {
             const cam = ensureCam();
