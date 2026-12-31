@@ -17,11 +17,12 @@
 
 import { CONNECTION_AGENTS, generateOn } from './connections.js';
 import { splitStory, STORY_BUDGET } from './history.js';
+import { travelOffer } from './maptravel.js';
 import { mapAgentSnapshot } from './map.js';
 import { buildMapAgentPrompt, firstStopForReply } from './mapplaces.js';
 import { mapAgentSystemPrompt } from './prompts.js';
 import { settings, mapAgentAutoOn, mapAgentEveryN, mapAgentOn, mapAgentPrompt, mapMode, mapOn, mapTravelTemplate } from './settings.js';
-import { chatMessages, currentChatId, on, saveWorldRecord, sendUserMessage, worldStore } from './st.js';
+import { chatMessages, currentChatId, on, saveWorldRecord, sendUserMessage, stComposer, worldStore } from './st.js';
 import {
     cleanContext,
     cleanPlace,
@@ -141,15 +142,9 @@ export function initMapAgent({ isOpen } = {}) {
         const action = event.detail?.action;
         if (action === 'rebuild') rebuildWorld().catch(error => console.warn(`${LOG} rebuild failed`, error));
         else if (action === 'travel') {
-            const id = event.detail?.id;
-            if (id) {
-                const sent = travelToPlace(id);
-                if (!sent) {
-                    lastError = 'Could not send the travel message through the chat composer.';
-                    lastStatus = `Map Agent: ${lastError}`;
-                    announce('status', { error: true });
-                }
-            }
+            const { offer, edit, report } = event.detail;
+            const error = submitTravel(offer, edit);
+            if (error) report?.(error);
         } else if (action === 'status') announce('status');
     });
 }
@@ -278,40 +273,33 @@ async function askAgent(mode) {
 
 /* ---------- travel ---------- */
 
-/**
- * The message the Travel button sends: the editable template with {name} and
- * {description} filled in. Empty when the context place is gone.
- */
-export function travelMessageFor(id) {
-    const record = worldStore();
-    const ctx = record?.context?.[id];
-    if (!ctx) return '';
-    const name = typeof ctx.name === 'string' && ctx.name.trim() ? ctx.name.trim() : 'that place';
-    const description = typeof ctx.description === 'string' ? ctx.description.trim() : '';
-    const template = mapTravelTemplate();
-    return template
-        .replace(/\{name\}/g, name)
-        .replace(/\{description\}/g, description)
-        .replace(/\{summary\}/g, record?.world?.summary || '')
-        .trim();
-}
-
-/**
- * Send the travel message through SillyTavern's own composer (so generation,
- * streaming and regexes run exactly as a typed message). Returns false when
- * the place is gone or the composer is missing.
- */
-export function travelToPlace(id) {
-    const message = travelMessageFor(id);
-    if (!message) return false;
-    markTravelTarget(id);
-    const sent = sendUserMessage(message);
-    if (sent) {
-        lastStatus = 'Travelling\u2026';
-        announce('status');
-        announce('travel-sent', { id });
+/** Re-resolve against the active chat before touching ST's composer. */
+function submitTravel(offer, edit) {
+    const changed = 'The map changed. Select the destination again.';
+    if (!offer || offer.chatId !== currentChatId() || mapMode() !== 'world3d') return changed;
+    const fresh = travelOffer(mapAgentSnapshot(), worldStore(), offer, mapTravelTemplate(offer.known));
+    if (!fresh || fresh.key !== offer.key || fresh.text !== offer.text) return changed;
+    if (fresh.reason) return fresh.reason;
+    const box = stComposer();
+    if (!box || box.disabled || box.readOnly) return 'The chat composer is unavailable.';
+    const stop = document.getElementById('mes_stop');
+    if ((stop && getComputedStyle(stop).display !== 'none') || document.querySelector('.mz-frame.is-generating')) {
+        return 'Wait for the current response to finish.';
     }
-    return sent;
+    if (edit) {
+        box.value = box.value ? box.value + '\n\n' + fresh.text : fresh.text;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        announce('travel-draft');
+        return '';
+    }
+    if (fresh.legacy) return 'Review the inferred address in a draft first.';
+    if (box.value.trim()) return 'Your draft is still in the composer. Append this trip or finish the draft first.';
+    const button = document.getElementById('send_but');
+    if (!button || button.disabled || !sendUserMessage(fresh.text)) return 'The chat composer cannot send right now.';
+    if (fresh.known) pendingTravel = null;
+    else markTravelTarget(fresh.id);
+    announce('travel-sent', { id: fresh.id });
+    return '';
 }
 
 /** Read-only view of the world for the HUD's JSON viewer. */

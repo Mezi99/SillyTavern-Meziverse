@@ -449,3 +449,15 @@ The merge accepts at most six new structured destinations per requested anchor. 
 Scene hour and weather drive the World3D renderer directly. At the same building, a new time or weather changes the view even with zero requests. The renderer maps the golden hour to dusk and blizzard to snow. Other effects use the existing World3D vocabulary.
 
 Regression check with the local 57-message branch and mocked raw generation yielded one request each at zero-based indices 44, 52 and 54 with duplicate callbacks. Earlier hidden stops include the high school, so its return at 42 costs no call. Never commit the chat or use a live provider for this test.
+
+## Phase 3 — travelling through the story
+
+World3D opens a travel card on a known building, a standalone place, an outdoor attachment or a suggestion. The current destination is identified without an action to travel to itself. For indoor descendants this means the containing lot. A lot's own classified tag takes precedence. If the lot has never appeared directly, an established indoor room makes Indoor the default for its building even when parking or rooftop scenes outnumber it. Outdoor attachments use their own address and the enclosing lot. An independent outdoor location with no lot omits the Lot line.
+
+The card previews the same plain text that Travel here sends through SillyTavern's native composer. ST expands {{user}} in the persona's third person. The two editable defaults live in prompts.js. Settings migrates the original first-person default only on an exact match. Keep {{user}} in both templates. A template with a scene tag, missing persona macro or leading slash cannot be sent by the card. Names and descriptions are inserted in one pass as plain data.
+
+A return uses the established chain and explicitly identifies a previously visited place. A new destination includes its durable description and the actual nearby anchor. If the user leaves Café Luluc for shops generated near McCarren Park, the departure is Café Luluc, the proximity reference is McCarren Park and the destination has its own chain and lot. Only the chosen suggestion enters the travel message. Opening the card, drafting and sending leave the atlas and narrator's KnownLocations unchanged.
+
+Edit draft closes the map and fills the mirrored composer without sending. An existing draft disables direct travel and offers an explicit append action. An older suggestion without a structured address offers draft review of inferred fields when its anchor is available. A missing anchor blocks travel. The send path rechecks the active chat, current destination, message, template, composer and generation state.
+
+Narrative freedom is intentional. A trip to the gallery can end at its door, in an existing installation room, in a newly narrated room or across town following an interruption. Only parsed scene tags establish what happened. Every observed place can enter the atlas, but only the final eligible stop can trigger neighbourhood generation. Phase 4 will reconcile suggestion identities with actual arrivals, including intervening scenes, edits and swipes. Drafting alone records no pending travel.

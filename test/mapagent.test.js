@@ -163,3 +163,54 @@ test('a late callback for an older reply cannot overwrite a newer first stop', a
     assert.equal(agent.worldRecordView().world.name, 'Latest');
     assert.equal(agent.mapAgentStatus().busy, false);
 });
+
+test('draft and direct travel use the native composer and recheck the selected destination', async t => {
+    reset();
+    push(scene('School'));
+    push(scene('Gallery'));
+    const snapshot = mapAgentSnapshot();
+    const { travelOffer } = await import('../src/maptravel.js');
+    const target = snapshot.destinations.find(d => d.name === 'School');
+    const offer = { ...travelOffer(snapshot, null, { id: target.id, known: true }), chatId: 'demo' };
+    const sent = [];
+    globalThis.HTMLTextAreaElement = class extends EventTarget {};
+    const box = new HTMLTextAreaElement();
+    box.value = 'Already typed';
+    const button = { click: () => sent.push(box.value) };
+    globalThis.document = {
+        getElementById: id => ({ send_textarea: box, send_but: button })[id],
+        querySelector: () => null,
+    };
+    t.after(() => {
+        delete globalThis.document;
+        delete globalThis.HTMLTextAreaElement;
+    });
+    let changes = 0;
+    box.addEventListener('input', () => changes++);
+    function act(edit = false) {
+        let error = '';
+        window.dispatchEvent(new CustomEvent('meziverse-map-agent', {
+            detail: { action: 'travel', offer, edit, report: message => { error = message; } },
+        }));
+        return error;
+    }
+    assert.match(act(), /draft/);
+    assert.equal(box.value, 'Already typed');
+    assert.equal(act(true), '');
+    assert.equal(box.value, 'Already typed\n\n' + offer.text);
+    assert.equal(changes, 1);
+    assert.deepEqual(sent, []);
+    box.value = '';
+    button.disabled = true;
+    assert.ok(act());
+    assert.equal(box.value, '');
+    button.disabled = false;
+    assert.equal(act(), '');
+    assert.deepEqual(sent, [offer.text]);
+    assert.equal(changes, 2);
+    box.value = '';
+    push(scene('Town Hall'));
+    assert.match(act(), /changed/);
+    assert.equal(sent.length, 1);
+    assert.equal(agent.worldRecordView(), null);
+});

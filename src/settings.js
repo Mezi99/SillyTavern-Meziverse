@@ -7,7 +7,7 @@
 
 import { castKey, ctx } from './st.js';
 import { WEATHER_PRESETS } from './terrainweather.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, LEGACY_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, LEGACY_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE, DEFAULT_MAP_RETURN_TEMPLATE, LEGACY_MAP_TRAVEL_TEMPLATE } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -206,6 +206,7 @@ const DEFAULTS = {
     mapAgentHistory: 3,
     mapAgentPrompt: DEFAULT_MAP_PROMPT,
     mapTravelTemplate: DEFAULT_MAP_TRAVEL_TEMPLATE,
+    mapReturnTemplate: DEFAULT_MAP_RETURN_TEMPLATE,
     // Story requests: a `<music>` tag in a reply starts playback when the
     // reply lands. Off leaves playback to the player's own input.
     musicAuto: true,
@@ -289,6 +290,7 @@ export function settings() {
         if (store.meziverse[key] === undefined) store.meziverse[key] = value;
     }
 
+    if (store.meziverse.mapTravelTemplate === LEGACY_MAP_TRAVEL_TEMPLATE) store.meziverse.mapTravelTemplate = DEFAULT_MAP_TRAVEL_TEMPLATE;
     if (store.meziverse.mapAgentPrompt === LEGACY_MAP_PROMPT) store.meziverse.mapAgentPrompt = DEFAULT_MAP_PROMPT;
 
     // The old single immersive band became two layouts; the full-width
@@ -353,9 +355,10 @@ export function mapAgentPrompt() {
 }
 
 /** The travel message template sent through SillyTavern's composer. */
-export function mapTravelTemplate() {
-    const text = settings().mapTravelTemplate;
-    return typeof text === 'string' && text.trim() ? text : DEFAULT_MAP_TRAVEL_TEMPLATE;
+export function mapTravelTemplate(known = false) {
+    const text = known ? settings().mapReturnTemplate : settings().mapTravelTemplate;
+    if (typeof text === 'string' && text.trim()) return text;
+    return known ? DEFAULT_MAP_RETURN_TEMPLATE : DEFAULT_MAP_TRAVEL_TEMPLATE;
 }
 
 /** Ground weather choices; 'auto' follows the scene's weatherTag. */

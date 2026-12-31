@@ -38,8 +38,9 @@ import {
 } from './mapiso.js';
 import { storyBounds } from './mapstage.js';
 import { buildMapPlaces } from './mapplaces.js';
-import { mapMode, settings } from './settings.js';
-import { worldStore } from './st.js';
+import { travelOffer } from './maptravel.js';
+import { mapMode, settings, mapTravelTemplate } from './settings.js';
+import { worldStore, currentChatId, stComposer } from './st.js';
 import { daypart } from './scene.js';
 import { weatherAutoTag } from './terrainweather.js';
 import { WEATHERS, resolveWorldSpec } from './worldspec.js';
@@ -332,32 +333,35 @@ export function createWorld3d(host) {
         for (const item of contextLabels) item.el.classList.remove('is-open');
     }
 
-    function openCard(id) {
-        const item = model?.context.find(c => c.id === id);
-        if (!item || !cardEl) return;
-        cardFor = id;
-        for (const c of contextLabels) c.el.classList.toggle('is-open', c.id === id);
-        const kind = cardEl.querySelector('.mz-w3d-card-kind');
-        const title = cardEl.querySelector('h4');
-        const desc = cardEl.querySelector('p');
+    function openCard(id, known = false) {
+        const offer = travelOffer(model?.structure, model?.spec, { id, known }, mapTravelTemplate(known));
+        if (!offer || !cardEl) return hideCard();
+        cardFor = { ...offer, chatId: currentChatId() };
+        for (const c of contextLabels) c.el.classList.toggle('is-open', !known && c.id === id);
+        const near = offer.near ? ' near ' + offer.near : '';
+        cardEl.querySelector('small').textContent = known
+            ? (offer.here ? 'Current place' : 'Known place') + ' · ' + offer.locationTag
+            : 'Suggested' + near;
+        cardEl.querySelector('h4').textContent = offer.name;
+        cardEl.querySelector('p').textContent = known ? offer.location : offer.description;
+        cardEl.querySelector('pre').textContent = offer.text;
+        const preview = cardEl.querySelector('details');
+        preview.hidden = !!offer.reason;
+        preview.open = false;
+        const draft = !!stComposer()?.value.trim();
         const travel = cardEl.querySelector('[data-mz-w3d="travel"]');
-        if (kind) kind.textContent = `${prettyKind(item.kind)} \u00b7 nearby`;
-        if (title) title.textContent = item.name;
-        if (desc) desc.textContent = item.description || 'No description was written for this place yet.';
-        if (travel) {
-            travel.disabled = !item.travelable;
-            travel.textContent = 'Travel here';
-        }
+        const edit = cardEl.querySelector('[data-mz-w3d="draft"]');
+        travel.disabled = offer.legacy || draft;
+        edit.textContent = draft ? 'Append to draft' : 'Edit draft';
+        cardEl.querySelector('.mz-w3d-card-foot').hidden = !!offer.reason;
+        cardEl.querySelector('.mz-w3d-card-hint').textContent = offer.reason
+            || (offer.legacy ? 'Older suggestion. Review its inferred address in a draft.'
+                : draft ? 'Your existing draft will be kept.' : 'Travel here sends a message to the story.');
         cardEl.hidden = false;
         // keep it inside the chart on tiny stages
         const chart = host.els().chart;
         const w = chart?.clientWidth || 0;
         cardEl.classList.toggle('is-narrow', w < 460);
-    }
-
-    function prettyKind(kind) {
-        const text = String(kind || 'place').replace(/_/g, ' ');
-        return text.charAt(0).toUpperCase() + text.slice(1);
     }
 
     /* ---------- DOM root ---------- */
@@ -386,7 +390,12 @@ export function createWorld3d(host) {
                     <small class="mz-w3d-card-kind"></small>
                     <h4></h4>
                     <p></p>
-                    <div class="mz-w3d-card-foot"><button type="button" class="mz-w3d-travel" data-mz-w3d="travel">Travel here</button><span class="mz-w3d-card-hint">Sends into the chat</span></div>
+                    <details><summary>Preview message</summary><pre></pre></details>
+                    <div class="mz-w3d-card-foot">
+                        <button type="button" class="mz-w3d-travel" data-mz-w3d="travel">Travel here</button>
+                        <button type="button" class="mz-w3d-travel is-draft" data-mz-w3d="draft">Edit draft</button>
+                    </div>
+                    <div class="mz-w3d-card-hint" role="status"></div>
                 </aside>
                 <div class="mz-w3d-loading" data-mz-w3d="loading">Building the world\u2026</div>`;
             canvas = rootEl.querySelector('.mzc-w3d-canvas');
@@ -698,7 +707,7 @@ export function createWorld3d(host) {
 
         /* context places (the Map Agent's surroundings) */
         const context = [];
-        const ctxEntries = Object.entries(spec.context).slice(0, 70);
+        const ctxEntries = Object.entries(spec.context);
         for (const [id, c] of ctxEntries) {
             const anchor = c.at === 'now' || !c.at ? nowAnchor : (anchorForId(c.at) || nowAnchor);
             const [dx, dy] = DIR_VEC[c.dir] || DIR_VEC.e;
@@ -2566,6 +2575,7 @@ export function createWorld3d(host) {
         modelDirty = false;
 
         const data = buildModel();
+        if (cardFor) hideCard();
         model = data;
         disposeScene();
         activeScene = null;
@@ -2670,7 +2680,7 @@ export function createWorld3d(host) {
         }
 
         // context places: nearer to the story first
-        const ctx = data.context.slice().sort((a, b) => a.dist - b.dist).slice(0, 56);
+        const ctx = data.context.slice().sort((a, b) => a.dist - b.dist);
         for (const c of ctx) {
             const el = document.createElement('button');
             el.type = 'button';
@@ -2869,7 +2879,7 @@ export function createWorld3d(host) {
             const by1 = lbl.kind === 'terr' ? sy : sy - 2;
             const by0 = by1 - lbl.boxH;
             let budget = lbl.isNow ? 1000 : lbl.isSelected ? 940 : (lbl.baseBudget || 0);
-            if (lbl.kind === 'context' && cardFor && lbl.id === cardFor) budget = 5000;
+            if (lbl.kind === 'context' && cardFor && lbl.id === cardFor.id && !cardFor.known) budget = 5000;
             active.push({ lbl, sx, sy, x0: bx0, x1: bx0 + lbl.boxW, y0: by0, y1: by1, budget });
         }
         // declutter: higher-budget labels keep their spot, the rest fold away
@@ -3401,8 +3411,8 @@ export function createWorld3d(host) {
             return;
         }
         if (picked?.kind === 'place') {
-            hideCard();
             host.select(picked.key, false);
+            openCard(model?.structure.destinations.find(d => d.key === picked.key)?.id, true);
             return;
         }
         // empty ground: close the travel card and deselect the story place
@@ -3411,6 +3421,7 @@ export function createWorld3d(host) {
     }
 
     function onWheel(event) {
+        if (event.target.closest?.('.mz-w3d-card')) return;
         if (!world3dActive() || !isReady() || !activeScene) return;
         event.preventDefault();
         cancelAnim();
@@ -3428,13 +3439,13 @@ export function createWorld3d(host) {
         if (btn) {
             const nodeKey = btn.dataset.w3dNode;
             if (nodeKey) {
-                hideCard();
                 host.select(nodeKey, false);
+                openCard(btn.dataset.w3dId, true);
                 return;
             }
             const ctxId = btn.dataset.w3dContext;
             if (ctxId) {
-                if (cardFor === ctxId && cardEl && !cardEl.hidden) hideCard();
+                if (cardFor?.id === ctxId && !cardFor.known && cardEl && !cardEl.hidden) hideCard();
                 else openCard(ctxId);
                 return;
             }
@@ -3450,12 +3461,14 @@ export function createWorld3d(host) {
             }
             if (act === 'jsonclose') { showJson(false); return; }
             if (act === 'cardclose') { hideCard(); return; }
-            if (act === 'travel') {
-                if (!cardFor) return;
-                const id = cardFor;
-                const travel = btn;
-                if (travel) { travel.disabled = true; travel.textContent = 'Travelling\u2026'; }
-                window.dispatchEvent(new CustomEvent('meziverse-map-agent', { detail: { action: 'travel', id } }));
+            if (act === 'travel' || act === 'draft') {
+                if (!cardFor || btn.disabled) return;
+                const report = error => {
+                    cardEl.querySelector('.mz-w3d-card-hint').textContent = error;
+                };
+                window.dispatchEvent(new CustomEvent('meziverse-map-agent', {
+                    detail: { action: 'travel', offer: cardFor, edit: act === 'draft', report },
+                }));
                 return;
             }
         }
@@ -3541,8 +3554,7 @@ export function createWorld3d(host) {
             if (type === 'updated') {
                 refreshStatus();
                 if (jsonEl && !jsonEl.hidden) updateJsonPanel();
-                // a promoted context place is no longer context
-                if (cardFor && model && !model.context.some(c => c.id === cardFor)) hideCard();
+                hideCard();
             }
             if (type === '3d-ready' || type === '3d-fallback') requestFrame();
         });

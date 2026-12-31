@@ -22,7 +22,7 @@ import {
     uiOpened,
 } from './bgchain.js';
 import { sceneUrl, isNoPicture } from './backgrounds.js';
-import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE } from './prompts.js';
+import { BG_STYLE_PRESETS, DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_PORTRAIT_STYLE, PORTRAIT_STYLE_PRESETS, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE, DEFAULT_MAP_RETURN_TEMPLATE } from './prompts.js';
 import { getLastMapRequest } from './mapagent.js';
 import { faHtml, injectSprite } from './icons.js';
 import { createTranscript } from './transcript.js';
@@ -625,8 +625,11 @@ const FRAME_HTML = `
                     <label class="mz-set-row"><span class="mz-set-label">Prior messages (plus latest reply)</span>
                         <input type="number" min="0" max="100" step="1" data-mz="map-agent-history" style="width:5em">
                     </label>
-                    <div class="mz-adv-label"><span>Travel message</span></div>
-                    <textarea class="mz-textarea" rows="2" data-mz="map-travel" aria-label="Travel message template" spellcheck="false"></textarea>
+                    <div class="mz-adv-label"><span>Travel to a known place</span><button type="button" class="mz-btn-ghost mz-btn-mini" data-mz-action="map-return-reset">Restore default</button></div>
+                    <textarea class="mz-textarea" rows="5" data-mz="map-return" aria-label="Known place travel template" spellcheck="false"></textarea>
+                    <div class="mz-adv-label"><span>Travel to a suggested place</span><button type="button" class="mz-btn-ghost mz-btn-mini" data-mz-action="map-travel-reset">Restore default</button></div>
+                    <textarea class="mz-textarea" rows="6" data-mz="map-travel" aria-label="Suggested place travel template" spellcheck="false"></textarea>
+                    <small>Use {{user}} in third person and plain text without scene tags. Both templates support {from}, {name}, {location}, {lot} and {locationTag}. Suggestions also support {near} and {description}.</small>
                     <div class="mz-adv-label"><span>Agent prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="map-agent-prompt-reset">Restore default</button></div>
                     <textarea class="mz-textarea" rows="5" data-mz="map-agent-prompt" aria-label="Map Agent prompt"></textarea>
                     <div class="mz-adv-label"><span></span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="map-agent-show-request">Last request</button></div>
@@ -820,6 +823,7 @@ export function mount() {
         musicDjRequest: root.querySelector('[data-mz="music-dj-request"]'),
         mapAgentHistory: root.querySelector('[data-mz="map-agent-history"]'),
         mapAgentPrompt: root.querySelector('[data-mz="map-agent-prompt"]'),
+        mapReturn: root.querySelector('[data-mz="map-return"]'),
         mapTravel: root.querySelector('[data-mz="map-travel"]'),
         mapAgentRequest: root.querySelector('[data-mz="map-agent-request"]'),
         sceneCluster: root.querySelector('.mz-chatbar-left'),
@@ -1757,6 +1761,7 @@ function applyMap() {
         const want = settings().mapAgentPrompt ?? DEFAULT_MAP_PROMPT;
         if (agentPromptEl.value !== want) agentPromptEl.value = want;
     }
+    if (els.mapReturn && document.activeElement !== els.mapReturn) els.mapReturn.value = settings().mapReturnTemplate ?? DEFAULT_MAP_RETURN_TEMPLATE;
     const travelEl = root.querySelector('[data-mz="map-travel"]');
     if (travelEl && document.activeElement !== travelEl) {
         const want = settings().mapTravelTemplate ?? DEFAULT_MAP_TRAVEL_TEMPLATE;
@@ -3408,6 +3413,15 @@ function wireActions() {
             case 'map-agent-rebuild':
                 window.dispatchEvent(new CustomEvent('meziverse-map-agent', { detail: { action: 'rebuild' } }));
                 break;
+            case 'map-return-reset':
+            case 'map-travel-reset': {
+                const known = action === 'map-return-reset';
+                const value = known ? DEFAULT_MAP_RETURN_TEMPLATE : DEFAULT_MAP_TRAVEL_TEMPLATE;
+                settings()[known ? 'mapReturnTemplate' : 'mapTravelTemplate'] = value;
+                (known ? els.mapReturn : els.mapTravel).value = value;
+                saveSettings();
+                break;
+            }
             case 'map-agent-prompt-reset':
                 settings().mapAgentPrompt = DEFAULT_MAP_PROMPT;
                 applyMap();
@@ -3594,6 +3608,11 @@ function wireActions() {
 
     els.mapAgentPrompt?.addEventListener('input', () => {
         settings().mapAgentPrompt = els.mapAgentPrompt.value;
+        saveSettings();
+    });
+
+    els.mapReturn?.addEventListener('input', () => {
+        settings().mapReturnTemplate = els.mapReturn.value;
         saveSettings();
     });
 

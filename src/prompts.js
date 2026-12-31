@@ -591,8 +591,24 @@ const MAP_ANSWER_FORMAT = `  "places": {
 }
 Use the task's exact anchor IDs. Never add, remove or change other places. Each context entry is a new independent building or outdoor destination. Never suggest rooms, wings, attached grounds, people, events or transport. Copy the anchor's chain up to but excluding its name, then append the new name. The anchor means nearby, never inside. Set lot to the new name, or "" for a standalone outdoor location without a lot. Use Indoor or Outdoor for arrival. Avoid duplicates anywhere in the geography. Descriptions must remain useful many turns later, independent of the current time, weather or action. Time and weather come from scene tags.`;
 
-/** The default travel message pasted into SillyTavern's composer. */
-export const DEFAULT_MAP_TRAVEL_TEMPLATE = `I head to {name}. {description}`;
+// ST expands {{user}} in the native user message. These are plain text
+// directions. Only the narrator can establish an arrival with a scene tag.
+export const LEGACY_MAP_TRAVEL_TEMPLATE = 'I head to {name}. {description}';
+
+export const DEFAULT_MAP_TRAVEL_TEMPLATE = `{{user}} leaves {from} and heads towards {name}.
+
+({{user}} travels to a new location near {near}.
+Short description: {description}
+Location: {location}
+Lot: {lot}
+LocationTag: {locationTag})`;
+
+export const DEFAULT_MAP_RETURN_TEMPLATE = `{{user}} leaves {from} and heads back to {name}.
+
+({{user}} is returning to a place already visited in the story.
+Location: {location}
+Lot: {lot}
+LocationTag: {locationTag})`;
 
 /**
  * The Map Agent's whole system prompt: the user's core, then the answer

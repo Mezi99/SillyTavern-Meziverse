@@ -294,13 +294,19 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
     }
 
     // Travel and expansion share a parent identity but not a hit target.
+    const directTags = new Set((atlas.observations || [])
+        .filter(o => !o.moving && !o.transit && ['indoor', 'outdoor'].includes(o.locationTag))
+        .map(o => o.nodeId));
     const destinationOf = { ...placeOf };
     const destinations = [];
     for (const place of places) {
         const lot = place.kind === 'lot' ? place.name : '';
+        // A parking area can outvote a bedroom in inherited classifications.
+        // Prefer a confirmed interior for arrival unless the lot has its own tag.
+        const hasInterior = !directTags.has(place.id) && place.inner.some(i => i.indoor === 'indoor');
         destinations.push({
             id: place.id, key: place.key, name: place.name, placeId: place.id,
-            location: place.chainText, lot, locationTag: place.indoor === 'indoor' ? 'Indoor' : 'Outdoor',
+            location: place.chainText, lot, locationTag: place.indoor === 'indoor' || hasInterior ? 'Indoor' : 'Outdoor',
         });
         for (const inner of place.inner) {
             if (!outdoors.has(inner.id)) continue;

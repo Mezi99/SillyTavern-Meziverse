@@ -753,16 +753,21 @@
 .mz-w3d-json-x { position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border: 0; border-radius: 6px; background: var(--mz-surface-2); color: var(--mz-text); line-height: 1; cursor: pointer; }
 
 .mz-w3d-card {
+    max-height: calc(100% - 32px); overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
     position: absolute; z-index: 8; left: 16px; bottom: 16px; width: min(300px, calc(100% - 32px));
     padding: 12px 14px 12px; border: 1px solid var(--mz-line-strong); border-radius: var(--mz-r-lg);
     background: color-mix(in srgb, var(--mz-surface-solid) 95%, transparent); backdrop-filter: blur(12px);
     box-shadow: 0 16px 40px rgba(0, 0, 0, .42); color: var(--mz-text);
 }
-.mz-w3d-card[hidden] { display: none; }
+.mz-w3d-card[hidden], .mz-w3d-card .mz-w3d-card-foot[hidden], .mz-w3d-card details[hidden] { display: none; }
+.mz-w3d-card details { margin-bottom: 11px; font-size: 11px; color: var(--mz-text-muted); }
+.mz-w3d-card summary { cursor: pointer; }
+.mz-w3d-card pre { margin: 7px 0 0; padding: 9px; white-space: pre-wrap; font: 12px/1.45 var(--mz-font-ui); background: var(--mz-surface-2); border-radius: 7px; color: var(--mz-text); }
+.mz-w3d-travel.is-draft { border-color: var(--mz-line-strong); color: var(--mz-text); background: transparent; }
 .mz-w3d-card small { display: block; padding-right: 22px; color: var(--mz-accent); font: 600 10px var(--mz-font-ui); letter-spacing: .1em; text-transform: uppercase; }
 .mz-w3d-card h4 { margin: 3px 24px 4px 0; font: 650 15px var(--mz-font-ui); line-height: 1.25; }
 .mz-w3d-card p { margin: 0 0 11px; color: var(--mz-text-muted); font-size: 12px; line-height: 1.48; }
-.mz-w3d-card-foot { display: flex; align-items: center; gap: 9px; }
+.mz-w3d-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .mz-w3d-travel {
     padding: 6px 14px; border: 1px solid var(--mz-accent); border-radius: 999px;
     background: var(--mz-accent); color: var(--mz-accent-ink, #15130f); font: 650 11.5px var(--mz-font-ui);
@@ -770,7 +775,7 @@
 }
 .mz-w3d-travel:hover { filter: brightness(1.08); }
 .mz-w3d-travel:disabled { opacity: .55; cursor: default; filter: none; }
-.mz-w3d-card-hint { color: var(--mz-text-dim); font-size: 10px; }
+.mz-w3d-card-hint { margin-top: 8px; color: var(--mz-text-dim); font-size: 10px; }
 .mz-w3d-card-x { position: absolute; right: 7px; top: 7px; width: 24px; height: 24px; border: 0; border-radius: 7px; background: none; color: var(--mz-text-dim); font-size: 16px; line-height: 1; cursor: pointer; }
 .mz-w3d-card-x:hover { background: var(--mz-surface-2); color: var(--mz-text); }
 .mz-w3d-loading {

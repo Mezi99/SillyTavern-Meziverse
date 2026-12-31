@@ -465,8 +465,9 @@ export function initMap({ isOpen } = {}) {
     // import finishing redraws the chart; a travel message closes the map
     window.addEventListener('meziverse-world', event => {
         const type = event.detail?.type;
-        if (type === 'travel-sent') {
+        if (type === 'travel-sent' || type === 'travel-draft') {
             closeMapWin();
+            if (type === 'travel-draft') frameEl?.querySelector('[data-mz="input"]')?.focus();
             return;
         }
         if (!win || win.hidden) return;
