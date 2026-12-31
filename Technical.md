@@ -404,3 +404,26 @@ While the scene is open, ST's `toastr` is intercepted — but its contract survi
 Plans live in roadmapIdeas.md (repo root, local-only, gitignored) - parked features,
 discarded ideas with restart notes, and the near work (the preset phase, the
 avatar module's parked list). This file records what IS.
+
+## Phase 0 — World3D narrative travel baseline
+
+MapAgentFeature starts from 3DMap_Module d275066 plus the released cf47ab1 walking fix. The base is a prototype. The following contract guides the next patches. It does not describe already completed watcher changes.
+
+### Existing seams
+
+- mapdata.extractObservations marks the final usable scene of each response with last. Keep every observed location for the atlas, including intermediate places. stoodPlaces includes intermediate land scenes and cannot be the request gate. scene.resolveScene can fall back to an earlier turn when a response has no tag. Never treat that fallback as a new stop.
+- maplots and mapplaces resolve lots, inner nodes and standalone places. Snapshot placeOf maps indoor rooms and outdoor attachments to the enclosing lot today. mapworld3d must separately expose all outdoor locations, including a rooftop, courtyard or parking lot. Bedroom travel goes to the enclosing building. Never offer an indoor room as a destination. Outdoor visibility and new neighbourhood eligibility are different decisions.
+- mapinject and mapprompt build KnownLocations from the narrated atlas. Keep suggestions in the separate World3D record. The Map Agent currently gets mapPlaces and worldContext separately. Provide common geographical context to that watcher alone. Keep authored prompt text and travel templates in prompts.js.
+- mapagent currently runs on generation end/stop and checks a signature after pacing. A different signature is normal for new dialogue. It can guard against duplicate callbacks but cannot prove a new destination. The current newPlaceIds filter runs after generateOn and the turn prompt asks for multiple anchors. Both need replacement. Review the first-call clearing of pendingTravel, stale responses, swipes and branch changes too.
+- The isometric implementation currently selects known pins but opens the travel card only on suggestions. Existing floor and footprint fields are usable for later visual work.
+
+### Contract for the next patches
+
+1. Inspect only the just-finished narrator reply for automatic expansion. No usable final land scene means zero calls. Resolve the last scene to one eligible lot or standalone destination. Compare durable identity against earlier stops and prior expansion, not numeric IDs, raw tag count or missing visual metadata. A pass-through is not a stop. A later first actual stop there can qualify. An existing building reached through a different room or its grounds remains known.
+2. Before history extraction or generation, skip known stops. For a genuinely new stop, request neighbours for that single anchor and reject other anchors when merging. Manual rebuild and description maintenance are separate operations. Promotion must not accidentally mark a new stop already expanded.
+3. Travel uses the {{user}} macro in third person. Send the departure, destination, chain, exact lot and Indoor/Outdoor value as plain text. For an existing destination identify a return. For a new one include durable description and the actual nearby anchor. Never insert a scene tag. A narrator may stop at the lot, choose an old room, create a new room or interrupt travel. The actual tags alone establish geography. Reconcile selected suggestions against all narrated observations independently of final-stop expansion.
+4. Suggestions are standalone destinations. Keep anchor proximity distinct from containment. Descriptions can mention established habits, enduring associations and physical features. Avoid occupants, spills, passing weather and events tied to the current turn. No extra permanent narrator rules.
+
+### Baseline verification
+
+The local branch sample had 57 messages, 71 usable observations and 28 tagged response endings. In each of two successive three-scene replies the middle scene was walking transit and only the third tag marked a stop. The following untagged reply supplied no new stop. The fixture stays outside Git. Run node --test and compare the installed clone's exact HEAD after each patch. Never infer the build from the branch label alone.

@@ -160,3 +160,44 @@ test('buildMapAgentPrompt lists transports as context only, outside the places b
     assert.match(prompt, /Jin's Lotus \(Bunk Room\)/);
     assert.ok(!structure.knownIds.some(id => atlas.nodes[id]?.name === "Jin's Lotus"));
 });
+
+test('only the final tagged stop qualifies for consideration, even across a walk and a later plain-text turn', () => {
+    const lot = 'Gallery';
+    const prefix = 'Country | City | District | ';
+    const messages = [
+        { mes: scene(prefix + 'Library', { lot: 'Library' }) },
+        { is_user: true, mes: 'I head to the gallery. (Location: Country | City | District | Gallery)' },
+        { mes: [
+            scene(prefix + 'Square', { indoor: false }),
+            scene(prefix + 'En Route | Main Street', { indoor: false }).replace(' />', ' transportMedium="Walk" />'),
+            scene(prefix + 'Gallery | Main Hall', { lot }),
+        ].join('\n') },
+        { mes: 'Untagged follow-up.' },
+    ];
+    const observations = extractObservations(messages);
+    assert.deepEqual(observations.map(o => [o.at.msgIndex, o.last]), [[0,true],[2,false],[2,false],[2,true]]);
+    const atlas = buildAtlas(observations);
+    assert.equal(atlas.observations[2].transit, true);
+    const classes = classifyPlaces(atlas);
+    const lots = resolveLots(atlas, classes);
+    const layout = layoutAtlas(atlas, { depth: 99, lots: lots.ids, classes });
+    const map = buildMapPlaces(atlas, layout, { classes, lots, nowId: atlas.observations.at(-1).nodeId });
+    assert.equal(map.now.placeName, lot);
+    assert.ok(map.places.some(p => p.name === 'Square'));
+    assert.equal(map.places.some(p => p.name === 'Main Hall'), false);
+});
+
+test('lot-only scenes and new rooms retain one building identity, while outdoor tags survive grouping', () => {
+    const lot = 'South Apartments';
+    const messages = ['', ' | Bedroom', ' | Parking', ' | Rooftop'].map((suffix, index) => ({
+        mes: scene('Country | City | District | ' + lot + suffix, { lot, indoor: index < 2 }),
+    }));
+    const atlas = buildAtlas(extractObservations(messages));
+    const classes = classifyPlaces(atlas);
+    const lots = resolveLots(atlas, classes);
+    const layout = layoutAtlas(atlas, { depth: 99, lots: lots.ids, classes });
+    const map = buildMapPlaces(atlas, layout, { classes, lots, nowId: atlas.observations.at(-1).nodeId });
+    assert.deepEqual(atlas.observations.map(o => o.locationTag), ['indoor','indoor','outdoor','outdoor']);
+    assert.equal(map.now.placeName, lot);
+    for (const o of atlas.observations) assert.equal(map.placeOf[o.nodeId], map.now.placeId);
+});
