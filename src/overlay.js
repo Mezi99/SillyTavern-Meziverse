@@ -619,9 +619,12 @@ const FRAME_HTML = `
                 <div class="mz-adv-field" data-mz="map-agent-box">
                     <div class="mz-adv-label"><span>World3D Map Agent</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="map-agent-rebuild">Rebuild now</button></div>
                     <div class="mz-set-row">
-                        <span class="mz-set-label"><b>Per-turn updates</b><button type="button" class="mz-hint" data-tip="After each new reply the Map Agent updates the world while World3D is the map mode." aria-label="After each new reply the Map Agent updates the world while World3D is the map mode.">i</button></span>
-                        <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="Per-turn updates" data-mz-action="map-agent-auto"><i></i></button>
+                        <span class="mz-set-label"><b>New stop updates</b><button type="button" class="mz-hint" data-tip="In World3D, request neighbours only when a reply ends at a new destination." aria-label="In World3D, request neighbours only when a reply ends at a new destination.">i</button></span>
+                        <button class="mz-switch" type="button" role="switch" aria-checked="true" aria-label="New stop updates" data-mz-action="map-agent-auto"><i></i></button>
                     </div>
+                    <label class="mz-set-row"><span class="mz-set-label">Prior messages (plus latest reply)</span>
+                        <input type="number" min="0" max="100" step="1" data-mz="map-agent-history" style="width:5em">
+                    </label>
                     <div class="mz-adv-label"><span>Travel message</span></div>
                     <textarea class="mz-textarea" rows="2" data-mz="map-travel" aria-label="Travel message template" spellcheck="false"></textarea>
                     <div class="mz-adv-label"><span>Agent prompt</span><button class="mz-btn-ghost mz-btn-mini" type="button" data-mz-action="map-agent-prompt-reset">Restore default</button></div>
@@ -815,6 +818,7 @@ export function mount() {
         musicDjValue: root.querySelector('[data-mz="music-dj-every-value"]'),
         musicDjPrompt: root.querySelector('[data-mz="music-dj-prompt"]'),
         musicDjRequest: root.querySelector('[data-mz="music-dj-request"]'),
+        mapAgentHistory: root.querySelector('[data-mz="map-agent-history"]'),
         mapAgentPrompt: root.querySelector('[data-mz="map-agent-prompt"]'),
         mapTravel: root.querySelector('[data-mz="map-travel"]'),
         mapAgentRequest: root.querySelector('[data-mz="map-agent-request"]'),
@@ -1747,6 +1751,7 @@ function applyMap() {
         button.classList.toggle('is-on', isOn);
         button.setAttribute('aria-checked', String(isOn));
     }
+    if (els.mapAgentHistory && document.activeElement !== els.mapAgentHistory) els.mapAgentHistory.value = settings().mapAgentHistory;
     const agentPromptEl = root.querySelector('[data-mz="map-agent-prompt"]');
     if (agentPromptEl && document.activeElement !== agentPromptEl) {
         const want = settings().mapAgentPrompt ?? DEFAULT_MAP_PROMPT;
@@ -3577,6 +3582,13 @@ function wireActions() {
 
     els.tagRules?.addEventListener('input', () => {
         settings().tagRulesText = els.tagRules.value;
+        saveSettings();
+    });
+
+    els.mapAgentHistory?.addEventListener('change', () => {
+        const count = Math.trunc(els.mapAgentHistory.valueAsNumber);
+        settings().mapAgentHistory = Number.isFinite(count) ? Math.min(100, Math.max(0, count)) : 3;
+        els.mapAgentHistory.value = settings().mapAgentHistory;
         saveSettings();
     });
 

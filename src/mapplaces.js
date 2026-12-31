@@ -19,7 +19,7 @@
 
 import { stoodPlaces } from './mapdata.js';
 import { classifyPlaces, resolveLots } from './maplots.js';
-import { resolveWorldSpec } from './worldspec.js';
+export { buildMapAgentPrompt } from './prompts.js';
 
 /* ---------- tree helpers ---------- */
 
@@ -318,7 +318,10 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
     for (const o of atlas.observations || []) {
         if (!o.last || o.transit || o.moving) continue;
         const reply = messages?.[o.at.msgIndex];
-        if (messages && (!reply || reply.is_user || reply.is_system)) continue;
+        // ST also sets is_system when hiding old character replies. Their
+        // tags are still atlas history, though splitStory omits their prose.
+        if (messages && (!reply || reply.is_user)) continue;
+        if (reply?.is_system && !reply.gen_finished && !Array.isArray(reply.swipes)) continue;
         const key = nodes[placeOf[o.nodeId]]?.key;
         if (key && !firstStops.has(key)) firstStops.set(key, o.at.msgIndex);
     }
@@ -340,106 +343,4 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
 export function firstStopForReply(map, msgIndex, expandedKeys = new Set()) {
     if (!Number.isInteger(msgIndex) || msgIndex < 0) return null;
     return map.places.find(p => map.firstStops.get(p.key) === msgIndex && !expandedKeys.has(p.key)) || null;
-}
-
-/* ---------- the Map Agent's prompt (pure) ---------- */
-
-const indoorTag = value => (value === 'indoor' ? 'indoor' : value === 'outdoor' ? 'outdoor' : 'location');
-
-const contextLines = context => Object.values(context || {})
-    .map(c => `${c.id} | ${c.name} | ${c.kind} | at ${c.at} ${c.dir} ${c.dist} | ${c.description}`)
-    .join('\n');
-
-function placeBlock(place, isNew = false) {
-    const lines = [];
-    const title = place.kind === 'lot' ? 'Lot' : 'Place';
-    const headerNow = place.isNow && !(place.nowInside && place.nowInside.length) ? ' [NOW]' : '';
-    lines.push(`- ${place.id} | ${title}: ${place.name}${headerNow}${isNew ? ' [NEW]' : ''}`);
-    if (place.kind === 'lot') {
-        for (const inner of place.inner || []) {
-            lines.push(`    ${indoorTag(inner.indoor)}: ${inner.chainText}${inner.isNow ? ' [NOW]' : ''}`);
-        }
-        if (!(place.inner || []).length) lines.push('    (no inner locations known)');
-    } else if (place.chainText && place.chainText !== place.name) {
-        lines.push(`    chain: ${place.chainText}`);
-    }
-    return lines.join('\n');
-}
-
-/**
- * Builds the Map Agent's user prompt from the structured snapshot.
- *
- * @param {object} input
- * @param {'rebuild'|'turn'} input.mode
- * @param {string} input.story
- * @param {string} input.last
- * @param {object} input.snapshot mapAgentSnapshot() result
- * @param {object|null} input.world existing stored record
- * @param {{id:string,name:string,description:string}|null} [input.traveledTo]
- */
-export function buildMapAgentPrompt({ mode, story, last, snapshot, world, traveledTo }) {
-    const places = snapshot?.places || [];
-    const now = snapshot?.now || null;
-    const current = resolveWorldSpec(world);
-    const parts = [];
-
-    // on a turn, map places missing from the stored world are the new lots/places
-    const storedPlaces = world && world.places && typeof world.places === 'object' ? world.places : {};
-    const newIds = mode === 'turn'
-        ? new Set((snapshot?.knownIds || places.map(place => place.id)).filter(id => !storedPlaces[id]))
-        : new Set();
-    const newList = places.filter(place => newIds.has(place.id));
-
-    parts.push(`<task>${mode === 'rebuild'
-        ? 'REBUILD the whole world from the story and the map places below. Write the world block, one "places" entry for every map place id in <mapPlaces> (each Lot and other Place - never their inner locations), and add 4 to 6 context places around each map place (neighbour buildings, shops, landmarks - each with a 1-2 sentence description; they are the only surrounding buildings on the map).'
-        : newList.length
-            ? `TURN update: these map places just appeared this turn: ${newList.map(place => `${place.id} (${place.name})`).join(', ')}. Write one "places" entry for each, and add 4 to 6 context places around each new map place only. Also update the weather/time of day if it shifted, and correct the current map place's look only if the turn gives a reason. Keep every existing id. Do not add context places around existing map places. Never write places entries for floors, wings, rooms or other inner locations.`
-            : 'TURN update: no new map places appeared this turn. Do NOT add new context places and do not write new places entries. Update only what actually changed: the weather/time of day if it shifted, or the current map place\'s look if this turn gives a concrete reason (a new room or floor inside an existing lot is only an inner location - never write a places or context entry for it). Keep every existing id. Never write places entries for floors, wings, rooms or other inner locations.'}</task>`);
-
-    const nowLines = [];
-    const meta = [
-        snapshot?.date ? `date: ${snapshot.date}` : '',
-        snapshot?.time ? `time: ${snapshot.time}` : '',
-        snapshot?.weather ? `weather: ${snapshot.weather}` : '',
-    ].filter(Boolean).join(' | ');
-    if (meta) nowLines.push(meta);
-    if (now) {
-        nowLines.push(`Current location: ${now.chainText}`);
-        if (now.placeId) {
-            const title = now.placeKind === 'lot' ? 'Lot' : 'Place';
-            nowLines.push(`Current map place: ${now.placeId} | ${title}: ${now.placeName}${now.inside ? ` (inside: ${now.roomChainText})` : ''}`);
-        } else {
-            nowLines.push('Current map place: (none - the exact location is not a map place)');
-        }
-    }
-    if (nowLines.length) parts.push(`<current>\n${nowLines.join('\n')}\n</current>`);
-
-    const mapLines = [
-        'Write one "places" entry for every map place listed below (the id after "-").',
-        'The indented lines are inner locations inside that lot: context only - never make places entries for floors, wings, rooms or attachments.',
-    ];
-    if (newIds.size) mapLines.push('[NEW] marks map places that appeared this turn.');
-    for (const place of places) mapLines.push(placeBlock(place, newIds.has(place.id)));
-    if (snapshot?.knownOnly?.length) {
-        mapLines.push('', 'Other known locations with no map place (context only):');
-        for (const item of snapshot.knownOnly) mapLines.push(`- ${item.chainText}`);
-    }
-    if (snapshot?.transports?.length) {
-        mapLines.push('', 'Transports (context only - not land map places, never add them to "places"):');
-        for (const t of snapshot.transports) mapLines.push(t.inner.length ? `${t.name} (${t.inner.join(', ')})` : t.name);
-    }
-    parts.push(`<mapPlaces>\n${mapLines.join('\n')}\n</mapPlaces>`);
-
-    if (world && Object.keys(current.context).length) {
-        parts.push(`<worldContext>\nContext places already written (continue their cN ids; do not reuse one for a different place):\n${contextLines(current.context)}\n</worldContext>`);
-    }
-    if (world && Object.keys(current.places).length) {
-        parts.push(`<worldNow>${JSON.stringify({ world: current.world, places: current.places }).slice(0, 6000)}</worldNow>`);
-    }
-    if (traveledTo) {
-        parts.push(`<traveledTo id="${traveledTo.id}">${traveledTo.name}: ${traveledTo.description}</traveledTo>\nThe user travelled to this context place. If the new scene in the story is there, promote it: find the matching map place id in <mapPlaces> (usually the NOW place) and return it in "promote": [{"atlasId":"...","contextId":"${traveledTo.id}"}].`);
-    }
-    parts.push(`<story>\n${story || '(no story yet)'}\n</story>`);
-    if (last) parts.push(`<latestTurn>\n${last}\n</latestTurn>`);
-    return parts.join('\n\n');
 }

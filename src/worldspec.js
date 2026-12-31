@@ -414,3 +414,54 @@ export function resolveWorldSpec(record) {
     }
     return { world, places, context, updatedAt: num(src.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0) };
 }
+
+// A manual rebuild can restyle the whole map, but should never accumulate
+// extra rings at already expanded stops or populate a pass-through.
+export function unexpandedStops(snapshot, world) {
+    const keys = new Set(Array.isArray(world?.expandedKeys) ? world.expandedKeys : []);
+    return snapshot.places.filter(p => snapshot.firstStops.has(p.key) && !keys.has(p.key));
+}
+
+/** Restrict watcher output before the generic, backwards-compatible merger.
+ * Only the application can promote, delete or relocate an existing record. */
+export function mergeAgentAnswer(base, delta, snapshot, anchor = null) {
+    const sites = snapshot.places;
+    const stops = anchor ? [anchor] : unexpandedStops(snapshot, base);
+    const allowed = new Set(stops.map(p => p.id));
+    const styles = anchor ? stops : sites;
+    const places = {};
+    for (const p of styles) {
+        const patch = delta.places?.[p.id];
+        if (patch && typeof patch === 'object' && !Array.isArray(patch)) places[p.id] = patch;
+    }
+    const current = resolveWorldSpec(base);
+    const context = {};
+    const counts = new Map();
+    const seen = new Set(Object.values(current.context).map(c => {
+        const near = sites.find(p => p.id === c.at);
+        return (c.location || [...(near?.chain.slice(0, -1) || []), c.name].join(' | ')).toLowerCase();
+    }));
+    const expanded = new Set(Array.isArray(base?.expandedKeys) ? base.expandedKeys : []);
+    for (const [id, item] of Object.entries(contextList(delta.context))) {
+        if (!/^c\d{1,15}$/.test(id) || current.context[id] || !allowed.has(item?.at)) continue;
+        const count = counts.get(item.at) || 0;
+        if (Object.keys(current.context).length + Object.keys(context).length >= 140 || Object.keys(context).length >= 64) break;
+        if (count >= 6 || !item.description?.trim?.() || !item.name?.trim?.()) continue;
+        const candidate = cleanContext(item, { ...DEFAULT_CONTEXT, id });
+        if (!candidate.location || !validSuggestion(candidate, sites, current.context)) continue;
+        const near = sites.find(p => p.id === item.at);
+        if (candidate.location !== [...near.chain.slice(0, -1), candidate.name].join(' | ')) continue;
+        const path = candidate.location.toLowerCase();
+        if (seen.has(path)) continue;
+        seen.add(path);
+        context[id] = { ...item, travelable: true };
+        counts.set(item.at, count + 1);
+    }
+    const world = !anchor || !base ? delta.world : undefined;
+    // Keep older destinations intact even on a manual styling pass.
+    const merged = mergeWorldSpec(base, { world, places, context }, { sites, knownIds: snapshot.knownIds });
+    for (const stop of stops) {
+        if (Object.values(merged.context).some(c => c.at === stop.id && context[c.id])) expanded.add(stop.key);
+    }
+    return { ...merged, expandedKeys: [...expanded] };
+}

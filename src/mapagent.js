@@ -18,15 +18,15 @@
 import { CONNECTION_AGENTS, generateOn } from './connections.js';
 import { splitStory, STORY_BUDGET } from './history.js';
 import { mapAgentSnapshot } from './map.js';
-import { buildMapAgentPrompt } from './mapplaces.js';
+import { buildMapAgentPrompt, firstStopForReply } from './mapplaces.js';
 import { mapAgentSystemPrompt } from './prompts.js';
-import { mapAgentAutoOn, mapAgentEveryN, mapAgentOn, mapAgentPrompt, mapMode, mapOn, mapTravelTemplate } from './settings.js';
+import { settings, mapAgentAutoOn, mapAgentEveryN, mapAgentOn, mapAgentPrompt, mapMode, mapOn, mapTravelTemplate } from './settings.js';
 import { chatMessages, currentChatId, on, saveWorldRecord, sendUserMessage, worldStore } from './st.js';
 import {
     cleanContext,
     cleanPlace,
     cleanWorld,
-    mergeWorldSpec,
+    mergeAgentAnswer, mergeWorldSpec,
     nextContextId,
     parseMapAnswer,
     resolveWorldSpec,
@@ -43,7 +43,8 @@ export const mapAgentUserPrompt = buildMapAgentPrompt;
 
 /** The visible story excerpt for a watcher call (hidden messages never pass splitStory). */
 async function readStory({ turns, budget }) {
-    const { history, last } = await splitStory(chatMessages(), { turns, budget });
+    const messages = chatMessages();
+    const { history, last } = await splitStory(turns === 0 ? messages.slice(-1) : messages, { turns, budget });
     const story = history.map(turn => `${turn.role === 'user' ? 'User' : 'Narrator'}: ${turn.text}`).join('\n\n');
     const latest = last ? `${last.role === 'user' ? 'User' : 'Narrator'}: ${last.text}` : '';
     return { story, last: latest };
@@ -54,6 +55,8 @@ async function readStory({ turns, budget }) {
 let uiIsOpen = () => true;
 let sinceAgent = 0;
 let busy = false;
+let active = null;
+let generation = null;
 let lastTurnSig = '';
 let lastChatId = null;
 let lastRequest = null;
@@ -83,10 +86,17 @@ export function mapAgentStatus() {
 
 /** A chat change forgets the pace and any pending travel. */
 export function resetMapAgentPacing() {
+    active?.controller?.abort();
+    active = null;
+    busy = false;
+    generation = null;
     sinceAgent = 0;
     lastTurnSig = '';
     lastChatId = null;
     pendingTravel = null;
+    lastStatus = '';
+    lastError = '';
+    lastRequest = null;
 }
 
 /** Records the destination the user chose in the travel card. */
@@ -109,8 +119,21 @@ export function pendingTravelTarget() {
 export function initMapAgent({ isOpen } = {}) {
     if (typeof isOpen === 'function') uiIsOpen = isOpen;
 
-    on('GENERATION_ENDED', mapAgentArrived);
-    on('GENERATION_STOPPED', mapAgentArrived);
+    // ST emits ENDED with the chat length. STOPPED can precede ENDED,
+    // and quiet/background generations do not represent narrator replies.
+    on('GENERATION_STARTED', (type, options, dryRun) => {
+        if (dryRun || type === 'quiet' || type === 'impersonate') return;
+        generation = { chatId: currentChatId(), before: chatMessages().at(-1)?.mes };
+    });
+    on('GENERATION_STOPPED', () => { generation = null; });
+    on('GENERATION_ENDED', length => {
+        const started = generation;
+        generation = null;
+        const chat = chatMessages();
+        if (!started || started.chatId !== currentChatId() || started.before === chat.at(-1)?.mes) return;
+        if (Number.isInteger(length) && length !== chat.length) return;
+        void mapAgentArrived();
+    });
     on('CHAT_CHANGED', () => resetMapAgentPacing());
 
     // the HUD buttons and the Settings panel both speak through DOM events
@@ -131,15 +154,18 @@ export function initMapAgent({ isOpen } = {}) {
     });
 }
 
-/** One AI reply landed: at the set pace, ask for a turn update. */
-export function mapAgentArrived() {
-    if (!mapAgentOn() || !mapAgentAutoOn() || !mapOn() || !uiIsOpen()) return;
-    if (mapMode() !== 'world3d') return;
-    sinceAgent += 1;
-    const everyN = mapAgentEveryN();
-    if (sinceAgent < everyN) return;
-    sinceAgent = 0;
-    askAgent('turn').catch(error => console.warn(`${LOG} the turn update failed`, error));
+function autoEnabled() {
+    return mapAgentOn() && mapAgentAutoOn() && mapOn() && uiIsOpen() && mapMode() === 'world3d';
+}
+
+export async function mapAgentArrived() {
+    if (!autoEnabled()) return null;
+    try {
+        return await askAgent('turn');
+    } catch (error) {
+        console.warn(LOG, 'the turn update failed', error);
+        return null;
+    }
 }
 
 /** The manual rebuild button: describe every known place at once. */
@@ -153,16 +179,29 @@ export async function rebuildWorld() {
 }
 
 async function askAgent(mode) {
-    if (!mapAgentOn() || busy || !currentChatId()) return null;
+    if (!mapAgentOn() || !currentChatId() || (busy && mode === 'rebuild')) return null;
+    const index = chatMessages().length - 1;
+    const reply = chatMessages()[index];
+    if (mode === 'turn' && (!reply || reply.is_user || reply.is_system)) return null;
     const snapshot = mapAgentSnapshot();
     if (!snapshot) return null;
     const chatId = currentChatId();
     if (chatId !== lastChatId) {
+        if (lastChatId !== null) resetMapAgentPacing();
         lastChatId = chatId;
-        lastTurnSig = '';
-        pendingTravel = null;
     }
-    if (mode === 'turn' && snapshot.signature === lastTurnSig) return null;
+    const world = worldStore();
+    let anchor = null;
+    if (mode === 'turn') {
+        if (snapshot.signature === lastTurnSig) return null;
+        lastTurnSig = snapshot.signature;
+        sinceAgent = Math.min(sinceAgent + 1, mapAgentEveryN());
+        const expanded = new Set(Array.isArray(world?.expandedKeys) ? world.expandedKeys : []);
+        anchor = firstStopForReply(snapshot, index, expanded);
+        if (!anchor || sinceAgent < mapAgentEveryN()) return null;
+        sinceAgent = 0;
+    }
+    active?.controller?.abort();
     busy = true;
     lastError = '';
     lastStatus = mode === 'rebuild' ? 'Map Agent: describing the world\u2026' : 'Map Agent: updating the scene\u2026';
@@ -170,27 +209,34 @@ async function askAgent(mode) {
     // a provider that stalls must not lock the agent's busy flag forever: the
     // signal frees this caller after two minutes even if the wire call keeps going
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const token = { controller };
+    active = token;
+    const fresh = () => active === token && chatId === currentChatId() && mapAgentOn()
+        && (mode === 'rebuild' || autoEnabled()) && worldStore() === world
+        && mapAgentSnapshot()?.signature === snapshot.signature;
     const stallTimer = controller ? setTimeout(() => controller.abort(), 120000) : 0;
     try {
+        const count = Math.trunc(settings().mapAgentHistory);
+        const turns = Number.isFinite(count) ? Math.min(100, Math.max(0, count)) : 3;
         const read = mode === 'rebuild'
             ? await readStory({ turns: 100, budget: 24000 })
-            : await readStory({ turns: 3, budget: STORY_BUDGET });
-        const world = worldStore();
-        const traveled = pendingTravel;
+            : await readStory({ turns, budget: STORY_BUDGET });
+        if (!fresh() || controller?.signal.aborted) return null;
         const request = {
-            systemPrompt: mapAgentSystemPrompt({ core: mapAgentPrompt() }),
+            systemPrompt: mapAgentSystemPrompt({ core: mapAgentPrompt(), includeWorld: mode === 'rebuild' || !world }),
             prompt: mapAgentUserPrompt({
                 mode,
                 story: read.story,
-                last: mode === 'turn' ? read.last : '',
+                last: read.last,
                 snapshot,
                 world,
-                traveledTo: traveled,
+                anchor,
             }),
         };
         lastRequest = { ...request, mode, at: Date.now() };
         const answer = await generateOn(AGENT_ID, { ...request, signal: controller?.signal || undefined });
-        if (!answer.ok) {
+        if (!fresh()) return null;
+        if (!answer.ok || controller?.signal.aborted) {
             lastError = answer.error === 'cancelled'
                 ? 'the call timed out or was cancelled.'
                 : answer.error || 'The Map Agent call failed.';
@@ -206,25 +252,15 @@ async function askAgent(mode) {
             announce('status', { error: true });
             return null;
         }
-        const knownIds = new Set(snapshot.knownIds?.length ? snapshot.knownIds : snapshot.places.map(p => p.id));
-        const storedPlaces = world && world.places && typeof world.places === 'object' ? world.places : {};
-        const newPlaceIds = new Set([...knownIds].filter(id => !storedPlaces[id]));
-        const merged = mergeWorldSpec(world, delta, {
-            mode,
-            knownIds,
-            sites: snapshot.places,
-            placeAlias: snapshot.placeOf || null,
-            newPlaceIds: mode === 'turn' ? newPlaceIds : null,
-            nowPlaceId: snapshot.now?.placeId || '',
-        });
+        const merged = mergeAgentAnswer(world, delta, snapshot, anchor);
         const saved = saveWorldRecord(merged);
-        lastTurnSig = snapshot.signature;
-        if (traveled && !merged.context[traveled.id]) pendingTravel = null;
+        if (saved === 'failed') throw new Error('Could not save the world to this chat.');
         lastStatus = `World updated (${saved})${mode === 'rebuild' ? ' \u00b7 rebuilt' : ''}`;
         announce('updated', { saved, mode });
         announce('status');
         return merged;
     } catch (error) {
+        if (active !== token) return null;
         lastError = String(error?.message || error);
         lastStatus = `Map Agent: ${lastError}`;
         console.warn(`${LOG} failed`, error);
@@ -232,8 +268,11 @@ async function askAgent(mode) {
         return null;
     } finally {
         if (stallTimer) clearTimeout(stallTimer);
-        busy = false;
-        announce('status');
+        if (active === token) {
+            active = null;
+            busy = false;
+            announce('status');
+        }
     }
 }
 

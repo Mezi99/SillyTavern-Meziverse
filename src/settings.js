@@ -7,7 +7,7 @@
 
 import { castKey, ctx } from './st.js';
 import { WEATHER_PRESETS } from './terrainweather.js';
-import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE } from './prompts.js';
+import { DEFAULT_BG_PROMPT_ON, DEFAULT_BG_PROMPT_OFF, DEFAULT_BG_TRANSPORT_PROMPT, DEFAULT_PORTRAIT_FRAME, DEFAULT_PORTRAIT_PROMPT, DEFAULT_PORTRAIT_STYLE, DEFAULT_PORTRAIT_NEGATIVE, DEFAULT_DJ_PROMPT, DEFAULT_TAG_RULES, DEFAULT_MAP_PROMPT, LEGACY_MAP_PROMPT, DEFAULT_MAP_TRAVEL_TEMPLATE } from './prompts.js';
 
 const DEFAULTS = {
     // Meziverse mode: the master switch for the extras (see modeOn). Phase 5
@@ -203,6 +203,7 @@ const DEFAULTS = {
     mapAgent: true,
     mapAgentAuto: true,
     mapAgentEveryN: 1,
+    mapAgentHistory: 3,
     mapAgentPrompt: DEFAULT_MAP_PROMPT,
     mapTravelTemplate: DEFAULT_MAP_TRAVEL_TEMPLATE,
     // Story requests: a `<music>` tag in a reply starts playback when the
@@ -287,6 +288,8 @@ export function settings() {
     for (const [key, value] of Object.entries(DEFAULTS)) {
         if (store.meziverse[key] === undefined) store.meziverse[key] = value;
     }
+
+    if (store.meziverse.mapAgentPrompt === LEGACY_MAP_PROMPT) store.meziverse.mapAgentPrompt = DEFAULT_MAP_PROMPT;
 
     // The old single immersive band became two layouts; the full-width
     // look is closest to Immersive A (boxes on their speaker's side).

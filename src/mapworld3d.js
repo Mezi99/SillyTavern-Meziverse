@@ -40,7 +40,9 @@ import { storyBounds } from './mapstage.js';
 import { buildMapPlaces } from './mapplaces.js';
 import { mapMode, settings } from './settings.js';
 import { worldStore } from './st.js';
-import { resolveWorldSpec } from './worldspec.js';
+import { daypart } from './scene.js';
+import { weatherAutoTag } from './terrainweather.js';
+import { WEATHERS, resolveWorldSpec } from './worldspec.js';
 
 const LOG = '[Meziverse world3d]';
 const DIST_UNIT = 92;      // world px per context-place distance unit
@@ -504,6 +506,16 @@ export function createWorld3d(host) {
         const rawRecord = worldStore();
         const spec = resolveWorldSpec(rawRecord);
         const world = spec.world;
+        // Re-evaluate the sky on every scene, including known stops with no agent call.
+        const scene = atlas?.observations?.at(-1);
+        if (Number.isFinite(scene?.hour)) {
+            const period = daypart(scene.hour);
+            world.atmosphere.time = period === 'golden' ? 'dusk' : period;
+        }
+        if (scene?.weatherTag || scene?.weather) {
+            const sky = weatherAutoTag(scene);
+            world.atmosphere.weather = sky === 'blizzard' ? 'snow' : WEATHERS.includes(sky) ? sky : 'clear';
+        }
         const arch = world.architecture;
         const chatSeedText = `${rawRecord ? world.name : ''}|${world.genre}|${world.era}|${host.lastSignature?.() || ''}`.slice(0, 96);
         const rng = randFrom(hashStr(chatSeedText) || 7);
@@ -2460,6 +2472,7 @@ export function createWorld3d(host) {
         fx.storm = weather === 'storm';
         fx.stormSeed = data.seed || 0;
         if (weather === 'rain' || weather === 'storm' || weather === 'snow') {
+            const seedRnd = randFrom(data.seed || 7);
             const isSnow = weather === 'snow';
             const count = isSnow ? 640 : weather === 'storm' ? 960 : 780;
             const positions = new Float32Array(count * (isSnow ? 3 : 6));

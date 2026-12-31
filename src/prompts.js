@@ -1,3 +1,5 @@
+import { resolveWorldSpec, nextContextId, unexpandedStops } from './worldspec.js';
+
 /**
  * The words we send to models: every prompt core the extension ships, the
  * answer contracts appended around them, and the pure stitchers that build a
@@ -546,7 +548,7 @@ export function djSystemPrompt({ core = DEFAULT_DJ_PROMPT, mode = 'orchestra' } 
  * `mapAgentSystemPrompt` and are appended by code, so an edit never breaks
  * parsing or invents a shape the renderer cannot draw.
  */
-export const DEFAULT_MAP_PROMPT = `You are the world designer for an interactive story's 3D map. You read the story the way a production designer reads a script: the scene tags name where and when the story is, the narration names how that world looks, sounds, smells and builds. You write the visual spec a 3D renderer turns into a miniature living place - patches of a real 3D world around the places the story has reached.
+export const LEGACY_MAP_PROMPT = `You are the world designer for an interactive story's 3D map. You read the story the way a production designer reads a script: the scene tags name where and when the story is, the narration names how that world looks, sounds, smells and builds. You write the visual spec a 3D renderer turns into a miniature living place - patches of a real 3D world around the places the story has reached.
 
 How to design:
 - The story's own world decides everything. Read the tags (date, time, weather, location chain), the prose, the character and place names, the technology, the dress, the architecture, the climate, the culture. A street in modern Brooklyn, a Kyoto shrine town in 1994, a desert trading post, a deep-space station and a high-fantasy citadel must never look alike. If the story does not say, invent something fitting and specific that does not contradict it.
@@ -560,10 +562,12 @@ How to design:
 - Match atmosphere to the story's current time and weather when the story says; otherwise choose what belongs to this place and season.
 - Keep every hex colour a plain #rrggbb. Use only the enum values the answer format lists; unknown values are replaced by defaults.`;
 
+export const DEFAULT_MAP_PROMPT = `Design miniature destinations for the story's World3D map. Read the geography, setting, culture, architecture and era from the story. Give buildings varied, plausible floors, footprints, roofs, windows and colours. Use a coherent palette with readable contrast between ground, roads and buildings. Keep the setting distinct from the mood of a particular scene.
+Choose useful, varied destinations that could lead to different kinds of encounters. Describe permanent physical features and established associations or habits in one or two short sentences. A familiar afternoon haunt is useful. Current occupants, recent footprints, spilled coffee, weather, the present hour and ongoing events will go stale. Never invent plot outcomes.`;
+
+/** The scope is code-owned even with a custom creative prompt. */
 /** What the renderer can draw: the answer contract, code-owned. */
-const MAP_ANSWER_FORMAT = `Answer with one JSON object and nothing else. Top-level keys (omit what did not change on a turn update):
-{
-  "world": {
+const MAP_WORLD_FIELDS = `  "world": {
     "name": "short name of this world or city",
     "genre": "modern"|"scifi"|"fantasy"|"historical"|"horror"|"other",
     "era": "a few words, e.g. 'present day', 'star age', 'feudal Japan'",
@@ -572,22 +576,20 @@ const MAP_ANSWER_FORMAT = `Answer with one JSON object and nothing else. Top-lev
     "materials": { "wall": "#rrggbb", "roof": "#rrggbb", "trim": "#rrggbb", "glass": "#rrggbb", "road": "#rrggbb" },
     "architecture": { "style": "brick"|"concrete"|"glass"|"timber"|"stone"|"adobe"|"metal"|"crystal"|"organic"|"mixed", "roof": "flat"|"gable"|"hip"|"dome"|"spire"|"pagoda"|"sawtooth"|"mixed", "minHeight": 1-12, "maxHeight": 1-40, "detail": 0-1 },
     "terrain": { "relief": 0-1, "water": 0-1, "green": 0-1, "rock": 0-1, "pattern": "grassy"|"urban"|"sandy"|"rocky"|"snowy"|"industrial"|"alien"|"farmland" },
-    "atmosphere": { "time": "dawn"|"day"|"dusk"|"night", "weather": "clear"|"overcast"|"rain"|"fog"|"snow"|"storm"|"wind", "fog": 0-1, "sun": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" },
+    "atmosphere": { "fog": 0-1, "sun": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" },
     "density": 0-1,
     "landmarks": [ { "name": "a distinctive far sight of this world", "kind": "tower"|"spire"|"dome"|"wall"|"statue"|"arch"|"bridge"|"towerblock"|"tree"|"rock"|"ruin"|"sign"|"other", "dir": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw", "dist": 8-30, "height": 2-12, "color": "#rrggbb" } ]
   },
-  "places": {
+`;
+
+const MAP_ANSWER_FORMAT = `  "places": {
     "<map place id from <mapPlaces>, e.g. n4>": { "kind": "house"|"apartment"|"shop"|"tower"|"office"|"school"|"temple"|"shrine"|"castle"|"station"|"factory"|"warehouse"|"dock"|"park"|"garden"|"plaza"|"bridge"|"stadium"|"hangar"|"ruin"|"outdoor"|"other", "floors": 1-24, "footprint": 0.6-3, "roof": "flat"|"gable"|"hip"|"dome"|"spire"|"pagoda"|"sawtooth"|"none", "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "landmark": true|false, "windows": true|false, "trees": 0-12, "note": "a few words" }
   },
   "context": {
-    "c1": { "name": "short place name", "kind": "same vocabulary as places", "description": "1-2 sentences: what it is and why one would walk in", "at": "<map place id or 'now'>", "dir": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw", "dist": 1.2-9, "floors": 1-24, "footprint": 0.6-3, "roof": "a roof enum", "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "travelable": true }
-  },
-  "removeContext": ["c ids to delete"],
-  "removePlaces": ["map place ids to delete"],
-  "promote": [ { "atlasId": "<map place id the story now stands at>", "contextId": "c id that became this place" } ]
+    "c1": { "name": "short place name", "kind": "same vocabulary as places", "description": "durable description", "location": "exact parent chain | name", "lot": "exact name", "locationTag": "Indoor"|"Outdoor", "at": "exact requested anchor id", "dir": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw", "dist": 1.2-9, "floors": 1-24, "footprint": 0.6-3, "roof": "a roof enum", "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "travelable": true }
+  }
 }
-"places" is keyed ONLY by map place ids from <mapPlaces> (the "- <id> | Lot:" and "- <id> | Place:" lines). Never key it by an inner location id (floors, wings, rooms, attachments) - style the lot as one place instead. "context.at" and "promote.atlasId" use map place ids or "now" too.
-Use context ids like "c1", "c2" continuing from the ids already in <worldContext>. Do not reuse an existing context id for a different place. Keep it compact: the whole world block only on REBUILD or when the world setting changes; on turn updates omit unchanged blocks and send only what changed. "promote" is only for a <traveledTo> place when its destination now appears in <mapPlaces>.`;
+Use the task's exact anchor IDs. Never add, remove or change other places. Each context entry is a new independent building or outdoor destination. Never suggest rooms, wings, attached grounds, people, events or transport. Copy the anchor's chain up to but excluding its name, then append the new name. The anchor means nearby, never inside. Set lot to the new name, or "" for a standalone outdoor location without a lot. Use Indoor or Outdoor for arrival. Avoid duplicates anywhere in the geography. Descriptions must remain useful many turns later, independent of the current time, weather or action. Time and weather come from scene tags.`;
 
 /** The default travel message pasted into SillyTavern's composer. */
 export const DEFAULT_MAP_TRAVEL_TEMPLATE = `I head to {name}. {description}`;
@@ -598,7 +600,96 @@ export const DEFAULT_MAP_TRAVEL_TEMPLATE = `I head to {name}. {description}`;
  *
  * @param {{core?:string}} [options]
  */
-export function mapAgentSystemPrompt({ core = DEFAULT_MAP_PROMPT } = {}) {
+export function mapAgentSystemPrompt({ core = DEFAULT_MAP_PROMPT, includeWorld = true } = {}) {
     const base = typeof core === 'string' && core.trim() ? core.trim() : DEFAULT_MAP_PROMPT;
-    return `${base}\n\n${MAP_ANSWER_FORMAT}`;
+    return `${base}\n\nAnswer with one JSON object and nothing else.\n{\n${includeWorld ? MAP_WORLD_FIELDS : ''}${MAP_ANSWER_FORMAT}`;
+}
+
+const indoorTag = value => (value === 'indoor' ? 'indoor' : value === 'outdoor' ? 'outdoor' : 'location');
+
+function placeBlock(place, isNew = false) {
+    const lines = [];
+    const title = place.kind === 'lot' ? 'Lot' : 'Place';
+    const headerNow = place.isNow && !(place.nowInside && place.nowInside.length) ? ' [NOW]' : '';
+    lines.push(`- ${place.id} | ${title}: ${place.name}${headerNow}${isNew ? ' [NEW]' : ''}`);
+    if (place.chainText) lines.push('    chain: ' + place.chainText);
+    if (place.kind === 'lot') {
+        for (const inner of place.inner || []) {
+            lines.push(`    ${indoorTag(inner.indoor)}: ${inner.chainText}${inner.isNow ? ' [NOW]' : ''}`);
+        }
+        if (!(place.inner || []).length) lines.push('    (no inner locations known)');
+    }
+    return lines.join('\n');
+}
+
+/**
+ * Builds the Map Agent's user prompt from the structured snapshot.
+ *
+ * @param {object} input
+ * @param {'rebuild'|'turn'} input.mode
+ * @param {string} input.story
+ * @param {string} input.last
+ * @param {object} input.snapshot mapAgentSnapshot() result
+ * @param {object|null} input.world existing stored record
+ * @param {object} [input.anchor] single eligible stop for automatic requests
+ */
+export function buildMapAgentPrompt({ mode, story, last, snapshot, world, anchor }) {
+    const places = snapshot?.places || [];
+    const now = snapshot?.now || null;
+    const current = resolveWorldSpec(world);
+    const parts = [];
+    const rebuild = mode === 'rebuild';
+    if (!rebuild && !anchor) return '';
+    const anchors = rebuild ? unexpandedStops(snapshot, world) : [anchor];
+    const ids = anchors.map(p => p.id).join(', ');
+    const task = rebuild
+        ? `REBUILD world and style every numbered map place. Generate neighbours only for these narrated stops: ${ids || 'none'}.`
+        : `TURN update for ${anchor.id} (${anchor.name}) only. Write only places.${anchor.id} and context entries with at="${anchor.id}". ${world ? 'Omit world.' : 'Include the initial world design.'}`;
+    parts.push(`<task>${task} For each requested stop add 4 to 6 new destinations, starting at ${nextContextId(current.context)}. Inner locations are reference only.</task>`);
+
+    const nowLines = [];
+    const meta = [
+        snapshot?.date ? `date: ${snapshot.date}` : '',
+        snapshot?.time ? `time: ${snapshot.time}` : '',
+        snapshot?.weather ? `weather: ${snapshot.weather}` : '',
+    ].filter(Boolean).join(' | ');
+    if (meta) nowLines.push(meta);
+    if (now) {
+        nowLines.push(`Current location: ${now.chainText}`);
+        if (now.placeId) {
+            const title = now.placeKind === 'lot' ? 'Lot' : 'Place';
+            nowLines.push(`Current map place: ${now.placeId} | ${title}: ${now.placeName}${now.inside ? ` (inside: ${now.roomChainText})` : ''}`);
+        } else {
+            nowLines.push('Current map place: (none - the exact location is not a map place)');
+        }
+    }
+    if (nowLines.length) parts.push(`<current>\n${nowLines.join('\n')}\n</current>`);
+
+    const mapLines = (rebuild ? places : [anchor]).map(place => placeBlock(place, place.id === anchor?.id));
+    const geography = new Set(places.flatMap(p => [
+        p.chainText, ...(p.inner || []).map(inner => inner.fullChain),
+    ]));
+    for (const c of Object.values(current.context)) {
+        const near = places.find(p => p.id === c.at);
+        const chain = c.location || [...(near?.chain.slice(0, -1) || []), c.name].join(' | ');
+        geography.add(chain);
+    }
+    parts.push(`<knownLocations>\n${[...geography].join('\n')}\n</knownLocations>`);
+    if (snapshot?.knownOnly?.length) {
+        mapLines.push('', 'Other known locations with no map place (context only):');
+        for (const item of snapshot.knownOnly) mapLines.push(`- ${item.chainText}`);
+    }
+    if (snapshot?.transports?.length) {
+        mapLines.push('', 'Transports (context only - not land map places, never add them to "places"):');
+        for (const t of snapshot.transports) mapLines.push(t.inner.length ? `${t.name} (${t.inner.join(', ')})` : t.name);
+    }
+    parts.push(`<mapPlaces>\n${mapLines.join('\n')}\n</mapPlaces>`);
+
+    if (world) {
+        const { name, genre, era, summary, architecture, materials } = current.world;
+        parts.push(`<worldNow>${JSON.stringify({ name, genre, era, summary, architecture, materials })}</worldNow>`);
+    }
+    parts.push(`<story>\n${story || '(no story yet)'}\n</story>`);
+    if (last) parts.push(`<latestTurn>\n${last}\n</latestTurn>`);
+    return parts.join('\n\n');
 }

@@ -96,50 +96,25 @@ test('buildMapAgentPrompt follows the KnownLocations grouping and never prints i
     assert.ok(!/wewing|wing:|room:/.test(prompt), 'no invented wing/room role labels');
 });
 
-test('buildMapAgentPrompt puts date/time/weather and the traveledTo instruction in place', () => {
+test('turn prompt requires an explicit stop and combines geography without leaking suggestion status', () => {
     const { atlas, classes, lots, layout, nowId } = fixture();
-    const structure = buildMapPlaces(atlas, layout, { classes, lots, nowId });
-    const prompt = buildMapAgentPrompt({
-        mode: 'turn',
-        story: 'User: Later on the street.',
-        last: 'Narrator: Later on the street.',
-        snapshot: { ...structure, date: 'Monday, November 11, 2024', time: '07:14', weather: 'Clear' },
-        world: { world: { name: 'Red Hook' }, places: { n1: { kind: 'school' } } },
-        traveledTo: { id: 'c2', name: 'Red Hook Diner', description: 'A chrome diner.' },
-    });
+    const snapshot = { ...buildMapPlaces(atlas, layout, { classes, lots, nowId }),
+        date: 'Monday, November 11, 2024', time: '07:14', weather: 'Clear' };
+    const anchor = snapshot.places.find(p => p.name === 'Red Hook High School');
+    const world = { places: { [anchor.id]: { kind: 'school' } },
+        context: { c2: { name: 'Diner', at: anchor.id, description: 'A chrome diner.' } } };
+    const input = { mode: 'turn', story: 'User: Earlier', last: 'Narrator: Latest', snapshot, world };
+    assert.equal(buildMapAgentPrompt(input), '');
+    const prompt = buildMapAgentPrompt({ ...input, anchor });
     assert.match(prompt, /date: Monday, November 11, 2024 \| time: 07:14 \| weather: Clear/);
-    assert.match(prompt, /<traveledTo id="c2">Red Hook Diner: A chrome diner\.<\/traveledTo>/);
-    assert.match(prompt, /<worldNow>/);
-    assert.match(prompt, /TURN update/);
-    assert.match(prompt, /Never write places entries for floors, wings, rooms or other inner locations/);
-});
-
-test('turn prompt asks for context only around newly appeared map places and restores worldContext', () => {
-    const { atlas, classes, lots, layout, nowId } = fixture();
-    const structure = buildMapPlaces(atlas, layout, { classes, lots, nowId });
-    const school = structure.places.find(p => p.name === 'Red Hook High School');
-    const van = structure.places.find(p => p.name === 'Van Brunt Street');
-
-    // all map places known already -> no context, no [NEW]
-    const storedAll = {
-        world: { name: 'Red Hook' },
-        places: Object.fromEntries(structure.places.map(p => [p.id, { kind: 'other' }])),
-        context: { c1: { id: 'c1', name: 'Diner', kind: 'shop', at: school.id, dir: 'e', dist: 2, description: 'A diner.' } },
-    };
-    const settled = buildMapAgentPrompt({ mode: 'turn', story: 'x', last: 'y', snapshot: { ...structure, date: '', time: '', weather: '' }, world: storedAll });
-    assert.match(settled, /no new map places appeared this turn\. Do NOT add new context places/);
-    assert.ok(!/\[NEW\]/.test(settled));
-    assert.match(settled, /<worldContext>\nContext places already written/);
-    assert.match(settled, /c1 \| Diner \| shop \| at /);
-
-    // a new lot appears (school missing from stored world)
-    const storedMissing = { ...storedAll, places: { [van.id]: { kind: 'other' } } };
-    const grew = buildMapAgentPrompt({ mode: 'turn', story: 'x', last: 'y', snapshot: { ...structure, date: '', time: '', weather: '' }, world: storedMissing });
-    assert.match(grew, new RegExp(`- ${school.id} \\| Lot: Red Hook High School \\[NEW\\]`));
-    assert.match(grew, new RegExp(`- ${van.id} \\| Place: Van Brunt Street\\n`));
-    assert.match(grew, /these map places just appeared this turn: n4 \(Red Hook High School\)/);
-    assert.match(grew, /add 4 to 6 context places around each new map place only/);
-    assert.ok(!grew.includes(`- ${van.id} | Place: Van Brunt Street [NEW]`));
+    assert.ok(prompt.includes('only places.' + anchor.id));
+    assert.equal(prompt.match(/\[NEW\]/g).length, 1);
+    const geography = prompt.split('<knownLocations>')[1].split('</knownLocations>')[0];
+    assert.ok(geography.includes(anchor.chainText));
+    assert.ok(geography.includes('USA | New York City | Brooklyn | Diner'));
+    assert.ok(!prompt.includes('worldContext') && !prompt.includes('A chrome diner.'));
+    assert.ok(prompt.includes('starting at c3'));
+    assert.match(prompt, /<latestTurn>\nNarrator: Latest/);
 });
 
 test('buildMapAgentPrompt lists transports as context only, outside the places bullets', () => {
