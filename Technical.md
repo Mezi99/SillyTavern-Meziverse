@@ -427,3 +427,11 @@ MapAgentFeature starts from 3DMap_Module d275066 plus the released cf47ab1 walki
 ### Baseline verification
 
 The local branch sample had 57 messages, 71 usable observations and 28 tagged response endings. In each of two successive three-scene replies the middle scene was walking transit and only the third tag marked a stop. The following untagged reply supplied no new stop. The fixture stays outside Git. Run node --test and compare the installed clone's exact HEAD after each patch. Never infer the build from the branch label alone.
+
+## Phase 1 — World3D destinations and first stops
+
+World3D keeps two lookups. A bedroom and the apartment rooftop both have the building as their placeOf anchor. For destinationOf the bedroom resolves to the building and the explicitly outdoor rooftop resolves to itself. Outdoor pins around a building indicate membership only. Their positions do not describe the physical layout. Zoom in to separate overlapping labels. The building keeps its ground ring while the exact outdoor pin shows the current position.
+
+The snapshot includes destinations with the full chain, lot, locationTag and enclosing placeId. The separate World3D context can now persist these address fields for a suggestion. The at field identifies proximity. A structured suggestion has to use an established parent chain and end at its own standalone site. An independent outdoor place can have an empty lot. Legacy records without addresses remain readable. Nothing from context is appended to KnownLocations.
+
+firstStopForReply accepts an explicit chat message index and optional previously expanded atlas keys. The snapshot excludes background-only history and user or system turns from first stops. Only a final land observation can supply the candidate. A pass-through remains on the map without consuming a later first stop. A room or outdoor attachment resolves to its lot for this decision. The helper is tested separately. Phase 2 must still connect it before generation, constrain the merge and request structured suggestions. Travel cards and promotion follow separately.

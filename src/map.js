@@ -782,6 +782,7 @@ export function mapAgentSnapshot() {
         classes,
         lots,
         nowId: derived?.nowId || last?.nodeId || '',
+        messages: atlasFromTags ? chatMessages() : [],
     });
     return {
         ...structure,

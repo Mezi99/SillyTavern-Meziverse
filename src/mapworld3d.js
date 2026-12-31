@@ -579,7 +579,7 @@ export function createWorld3d(host) {
             const seedKey = node.id;
             const defaultsFloors = Math.round(arch.minHeight + (arch.maxHeight - arch.minHeight) * rnd01('floors', seedKey, node.fold));
             const style = {
-                kind: override?.kind ?? 'other',
+                kind: override?.kind ?? (mp.kind === 'place' && mp.indoor === 'outdoor' ? 'outdoor' : 'other'),
                 floors: clampNum(override?.floors ?? defaultsFloors, 1, 24),
                 footprint: clampNum(override?.footprint ?? (0.85 + rnd01('fp', seedKey) * 0.3), 0.5, 3.5),
                 roof: override?.roof ?? arch.roof,
@@ -615,7 +615,7 @@ export function createWorld3d(host) {
                 kind: mp.kind,
                 x: anchor.x,
                 y: anchor.y,
-                isNow: mp.isNow,
+                isNow: mp.isNow && structure.destinationOf[nowId] === mp.id,
                 visits: node.visits.length,
                 stops: node.stops || 0,
                 indoor: mp.indoor || '',
@@ -634,6 +634,30 @@ export function createWorld3d(host) {
                     pushAnchor(anchor.x + Math.cos(a) * d, anchor.y + Math.sin(a) * d);
                 }
             }
+        }
+
+        // Outdoor children get selectable pins around the footprint, never
+        // duplicate buildings, neighbourhoods or road endpoints.
+        const attachments = [];
+        const byLot = new Map();
+        for (const target of structure.destinations) {
+            if (target.id === target.placeId) continue;
+            if (!byLot.has(target.placeId)) byLot.set(target.placeId, []);
+            byLot.get(target.placeId).push(target);
+        }
+        for (const parent of places) {
+            const group = byLot.get(parent.id) || [];
+            group.forEach((target, i) => {
+                const node = atlas.nodes[target.id];
+                const angle = 2 * Math.PI * i / group.length;
+                const radius = Math.max(90, Math.hypot(parent.halfW, parent.halfD) + 32, group.length * 22);
+                attachments.push({
+                    ...target, x: parent.x + Math.cos(angle) * radius, y: parent.y + Math.sin(angle) * radius,
+                    isNow: target.id === nowId, isSelected: host.selectedKey() === target.key,
+                    visits: node.visits.length, stops: node.stops || 0,
+                    style: { note: parent.name }, attachment: true,
+                });
+            });
         }
 
         /* geographic containers (regions, cities, areas) stay quiet territory labels */
@@ -657,7 +681,7 @@ export function createWorld3d(host) {
             });
         }
 
-        const nowPlace = places.find(place => place.isNow) || null;
+        const nowPlace = attachments.find(p => p.isNow) || places.find(place => place.isNow) || null;
         const nowAnchor = nowPlace ? { x: nowPlace.x, y: nowPlace.y } : anchorForId(structure.now?.placeId || nowId) || storyCenter;
 
         /* context places (the Map Agent's surroundings) */
@@ -772,7 +796,7 @@ export function createWorld3d(host) {
         };
 
         return {
-            spec, world, record: rawRecord ? rawRecord : {}, places, context, landmarks, territories, structure,
+            spec, world, record: rawRecord ? rawRecord : {}, places, attachments, context, landmarks, territories, structure,
             bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, island,
             anchors: flatAnchors, nowId, nowPlace,
             empty: !rawRecord || (!rawRecord.world && !places.length),
@@ -1975,7 +1999,7 @@ export function createWorld3d(host) {
 
         /* the current map place: an accent ring on the ground around its pad */
         for (const p of data.places) {
-            if (!p.isNow) continue;
+            if (!p.isNow && data.nowPlace?.placeId !== p.id) continue;
             const inner = Math.max(28, Math.max(p.halfW, p.halfD) + 14);
             const ringGeo = new THREE.RingGeometry(inner, inner + 4.2, 64);
             const ringMat = new THREE.MeshBasicMaterial({
@@ -2588,8 +2612,8 @@ export function createWorld3d(host) {
         const frag = document.createDocumentFragment();
 
         // story places: photo medallion + name; prioritise now, selected and visited
-        const story = data.places.slice().sort((a, b) => (b.isNow ? 1e6 : 0) + (b.isSelected ? 5e5 : 0) + b.visits * 10 + b.stops * 25 - ((a.isNow ? 1e6 : 0) + (a.isSelected ? 5e5 : 0) + a.visits * 10 + a.stops * 25));
-        for (const p of story.slice(0, 64)) {
+        const story = data.places.concat(data.attachments).sort((a, b) => (b.isNow ? 1e6 : 0) + (b.isSelected ? 5e5 : 0) + b.visits * 10 + b.stops * 25 - ((a.isNow ? 1e6 : 0) + (a.isSelected ? 5e5 : 0) + a.visits * 10 + a.stops * 25));
+        for (const p of story) {
             const el = document.createElement('button');
             el.type = 'button';
             el.className = `mz-w3d-label is-place${p.isNow ? ' is-now' : ''}${p.isSelected ? ' is-sel' : ''}${p.style.landmark ? ' is-landmark' : ''}`;
@@ -2622,7 +2646,7 @@ export function createWorld3d(host) {
             el.append(nameEl, pin);
             el.title = p.style.note ? `${p.name} \u2014 ${p.style.note}` : p.name;
             frag.append(el);
-            const zTop = GROUND_Z + (p.plan ? p.height + 7 : p.height + roofHeightFor(p.style.roof, p.halfW * 2, p.halfD * 2, p.height) + 3);
+            const zTop = GROUND_Z + (p.attachment ? 8 : p.plan ? p.height + 7 : p.height + roofHeightFor(p.style.roof, p.halfW * 2, p.halfD * 2, p.height) + 3);
             const lbl = {
                 el, x: p.x, y: p.y, z: zTop, key: p.key, id: p.id, kind: 'place', isNow: p.isNow, isSelected: p.isSelected,
                 baseBudget: 400 + Math.min(200, p.visits * 4 + p.stops * 3) + (p.style.landmark ? 40 : 0),

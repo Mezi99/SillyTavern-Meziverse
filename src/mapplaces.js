@@ -81,14 +81,14 @@ const childNodes = (atlas, node) => (node?.children || [])
  *
  * @param {object} atlas buildAtlas output
  * @param {object|null} layout layoutAtlas output (plan layout)
- * @param {{classes?:Map<string,string>|null, lots?:{ids:Set<string>}|null, overrides?:Map<string,boolean>|null, nowId?:string}} [options]
+ * @param {{classes?:Map<string,string>|null, lots?:{ids:Set<string>}|null, overrides?:Map<string,boolean>|null, nowId?:string, messages?:Array<object>}} [options]
  * @returns {object}
  */
-export function buildMapPlaces(atlas, layout, { classes = null, lots = null, overrides = null, nowId = '' } = {}) {
+export function buildMapPlaces(atlas, layout, { classes = null, lots = null, overrides = null, nowId = '', messages = null } = {}) {
     const nodes = atlas?.nodes || {};
     const empty = {
         places: [], transports: [], placeOf: {}, knownIds: [], knownOnly: [], now: null,
-        lotIds: [], nowId: '',
+        destinations: [], destinationOf: {}, firstStops: new Map(), lotIds: [], nowId: '',
     };
     if (!Object.keys(nodes).length) return empty;
 
@@ -106,6 +106,12 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
     const compare = compareNodes(orderIndex);
     const items = layout?.items || {};
     const stood = stoodPlaces(atlas);
+
+    // A direct outdoor scene remains a destination even if later scenes
+    // give it children. Never infer outdoor access from a descendant.
+    const outdoors = new Set((atlas.observations || [])
+        .filter(o => !o.moving && !o.transit && o.locationTag === 'outdoor')
+        .map(o => o.nodeId));
 
     const lotOf = id => {
         for (let at = nodes[id]; at; at = at.parentId ? nodes[at.parentId] : null) {
@@ -129,7 +135,7 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
         const node = nodes[id];
         if (!node || node.kind === 'mobile' || node.kind === 'transient') continue;
         if (lotOf(id) || transportAncestor(nodes, id)) continue;
-        if (childNodes(atlas, node).length) continue;   // a stood container is not a physical map place
+        if (!outdoors.has(id) && childNodes(atlas, node).length) continue;
         otherIds.add(id);
     }
 
@@ -287,8 +293,38 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
         transports.push({ name: mobile.name, inner });
     }
 
+    // Travel and expansion share a parent identity but not a hit target.
+    const destinationOf = { ...placeOf };
+    const destinations = [];
+    for (const place of places) {
+        const lot = place.kind === 'lot' ? place.name : '';
+        destinations.push({
+            id: place.id, key: place.key, name: place.name, placeId: place.id,
+            location: place.chainText, lot, locationTag: place.indoor === 'indoor' ? 'Indoor' : 'Outdoor',
+        });
+        for (const inner of place.inner) {
+            if (!outdoors.has(inner.id)) continue;
+            destinationOf[inner.id] = inner.id;
+            destinations.push({
+                id: inner.id, key: inner.key, name: inner.name, placeId: place.id,
+                location: inner.fullChain, lot, locationTag: 'Outdoor',
+            });
+        }
+    }
+
+    // Rebuild from the current branch's narrated endings. Intermediate
+    // observations never consume the first stop, even on a multi-scene turn.
+    const firstStops = new Map();
+    for (const o of atlas.observations || []) {
+        if (!o.last || o.transit || o.moving) continue;
+        const reply = messages?.[o.at.msgIndex];
+        if (messages && (!reply || reply.is_user || reply.is_system)) continue;
+        const key = nodes[placeOf[o.nodeId]]?.key;
+        if (key && !firstStops.has(key)) firstStops.set(key, o.at.msgIndex);
+    }
+
     return {
-        places,
+        places, destinations, destinationOf, firstStops,
         transports,
         placeOf,
         knownIds: places.map(place => place.id),
@@ -297,6 +333,13 @@ export function buildMapPlaces(atlas, layout, { classes = null, lots = null, ove
         lotIds: [...lotIds],
         nowId: nowNodeId,
     };
+}
+
+/** One candidate for the explicit completed reply, never the atlas fallback.
+ * expandedKeys contains stable atlas keys of previously expanded anchors. */
+export function firstStopForReply(map, msgIndex, expandedKeys = new Set()) {
+    if (!Number.isInteger(msgIndex) || msgIndex < 0) return null;
+    return map.places.find(p => map.firstStops.get(p.key) === msgIndex && !expandedKeys.has(p.key)) || null;
 }
 
 /* ---------- the Map Agent's prompt (pure) ---------- */

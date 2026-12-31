@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { buildAtlas, extractObservations, layoutAtlas } from '../src/mapdata.js';
 import { classifyPlaces, resolveLots } from '../src/maplots.js';
-import { buildMapAgentPrompt, buildMapPlaces } from '../src/mapplaces.js';
+import { buildMapAgentPrompt, buildMapPlaces, firstStopForReply } from '../src/mapplaces.js';
 
 const scene = (location, { indoor = true, lot = '' } = {}) => '<scene date="Monday, November 11, 2024" time="07:14" '
     + `weather="Cold, 4°C" weatherTag="Clear" location="${location}" locationTag="${indoor ? 'Indoor' : 'Outdoor'}"`
@@ -200,4 +200,58 @@ test('lot-only scenes and new rooms retain one building identity, while outdoor 
     assert.deepEqual(atlas.observations.map(o => o.locationTag), ['indoor','indoor','outdoor','outdoor']);
     assert.equal(map.now.placeName, lot);
     for (const o of atlas.observations) assert.equal(map.placeOf[o.nodeId], map.now.placeId);
+});
+
+function travelMap(messages) {
+    return buildMapPlaces(buildAtlas(extractObservations(messages)), null, { messages });
+}
+
+test('bedroom targets its building, outdoor descendants have separate targets and one shared first stop', () => {
+    const lot = 'South Apartments';
+    const prefix = 'Country | City | District | ' + lot;
+    const map = travelMap(['Bedroom', 'Parking', 'Roof', 'Kitchen', ''].map((room, i) => ({
+        mes: scene(prefix + (room ? ' | ' + room : ''), { lot, indoor: i !== 1 && i !== 2 }),
+    })));
+    assert.deepEqual(map.destinations.map(d => d.name), [lot, 'Parking', 'Roof']);
+    const building = firstStopForReply(map, 0);
+    assert.equal(building.name, lot);
+    for (const inner of building.inner) {
+        const outdoor = ['Parking', 'Roof'].includes(inner.name);
+        assert.equal(map.destinationOf[inner.id], outdoor ? inner.id : building.id);
+        const target = map.destinations.find(d => d.id === map.destinationOf[inner.id]);
+        assert.equal(target.lot, lot);
+        assert.equal(target.location, outdoor ? inner.fullChain : prefix);
+        assert.equal(target.locationTag, outdoor ? 'Outdoor' : 'Indoor');
+    }
+    for (const i of [1, 2, 3, 4]) assert.equal(firstStopForReply(map, i), null);
+});
+
+test('pass-through qualifies only at a later stop, never on a terminal walk, ride or untagged turn', () => {
+    const outside = name => scene('Country | City | District | ' + name, { indoor: false });
+    const ride = medium => outside('En Route | ' + (medium === 'Walk' ? 'Lane' : 'Taxi'))
+        .replace(' />', ' transportMedium="' + medium + '" />');
+    const map = travelMap([
+        { mes: outside('Square') + outside('Beach') },
+        { mes: outside('Square') + ride('Walk') },
+        { mes: outside('Square') + ride('Car') },
+        { mes: 'No tags.' },
+        { mes: outside('Square'), is_user: true },
+        { mes: outside('Square'), is_system: true },
+        { mes: outside('Square') },
+        { mes: outside('Beach') },
+    ]);
+    assert.equal(firstStopForReply(map, 0).name, 'Beach');
+    for (const i of [1, 2, 3, 4, 5, 7, 8]) assert.equal(firstStopForReply(map, i), null);
+    const square = firstStopForReply(map, 6);
+    assert.equal(square.name, 'Square');
+    const shifted = travelMap([{ mes: outside('Hill') }, { mes: outside('Square') }]);
+    const old = firstStopForReply(shifted, 1);
+    assert.notEqual(old.id, square.id);
+    assert.equal(firstStopForReply(map, 6, new Set([old.key])), null);
+});
+
+test('outdoor locations remain destinations when the chain later gains children', () => {
+    const root = 'Country | City | District | Beach';
+    const map = travelMap([root, root + ' | Jetty'].map(location => ({ mes: scene(location, { indoor: false }) })));
+    assert.deepEqual(map.destinations.map(d => d.name), ['Beach', 'Jetty']);
 });

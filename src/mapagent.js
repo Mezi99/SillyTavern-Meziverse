@@ -212,6 +212,7 @@ async function askAgent(mode) {
         const merged = mergeWorldSpec(world, delta, {
             mode,
             knownIds,
+            sites: snapshot.places,
             placeAlias: snapshot.placeOf || null,
             newPlaceIds: mode === 'turn' ? newPlaceIds : null,
             nowPlaceId: snapshot.now?.placeId || '',

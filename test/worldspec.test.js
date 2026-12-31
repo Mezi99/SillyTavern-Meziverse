@@ -264,3 +264,32 @@ test('mergeWorldSpec is defensive: junk answers change nothing harmful', () => {
     assert.deepEqual(Object.keys(junk.places), ['n1']);
     assert.deepEqual(Object.keys(junk.context), ['c1']);
 });
+
+test('standalone suggestion address survives saving and editing independently of proximity', () => {
+    const sites = ['Park', 'Museum'].map((name, i) => ({
+        id: 'n' + i, name, chain: ['City', 'North', name], chainText: 'City | North | ' + name,
+    }));
+    const shop = { at: 'n0', name: 'Books', lot: 'Books', locationTag: 'Indoor', location: 'City|North|Books' };
+    const merged = mergeWorldSpec(null, { context: {
+        c1: shop,
+        c2: { ...shop, name: 'books', lot: 'books', location: 'City | North | books' },
+        c3: { ...shop, location: 'City | North | Park | Books' },
+        c4: { ...shop, lot: 'Park' },
+        c5: { ...shop, name: 'Museum', lot: 'Museum', location: 'City | North | Museum' },
+        c6: { ...shop, location: 'City | Unknown | Books' },
+        c7: { ...shop, locationTag: 'Inside' },
+        c8: { ...shop, name: 'Beach', location: 'City | North | Beach', lot: '', locationTag: 'Outdoor' },
+        c9: { name: 'Legacy', at: 'n0' },
+    } }, { sites });
+    assert.deepEqual(Object.keys(merged.context), ['c1', 'c8', 'c9']);
+    const saved = resolveWorldSpec(JSON.parse(JSON.stringify(merged)));
+    const edited = mergeWorldSpec(saved, { context: { c1: { description: 'Old shop' } } }, { sites });
+    const target = edited.context.c1;
+    assert.equal(target.at, 'n0');
+    assert.equal(target.location, 'City | North | Books');
+    assert.equal(target.lot, 'Books');
+    assert.equal(target.locationTag, 'Indoor');
+    assert.equal(target.description, 'Old shop');
+    assert.equal(edited.context.c8.lot, '');
+    assert.equal(edited.context.c9.location, undefined);
+});

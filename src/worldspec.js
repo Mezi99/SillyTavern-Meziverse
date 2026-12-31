@@ -102,12 +102,39 @@ export function cleanPlace(raw, base = DEFAULT_PLACE) {
     };
 }
 
+// A suggested site is independent. Its proximity anchor never becomes
+// its containing lot. Older records lack these fields and stay readable.
+function suggestionTarget({ location, name, lot, locationTag }) {
+    if (typeof location !== 'string' || location.length > 1024 || /[<>"\r\n]/.test(location)) return null;
+    const chain = location.split('|').map(s => s.trim());
+    if (chain.some(s => !s || /^en route$/i.test(s)) || chain.at(-1) !== name) return null;
+    if (locationTag !== 'Indoor' && locationTag !== 'Outdoor') return null;
+    if (lot !== name && !(locationTag === 'Outdoor' && lot === '')) return null;
+    return { location: chain.join(' | '), lot, locationTag };
+}
+
+function validSuggestion(target, sites, context) {
+    const path = target.location.toLowerCase();
+    if (Object.values(context).some(c => c.id !== target.id && c.location?.toLowerCase() === path)) return false;
+    if (!sites) return true;
+    const anchor = sites.find(p => p.id === target.at);
+    if (!anchor) return false;
+    const parent = target.location.split(' | ').slice(0, -1).join(' | ');
+    // Neighbours can cross a district boundary. Reuse an established
+    // geographic parent verbatim, without nesting under a story building.
+    if (!sites.some(p => p.chain.slice(0, -1).join(' | ') === parent)) return false;
+    return !sites.some(p => p.chainText.toLowerCase() === path);
+}
+
 /** A context (neighbour) place entry, fully valid. */
 export function cleanContext(raw, base = DEFAULT_CONTEXT) {
     const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const name = text(src.name, 60, base.name);
+    const target = suggestionTarget({ ...base, ...src, name });
     return {
+        ...target,
         id: base.id,
-        name: text(src.name, 60, base.name),
+        name,
         kind: enumOf(src.kind, PLACE_KINDS, base.kind),
         description: text(src.description, 260, base.description),
         at: typeof src.at === 'string' && src.at.trim() ? src.at.trim().slice(0, 32) : base.at,
@@ -263,7 +290,7 @@ export function nextContextId(existing) {
  *   `nowPlaceId` pins "now" anchors to the actual current map place.
  * @returns {{world:object, places:object, context:object, updatedAt:number}}
  */
-export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, placeAlias = null, newPlaceIds = null, nowPlaceId = '', now = Date.now() } = {}) {
+export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, placeAlias = null, newPlaceIds = null, sites = null, nowPlaceId = '', now = Date.now() } = {}) {
     const current = resolveWorldSpec(base);
     const src = delta && typeof delta === 'object' && !Array.isArray(delta) ? delta : {};
     const known = knownIds instanceof Set ? knownIds : Array.isArray(knownIds) ? new Set(knownIds) : null;
@@ -318,6 +345,8 @@ export function mergeWorldSpec(base, delta, { mode = 'turn', knownIds = null, pl
             };
             const cleaned = cleanContext({ ...(item && typeof item === 'object' ? item : {}), id }, { ...baseCtx, id });
             cleaned.at = resolveAt(cleaned.at);
+            const structured = baseCtx.location || ['location', 'lot', 'locationTag'].some(k => item?.[k] !== undefined);
+            if (structured && (!cleaned.location || !validSuggestion(cleaned, sites, context))) continue;
             // on a turn, new context places are allowed only around map places
             // that just appeared (a new lot); existing places gain no new neighbours
             if (mode === 'turn' && newIds && !existed && !newIds.has(cleaned.at)) continue;
