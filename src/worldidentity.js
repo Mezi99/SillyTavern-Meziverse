@@ -46,6 +46,7 @@ export function reconcileWorld(record, snapshot) {
     const dormant = {};
     const promoted = {};
     const expanded = new Set(Array.isArray(record.expandedKeys) ? record.expandedKeys : []);
+    const manual = new Set(Array.isArray(record.manualKeys) ? record.manualKeys : []);
     const all = { ...previous.dormant, ...current.context };
     const order = new Intl.Collator('en', { numeric: true });
     let count = 0;
@@ -69,7 +70,8 @@ export function reconcileWorld(record, snapshot) {
                 keys[site.id] = site.key;
                 places[site.id] ??= cleanPlace({ ...item, note: item.description });
             }
-        } else if (!anchor || (expanded.has(anchorKey) && !snapshot.firstStops.has(anchorKey))) {
+        } else if (!anchor || (expanded.has(anchorKey) && !snapshot.firstStops.has(anchorKey)
+            && !(manual.has(anchorKey) && snapshot.narratedKeys.has(anchorKey)))) {
             // The generating stop disappeared or became a pass-through.
             dormant[id] = bound;
         } else if (count >= 140) {

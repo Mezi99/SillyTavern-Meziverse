@@ -1,4 +1,4 @@
-import { resolveWorldSpec, nextContextId, unexpandedStops } from './worldspec.js';
+import { resolveWorldSpec, nextContextId, unexpandedStops, PLACE_KINDS, ROOFS } from './worldspec.js';
 
 /**
  * The words we send to models: every prompt core the extension ships, the
@@ -582,11 +582,12 @@ const MAP_WORLD_FIELDS = `  "world": {
   },
 `;
 
-const MAP_ANSWER_FORMAT = `  "places": {
+const MAP_PLACE_FIELDS = `  "places": {
     "<map place id from <mapPlaces>, e.g. n4>": { "kind": "house"|"apartment"|"shop"|"tower"|"office"|"school"|"temple"|"shrine"|"castle"|"station"|"factory"|"warehouse"|"dock"|"park"|"garden"|"plaza"|"bridge"|"stadium"|"hangar"|"ruin"|"outdoor"|"other", "floors": 1-24, "footprint": 0.6-3, "roof": "flat"|"gable"|"hip"|"dome"|"spire"|"pagoda"|"sawtooth"|"none", "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "landmark": true|false, "windows": true|false, "trees": 0-12, "note": "a few words" }
   },
-  "context": {
-    "c1": { "name": "short place name", "kind": "same vocabulary as places", "description": "durable description", "location": "exact parent chain | name", "lot": "exact name", "locationTag": "Indoor"|"Outdoor", "at": "exact requested anchor id", "dir": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw", "dist": 1.2-9, "floors": 1-24, "footprint": 0.6-3, "roof": "a roof enum", "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "travelable": true }
+`;
+const mapAnswerFormat = firstId => `  "context": {
+    "${firstId}": { "name": "short place name", "kind": ${PLACE_KINDS.map(k => JSON.stringify(k)).join('|')}, "description": "durable description", "location": "exact parent chain | name", "lot": "exact name", "locationTag": "Indoor"|"Outdoor", "at": "exact requested anchor id", "dir": "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw", "dist": 1.2-9, "floors": 1-24, "footprint": 0.6-3, "roof": ${ROOFS.map(r => JSON.stringify(r)).join('|')}, "wall": "#rrggbb", "roofColor": "#rrggbb", "accent": "#rrggbb", "travelable": true }
   }
 }
 Use the task's exact anchor IDs. Never add, remove or change other places. Each context entry is a new independent building or outdoor destination. Never suggest rooms, wings, attached grounds, people, events or transport. Copy the anchor's chain up to but excluding its name, then append the new name. The anchor means nearby, never inside. Set lot to the new name, or "" for a standalone outdoor location without a lot. Use Indoor or Outdoor for arrival. Avoid duplicates anywhere in the geography. Descriptions must remain useful many turns later, independent of the current time, weather or action. Time and weather come from scene tags.`;
@@ -616,9 +617,9 @@ LocationTag: {locationTag})`;
  *
  * @param {{core?:string}} [options]
  */
-export function mapAgentSystemPrompt({ core = DEFAULT_MAP_PROMPT, includeWorld = true } = {}) {
+export function mapAgentSystemPrompt({ core = DEFAULT_MAP_PROMPT, includeWorld = true, nearby = false, world = null } = {}) {
     const base = typeof core === 'string' && core.trim() ? core.trim() : DEFAULT_MAP_PROMPT;
-    return `${base}\n\nAnswer with one JSON object and nothing else.\n{\n${includeWorld ? MAP_WORLD_FIELDS : ''}${MAP_ANSWER_FORMAT}`;
+    return `${base}\n\nAnswer with one JSON object and nothing else.\n{\n${includeWorld ? MAP_WORLD_FIELDS : ''}${nearby ? '' : MAP_PLACE_FIELDS}${mapAnswerFormat(nextContextId({ ...world?.identity?.dormant, ...world?.context }))}`;
 }
 
 const indoorTag = value => (value === 'indoor' ? 'indoor' : value === 'outdoor' ? 'outdoor' : 'location');
@@ -642,7 +643,7 @@ function placeBlock(place, isNew = false) {
  * Builds the Map Agent's user prompt from the structured snapshot.
  *
  * @param {object} input
- * @param {'rebuild'|'turn'} input.mode
+ * @param {'rebuild'|'turn'|'nearby'} input.mode
  * @param {string} input.story
  * @param {string} input.last
  * @param {object} input.snapshot mapAgentSnapshot() result
@@ -658,11 +659,13 @@ export function buildMapAgentPrompt({ mode, story, last, snapshot, world, anchor
     if (!rebuild && !anchor) return '';
     const anchors = rebuild ? unexpandedStops(snapshot, world) : [anchor];
     const ids = anchors.map(p => p.id).join(', ');
-    const requested = world?.identity?.promoted?.[anchor?.id]
+    const requested = mode === 'nearby' || world?.identity?.promoted?.[anchor?.id]
         ? 'context entries' : `places.${anchor?.id} and context entries`;
     const task = rebuild
         ? `REBUILD world and style every numbered map place. Generate neighbours only for these narrated stops: ${ids || 'none'}.`
-        : `TURN update for ${anchor.id} (${anchor.name}) only. Write only ${requested} with at="${anchor.id}". ${world ? 'Omit world.' : 'Include the initial world design.'}`;
+        : mode === 'nearby'
+            ? `MANUAL request for ${anchor.name} only. Write context entries with at="${anchor.id}". Keep world and places unchanged. The current scene may be elsewhere.`
+            : `TURN update for ${anchor.id} (${anchor.name}) only. Write only ${requested} with at="${anchor.id}". ${world ? 'Omit world.' : 'Include the initial world design.'}`;
     parts.push(`<task>${task} For each requested stop add 4 to 6 new destinations, starting at ${nextContextId({ ...world?.identity?.dormant, ...current.context })}. Inner locations are reference only.</task>`);
 
     const nowLines = [];
@@ -683,7 +686,7 @@ export function buildMapAgentPrompt({ mode, story, last, snapshot, world, anchor
     }
     if (nowLines.length) parts.push(`<current>\n${nowLines.join('\n')}\n</current>`);
 
-    const mapLines = (rebuild ? places : [anchor]).map(place => placeBlock(place, place.id === anchor?.id));
+    const mapLines = (rebuild ? places : [anchor]).map(place => placeBlock(place, mode === 'turn' && place.id === anchor?.id));
     const geography = new Set(places.flatMap(p => [
         p.chainText, ...(p.inner || []).map(inner => inner.fullChain),
     ]));

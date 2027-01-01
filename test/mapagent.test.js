@@ -291,3 +291,65 @@ test('passing a suggested location promotes it without an API call until the fir
     assert.equal(calls.length, 1);
     assert.equal(agent.worldRecordView().context.c2.at, books.id);
 });
+
+test('a transit ending skips automatic neighbours but the selected intermediate lot can be expanded explicitly', async () => {
+    reset();
+    const ride = scene('En Route', 'Scooter', 'Outdoor').replace(' />', ' transportMedium="Other" />');
+    push(scene('Cafe'));
+    push(scene('House', 'Main Room') + ride);
+    const snapshot = mapAgentSnapshot();
+    const house = snapshot.places.find(p => p.name === 'House');
+    const cafe = snapshot.places.find(p => p.name === 'Cafe');
+    const offer = { id: house.id, key: house.key, known: true, chatId: 'demo' };
+    ctx.chatMetadata.meziverse = { world: { world: { name: 'Existing world' }, places: { [house.id]: { floors: 2 } } } };
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 0);
+    assert.ok(!snapshot.firstStops.has(house.key));
+    assert.ok(snapshot.narratedKeys.has(house.key));
+    await agent.suggestNearby({ ...offer, key: 'stale' });
+    assert.equal(calls.length, 0);
+    prefs.mapAgentAuto = false;
+    const dest = { name: 'Library', location: 'USA | City | Library', lot: 'Library',
+        locationTag: 'Indoor', description: 'A library with tall windows.' };
+    ctx.generateRaw = async req => {
+        calls.push(req);
+        return JSON.stringify({ world: { name: 'Wrong' }, places: { [house.id]: { floors: 15 } },
+            context: { c1: { ...dest, at: cafe.id }, c2: { ...dest, at: house.id } } });
+    };
+    const merged = await agent.suggestNearby(offer);
+    assert.match(calls[0].prompt, /MANUAL request for House only/);
+    assert.doesNotMatch(calls[0].systemPrompt, /"places":|"world":/);
+    assert.equal(merged.world.name, 'Existing world');
+    assert.equal(merged.places[house.id].floors, 2);
+    assert.deepEqual(Object.keys(merged.context), ['c2']);
+    assert.equal(merged.context.c2.at, house.id);
+    assert.match(agent.mapAgentStatus().status, /1 new suggestion near House/);
+    await agent.suggestNearby(offer);
+    assert.equal(calls.length, 1);
+    ctx.chat.pop();
+    mapAgentSnapshot();
+    assert.deepEqual(agent.worldRecordView().context, {});
+    push(scene('House', 'Door') + ride);
+    mapAgentSnapshot();
+    assert.equal(agent.worldRecordView().context.c2.name, 'Library');
+    prefs.mapAgentAuto = true;
+    push(scene('House'));
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 1);
+});
+
+test('manual rebuild distinguishes a style change from zero suggestions and a rejected manual reply can retry', async () => {
+    reset();
+    push(scene('Hall'));
+    const hall = mapAgentSnapshot().places[0];
+    const offer = { id: hall.id, key: hall.key, known: true, chatId: 'demo' };
+    await agent.suggestNearby(offer);
+    assert.equal(agent.worldRecordView(), null);
+    assert.match(agent.mapAgentStatus().status, /No valid new suggestions/);
+    ctx.generateRaw = async () => JSON.stringify({ places: { [hall.id]: { floors: 3 } } });
+    await agent.rebuildWorld();
+    assert.match(agent.mapAgentStatus().status, /0 new suggestions · 1 place style changed/);
+    assert.equal(agent.worldRecordView().places[hall.id].floors, 3);
+    await agent.rebuildWorld();
+    assert.match(agent.mapAgentStatus().status, /0 new suggestions · 0 place styles changed/);
+});

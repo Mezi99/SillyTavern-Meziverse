@@ -102,6 +102,7 @@ export function resetMapAgentPacing() {
     lastStatus = '';
     lastError = '';
     lastRequest = null;
+    announce('status');
 }
 
 /**
@@ -133,6 +134,7 @@ export function initMapAgent({ isOpen } = {}) {
     window.addEventListener('meziverse-map-agent', event => {
         const action = event.detail?.action;
         if (action === 'rebuild') rebuildWorld().catch(error => console.warn(`${LOG} rebuild failed`, error));
+        else if (action === 'nearby') suggestNearby(event.detail.offer).catch(error => console.warn(LOG, error));
         else if (action === 'travel') {
             const { offer, edit, report } = event.detail;
             const error = submitTravel(offer, edit);
@@ -168,8 +170,15 @@ export async function rebuildWorld() {
     return askAgent('rebuild');
 }
 
-async function askAgent(mode) {
-    if (!mapAgentOn() || !currentChatId() || (busy && mode === 'rebuild')) return null;
+export async function suggestNearby(offer) {
+    if (!offer?.known || !offer.key || offer.chatId !== currentChatId() || !mapOn()
+        || !uiIsOpen() || mapMode() !== 'world3d') return null;
+    return askAgent('nearby', offer);
+}
+
+async function askAgent(mode, offer = null) {
+    const nearby = mode === 'nearby';
+    if (!mapAgentOn() || !currentChatId() || (busy && mode !== 'turn')) return null;
     const index = chatMessages().length - 1;
     const reply = chatMessages()[index];
     if (mode === 'turn' && (!reply || reply.is_user || reply.is_system)) return null;
@@ -183,6 +192,16 @@ async function askAgent(mode) {
     const stored = worldStore();
     const world = reconcileWorld(stored, snapshot);
     let anchor = null;
+    if (nearby) {
+        anchor = snapshot.places.find(p => p.key === offer.key && p.id === offer.id);
+        if (!anchor || !snapshot.narratedKeys.has(anchor.key) || world?.expandedKeys?.includes(anchor.key)
+            || Object.values(world?.context || {}).some(c => c.at === anchor.id && c.location)) return null;
+        if (Object.keys(world?.context || {}).length >= 140) {
+            lastStatus = 'World3D already has 140 active suggestions.';
+            announce('status');
+            return null;
+        }
+    }
     if (mode === 'turn') {
         if (snapshot.signature === lastTurnSig) return null;
         lastTurnSig = snapshot.signature;
@@ -195,16 +214,20 @@ async function askAgent(mode) {
     active?.controller?.abort();
     busy = true;
     lastError = '';
-    lastStatus = mode === 'rebuild' ? 'Map Agent: describing the world\u2026' : 'Map Agent: updating the scene\u2026';
+    lastStatus = nearby ? `Finding places near ${anchor.name}…` : mode === 'rebuild' ? 'Map Agent: describing the world\u2026' : 'Map Agent: updating the scene\u2026';
     announce('status');
     // a provider that stalls must not lock the agent's busy flag forever: the
     // signal frees this caller after two minutes even if the wire call keeps going
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const token = { controller };
     active = token;
-    const fresh = () => active === token && chatId === currentChatId() && mapAgentOn()
-        && (mode === 'rebuild' || autoEnabled()) && mapAgentSnapshot()?.signature === snapshot.signature
-        && worldStore() === stored;
+    const fresh = () => {
+        const enabled = nearby ? mapOn() && mapMode() === 'world3d' : mode === 'rebuild' || autoEnabled();
+        const valid = active === token && chatId === currentChatId() && mapAgentOn() && enabled
+            && mapAgentSnapshot()?.signature === snapshot.signature && worldStore() === stored;
+        if (!valid && active === token) lastStatus = 'Map changed during the request. Result discarded.';
+        return valid;
+    };
     const stallTimer = controller ? setTimeout(() => controller.abort(), 120000) : 0;
     try {
         const count = Math.trunc(settings().mapAgentHistory);
@@ -214,7 +237,7 @@ async function askAgent(mode) {
             : await readStory({ turns, budget: STORY_BUDGET });
         if (!fresh() || controller?.signal.aborted) return null;
         const request = {
-            systemPrompt: mapAgentSystemPrompt({ core: mapAgentPrompt(), includeWorld: mode === 'rebuild' || !world }),
+            systemPrompt: mapAgentSystemPrompt({ core: mapAgentPrompt(), includeWorld: !nearby && (mode === 'rebuild' || !world), nearby, world }),
             prompt: mapAgentUserPrompt({
                 mode,
                 story: read.story,
@@ -243,11 +266,24 @@ async function askAgent(mode) {
             announce('status', { error: true });
             return null;
         }
-        const merged = reconcileWorld(mergeAgentAnswer(world, delta, snapshot, anchor), snapshot);
+        const merged = reconcileWorld(mergeAgentAnswer(world, delta, snapshot, anchor, { nearby }), snapshot);
+        const previous = resolveWorldSpec(world);
+        const added = Object.keys(merged.context).filter(id => !previous.context[id]).length;
+        const changed = Object.entries(merged.places).filter(([id, style]) =>
+            JSON.stringify(previous.places[id]) !== JSON.stringify(style)).length;
+        const designChanged = JSON.stringify(previous.world) !== JSON.stringify(merged.world);
+        if (nearby && !added) {
+            lastStatus = `No valid new suggestions for ${anchor.name}. Try again.`;
+            return null;
+        }
         const saved = saveWorldRecord(merged);
         if (saved === 'failed') throw new Error('Could not save the world to this chat.');
-        lastStatus = `World updated (${saved})${mode === 'rebuild' ? ' \u00b7 rebuilt' : ''}`;
-        announce('updated', { saved, mode });
+        const countLabel = `${added} new suggestion${added === 1 ? '' : 's'}`;
+        const result = mode === 'rebuild'
+            ? `${countLabel} · ${changed} place style${changed === 1 ? '' : 's'} changed · ${designChanged ? merged.world.name : 'World design unchanged'}`
+            : `${countLabel} near ${anchor.name}`;
+        lastStatus = saved === 'memory-only' ? 'Unsaved · ' + result : result;
+        announce('updated', { saved, mode, focusKey: nearby ? anchor.key : null });
         announce('status');
         return merged;
     } catch (error) {

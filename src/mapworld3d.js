@@ -40,7 +40,7 @@ import { storyBounds } from './mapstage.js';
 import { buildMapPlaces } from './mapplaces.js';
 import { promotedAnchors } from './worldidentity.js';
 import { travelOffer } from './maptravel.js';
-import { mapMode, settings, mapTravelTemplate } from './settings.js';
+import { mapMode, settings, mapTravelTemplate, mapAgentOn } from './settings.js';
 import { worldStore, currentChatId, stComposer } from './st.js';
 import { daypart } from './scene.js';
 import { weatherAutoTag } from './terrainweather.js';
@@ -327,7 +327,11 @@ export function createWorld3d(host) {
 
     function refreshStatus() {
         if (!statusEl) return;
-        const detail = (typeof window !== 'undefined' && window.__mzMapAgentStatus) || null;
+        const detail = window.__mzMapAgentStatus;
+        const rebuild = hudEl?.querySelector('[data-mz-w3d="rebuild"]');
+        if (rebuild) rebuild.disabled = !!detail?.busy;
+        const nearby = cardEl?.querySelector('[data-mz-w3d="nearby"]');
+        if (nearby) nearby.disabled = !!detail?.busy;
         const idle = worldMeta ? `${worldMeta.name}${worldMeta.era ? ` \u00b7 ${worldMeta.era}` : ''}` : '';
         statusEl.textContent = detail?.status || (isReady() ? idle : loadState === 'failed' ? '3D unavailable \u2014 showing the diorama' : 'Loading 3D\u2026');
     }
@@ -370,6 +374,12 @@ export function createWorld3d(host) {
         const preview = cardEl.querySelector('details');
         preview.hidden = !!offer.reason;
         preview.open = false;
+        const nearby = cardEl.querySelector('[data-mz-w3d="nearby"]');
+        const site = known && model.structure.places.find(p => p.id === id);
+        nearby.hidden = !site || !mapAgentOn() || !model.structure.narratedKeys.has(site.key)
+            || model.record.expandedKeys?.includes(site.key)
+            || Object.values(model.spec.context).some(c => c.at === id && c.location);
+        nearby.disabled = !!window.__mzMapAgentStatus?.busy;
         const draft = !!stComposer()?.value.trim();
         const travel = cardEl.querySelector('[data-mz-w3d="travel"]');
         const edit = cardEl.querySelector('[data-mz-w3d="draft"]');
@@ -402,7 +412,7 @@ export function createWorld3d(host) {
                 <div class="mzc-w3d-labels"></div>
                 <div class="mz-w3d-hud" data-mz-w3d-hud>
                     <span class="mz-w3d-hud-dot" aria-hidden="true"></span>
-                    <button type="button" class="mz-w3d-btn" data-mz-w3d="rebuild" title="Ask the Map Agent to describe the whole world again">Rebuild world</button>
+                    <button type="button" class="mz-w3d-btn" data-mz-w3d="rebuild" title="Restyle the world and fill missing neighbourhoods at final stops. For one place, use Suggest nearby on its card.">Rebuild world</button>
                     <button type="button" class="mz-w3d-btn" data-mz-w3d="json" aria-expanded="false" title="Show the Map Agent's world spec">World JSON</button>
                     <span class="mz-w3d-status" data-mz-w3d-status role="status" aria-live="polite"></span>
                 </div>
@@ -417,6 +427,7 @@ export function createWorld3d(host) {
                         <button type="button" class="mz-w3d-travel" data-mz-w3d="travel">Travel here</button>
                         <button type="button" class="mz-w3d-travel is-draft" data-mz-w3d="draft">Edit draft</button>
                     </div>
+                    <button type="button" class="mz-w3d-travel is-draft" data-mz-w3d="nearby" hidden title="Ask the Map Agent once for places near this destination without travelling">Suggest nearby</button>
                     <div class="mz-w3d-card-hint" role="status"></div>
                 </aside>
                 <div class="mz-w3d-loading" data-mz-w3d="loading">Building the world\u2026</div>`;
@@ -2718,7 +2729,7 @@ export function createWorld3d(host) {
         }
 
         // hierarchy labels: region, city, area/neighbourhood with a ground-anchor ring
-        for (const t of (data.territories || []).slice(0, 18)) {
+        for (const t of data.territories || []) {
             const level = Math.min(3, t.level ?? 0);
             const el = document.createElement('div');
             el.className = `mz-w3d-terr is-level-${level}`;
@@ -2899,6 +2910,12 @@ export function createWorld3d(host) {
         // declutter: higher-budget labels keep their spot, the rest fold away
         active.sort((a, b) => b.budget - a.budget);
         const placed = [];
+        // Small geographic hierarchies may share one point. Reserve the HUD
+        // before shifting their names so a label cannot slide behind it.
+        if (hudEl && !hudEl.hidden) {
+            placed.push({ x0: hudEl.offsetLeft, x1: hudEl.offsetLeft + hudEl.offsetWidth,
+                y0: hudEl.offsetTop, y1: hudEl.offsetTop + hudEl.offsetHeight });
+        }
         for (const item of active) {
             let collide = false;
             for (let i = 0; i < placed.length; i += 1) {
@@ -2909,7 +2926,7 @@ export function createWorld3d(host) {
             let dy = 0;
             if (collide && lbl.kind === 'terr') {
                 // region / area names slide upward or downward to avoid the pins
-                for (const step of [-1, 1, -2, 2, -3, 3, -4, 4]) {
+                for (const step of [-1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6]) {
                     const shift = step * (lbl.boxH + 5);
                     const ny0 = item.y0 + shift;
                     const ny1 = item.y1 + shift;
@@ -3465,7 +3482,6 @@ export function createWorld3d(host) {
             }
             const act = btn.dataset.mzW3d;
             if (act === 'rebuild') {
-                if (statusEl) statusEl.textContent = 'Map Agent: describing the world\u2026';
                 window.dispatchEvent(new CustomEvent('meziverse-map-agent', { detail: { action: 'rebuild' } }));
                 return;
             }
@@ -3475,6 +3491,12 @@ export function createWorld3d(host) {
             }
             if (act === 'jsonclose') { showJson(false); return; }
             if (act === 'cardclose') { hideCard(); return; }
+            if (act === 'nearby' && cardFor?.known && !btn.disabled) {
+                window.dispatchEvent(new CustomEvent('meziverse-map-agent', {
+                    detail: { action: 'nearby', offer: cardFor },
+                }));
+                return;
+            }
             if (act === 'travel' || act === 'draft') {
                 if (!cardFor || btn.disabled) return;
                 const report = error => {
@@ -3568,7 +3590,17 @@ export function createWorld3d(host) {
             if (type === 'updated') {
                 refreshStatus();
                 if (jsonEl && !jsonEl.hidden) updateJsonPanel();
+                const key = event.detail.focusKey;
                 hideCard();
+                if (key) requestAnimationFrame(() => {
+                    if (!world3dActive() || host.win()?.hidden || host.selectedKey() !== key) return;
+                    const site = model?.places.find(p => p.key === key);
+                    if (!site) return;
+                    const reach = Math.max(220, ...model.context.filter(c => c.at === site.id)
+                        .map(c => Math.hypot(c.x - site.x, c.y - site.y) + c.height));
+                    const { w, h } = stageSize();
+                    glideTo({ fx: site.x, fy: site.y, s: clampNum(Math.min(w, h) * 0.39 / reach, 0.2, 1.4) });
+                });
             }
             if (type === '3d-ready' || type === '3d-fallback') requestFrame();
         });
