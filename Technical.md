@@ -498,3 +498,15 @@ The same seven cases passed against independent in-memory copies of an 85-messag
 **Continuity limits.** A character death in a synthetic branch left the earlier library routine in the stored travel description. Legacy descriptions can also carry obsolete time-of-day details. Review affected drafts before sending. A future description-only refresh should preserve addresses and identities. The story clock also drifted before the recorded trip. Date and time in the current-location hint remain separate follow-up work.
 
 **Spatial continuity.** Reopening unchanged history three times at each of four story checkpoints produced stable positions in an isolated browser. Adding a transit landing and then an outdoor destination changed the district footprint. Atlas packing moved the district and its established lot, and the nearby suggestions followed. Returning to a known home added no footprint and positions held. Revisit World3D placement stability before refining buildings.
+
+## Phase 6 — World3D landscape and placement
+
+The first projection of a saved World3D record stores established site coordinates by full atlas key in `identity.positions`. Each new site inherits the displacement of the nearest saved site in its most specific shared territory. A bounded search separates newly translated centres. Dormant coordinates allow restoration after a swipe or deletion. Promoted sites continue to inherit their suggestion offset. The atlas, the other three modes and the narrator prompt never consume these coordinates. Chats without a world record use the current atlas until a record exists.
+
+The terrain follows clusters of sites. The sea between distant clusters represents unexplored space in the model. Islands have no geographic meaning. Urban and industrial ground uses world-coordinate noise, vegetation and graded coastlines. The fog layer darkens land beyond story sites. Suggestions remain selectable. Decorative distant landmarks are retained in the record but omitted from rendering because their original offsets can put them offshore.
+
+Local roads use overland journey legs, including consecutive legs through one shared territory hub. They collapse rooms into lots, deduplicate reverse trips and omit flights, sea, space, rail, different roots and spans over 680 map units. These are schematic curves without street-level routing or obstacle avoidance. The layer shares the Journeys toggle. It does not modify journey history.
+
+The first pass uses procedural facades, wider windows, lower pitched roofs, compact lot proportions and tree clusters. The local Downtown City kit has modular inset and trimmed windows in addition to whole buildings. Test modular pieces at close zoom separately before adding an asset dependency. No external models or new provider calls in this pass.
+
+An offline replay across five consecutive history checkpoints held the same saved Street Pocha coordinates through two atlas moves. The browser check toggled roads and fog in both directions. Automated coverage in test/worldidentity.test.js includes sibling placement, branch restoration and road filtering.

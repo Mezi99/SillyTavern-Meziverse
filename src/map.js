@@ -2131,11 +2131,19 @@ function syncLookChips() {
         button.disabled = flat;
         button.setAttribute('aria-disabled', String(flat));
         button.hidden = false;
+        const hint = button.querySelector('small');
+        if (hint) hint.textContent = use3dStage() ? 'Shades land beyond story locations' : 'Hides places not yet visited';
     });
     win.querySelectorAll('[data-mz-map-layer]').forEach(button => {
         const layer = button.dataset.mzMapLayer;
-        if (layer === 'trails') button.setAttribute('aria-pressed', String(!!trails));
-        else if (layer === 'flags') button.setAttribute('aria-pressed', String(!!flagsShown));
+        if (layer === 'trails') {
+            button.setAttribute('aria-pressed', String(!!trails));
+            const label = button.querySelector('.mz-map-rowtext');
+            if (label) {
+                label.firstChild.textContent = use3dStage() ? 'Local roads' : 'Journeys';
+                label.querySelector('small').textContent = use3dStage() ? 'Nearby routes from story journeys' : 'Where the story has travelled';
+            }
+        } else if (layer === 'flags') button.setAttribute('aria-pressed', String(!!flagsShown));
     });
     const fogOn = !flat && !!settings().mapTerrainFog;
     if (els.lcount) {
@@ -3902,7 +3910,7 @@ function wireWin() {
             const layer = button.dataset.mzMapLayer;
             if (layer === 'trails') trails = !trails;
             else if (layer === 'flags') flagsShown = !flagsShown;
-            else if (layer === 'fog' && (mapMode() === 'diorama' || settings().mapTerrain !== 'flat')) {
+            else if (layer === 'fog' && (stage.active() || settings().mapTerrain !== 'flat')) {
                 settings().mapTerrainFog = !settings().mapTerrainFog;
                 saveSettings();
             }

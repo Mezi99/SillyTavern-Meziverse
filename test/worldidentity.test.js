@@ -113,3 +113,38 @@ test('nested promotions use the original relative positions without changing the
     identity.dormant.c1.at = 'c';
     assert.deepEqual(promotedAnchors(positions, identity, offset), positions);
 });
+
+test('district growth, ID changes and branch restoration keep World3D sites fixed', () => {
+    const start = snapshot(origin);
+    start.places[0].anchor = { x: 25, y: 120 };
+    const initial = reconcileWorld({}, start);
+    const changed = snapshot(tag('Cafe'), origin);
+    const cafe = changed.places.find(p => p.name === 'Cafe');
+    const moved = changed.places.find(p => p.name === 'Park');
+    moved.anchor = { x: 500, y: -300 };
+    cafe.anchor = { x: 700, y: -300 };
+    const next = reconcileWorld(initial, changed);
+    const sites = next.identity.positions;
+    assert.deepEqual(sites[park.key], { x: 25, y: 120 });
+    assert.deepEqual(sites[cafe.key], { x: 225, y: 120 });
+    assert.deepEqual(moved.anchor, { x: 500, y: -300 });
+    assert.equal(reconcileWorld(next, changed), next);
+    const restored = reconcileWorld(reconcileWorld(next, start), changed);
+    assert.deepEqual(restored.identity.positions, sites);
+    assert.equal(initial.identity.positions[cafe.key], undefined);
+});
+
+test('World3D road layer uses unique local land journeys between lots', async () => {
+    const { localRoads } = await import('../src/mapworld3d.js');
+    const sites = ['a', 'b', 'c', 'd'].map((id, i) => ({
+        id, x: i === 2 ? 1500 : i * 100, y: 0, key: (i === 3 ? 'other/' : 'city/') + id,
+    }));
+    const routes = legs => localRoads(sites, { room: 'a' }, legs);
+    assert.deepEqual(routes([{ a: 'room', b: 'b' }, { a: 'b', b: 'a' }]), [[sites[0], sites[1]]]);
+    assert.deepEqual(routes([{ a: 'room', b: 'a' }, { a: 'a', b: 'c' }, { a: 'a', b: 'd' },
+        ...['ship', 'spaceship', 'train', 'plane'].map(medium => ({ a: 'a', b: 'b', mode: { medium } }))]), []);
+    const legs = [{ a: 'room', b: 'hub', at: [3] }, { a: 'hub', b: 'b', at: [4, 5] }];
+    assert.deepEqual(routes(legs), [[sites[0], sites[1]]]);
+    legs[0].mode = { medium: 'plane' };
+    assert.deepEqual(routes(legs), []);
+});

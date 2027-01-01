@@ -82,6 +82,8 @@ export function reconcileWorld(record, snapshot) {
     }
 
     const identity = { keys, anchors, dormant, promoted, styles: Object.fromEntries(styles) };
+    const positions = rememberSites(previous.positions, snapshot.places, promoted);
+    if (positions) identity.positions = positions;
     const next = { ...record, places, context, identity };
     return JSON.stringify(next) === JSON.stringify(record) ? record : next;
 }
@@ -108,4 +110,49 @@ export function promotedAnchors(positions, identity, offset) {
     }
     for (const id of Object.keys(identity.promoted)) locate(id);
     return out;
+}
+
+// Bind only the World3D projection. A growing plate may rotate around a
+// sibling on the atlas, but an established neighbourhood stays in place.
+// Promoted sites follow their original parent via promotedAnchors instead.
+function rememberSites(saved, places, promoted) {
+    const positions = new Map(Object.entries(saved || {}).filter(([, p]) =>
+        Number.isFinite(p?.x) && Number.isFinite(p?.y)));
+    const sites = places.filter(p => !promoted[p.id] && p.key &&
+        Number.isFinite(p.anchor?.x) && Number.isFinite(p.anchor?.y));
+    const fixed = sites.filter(p => positions.has(p.key));
+    const occupied = fixed.map(p => positions.get(p.key));
+    for (const site of sites) {
+        if (positions.has(site.key)) continue;
+        // Transfer the atlas displacement of the nearest established sibling
+        // in the most specific common territory. New roots keep atlas spacing.
+        const parts = site.key.split('/');
+        let best = 0, distance = Infinity, dx = 0, dy = 0;
+        for (const other of fixed) {
+            const path = other.key.split('/');
+            let depth = 0;
+            while (depth < parts.length - 1 && parts[depth] === path[depth]) depth++;
+            if (!depth || depth < best) continue;
+            const d = Math.hypot(site.anchor.x - other.anchor.x, site.anchor.y - other.anchor.y);
+            if (depth === best && d >= distance) continue;
+            best = depth;
+            distance = d;
+            const ref = positions.get(other.key);
+            dx = ref.x - other.anchor.x;
+            dy = ref.y - other.anchor.y;
+        }
+        const x = site.anchor.x + dx, y = site.anchor.y + dy;
+        let point = { x, y };
+        // Preserve the initial atlas on migration. Resolve conflicts introduced
+        // by translating new sites into a previously established district.
+        if (fixed.length) {
+            for (let i = 1; i <= 96 && occupied.some(p => Math.hypot(point.x - p.x, point.y - p.y) < 160); i++) {
+                const r = 95 * Math.sqrt(i);
+                point = { x: x + r * Math.cos(i * 2.4), y: y + r * Math.sin(i * 2.4) };
+            }
+        }
+        positions.set(site.key, point);
+        occupied.push(point);
+    }
+    return positions.size ? Object.fromEntries(positions) : null;
 }

@@ -5,7 +5,7 @@
  * dispatch between the two. It draws the map's map-level places (lots and
  * standalone places from mapplaces.js) as a hybrid illustrated 3D miniature:
  * an organic relief island with a painted ground map and sea, buildings,
- * roofs, roads, trees, far landmarks and agent-listed context places - all
+ * roofs, roads, trees, and agent-listed context places - all
  * driven by the Map Agent's `worldSpec` (chatMetadata.meziverse.world). No
  * genre heuristics live here: colours, architecture, atmosphere and
  * surroundings come from the agent's spec; this file only turns the spec into
@@ -52,7 +52,7 @@ const FLOOR_H = 25;        // world px per building floor
 const GROUND_Z = 1.2;      // top of the flat built-up ground (terrain flat zone is z=0)
 const WATER_Z = -9;
 const CAM_D = 6000;        // how far the orthographic camera sits back along its view axis
-const MARGIN = 300;
+const MARGIN = 700;
 const WINDOW_CAP = 2600;
 const PERF = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mz3dperf');
 const IS_COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -238,12 +238,6 @@ function smoothClosedPath(pts) {
     return `${d}Z`;
 }
 
-/** SVG polyline path for projected [x, y] points. */
-function openPath(pts) {
-    if (!pts || !pts.length) return '';
-    return pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('');
-}
-
 /** A deterministic double lightning flash returning 0..1 for the storm sky. */
 function stormFlash(nowSec, seed) {
     const period = 8.7 + (seed % 5) * 0.42;
@@ -256,11 +250,39 @@ function stormFlash(nowSec, seed) {
     return f;
 }
 
-/* ---------- the stage ---------- */
+/** Deduplicate local overland journeys at lot level. */
+export function localRoads(places, placeOf, legs) {
+    const sites = new Map(places.map(p => [p.id, p]));
+    const roads = new Map();
+    const endpoint = id => sites.get(placeOf[id] || id);
+    const connect = (a, b) => {
+        if (!a || !b || a === b || a.key.split('/')[0] !== b.key.split('/')[0]) return;
+        if (Math.hypot(a.x - b.x, a.y - b.y) > 680) return;
+        const pair = a.id < b.id ? [a, b] : [b, a];
+        roads.set(pair[0].id + ':' + pair[1].id, pair);
+    };
+    // A ride can land at a territory pin between two story sites. Use
+    // observation order, since deriveLegs groups both directions together.
+    const trips = [];
+    for (const leg of legs) {
+        const land = !['plane', 'ship', 'spaceship', 'train'].includes(leg.mode?.medium ?? leg.mode);
+        const a = endpoint(leg.a), b = endpoint(leg.b);
+        if (land) connect(a, b);
+        for (const index of leg.at || []) {
+            const hop = land && !!a !== !!b ? { site: a || b, hub: a ? leg.b : leg.a } : null;
+            trips.push({ index, hop });
+        }
+    }
+    trips.sort((a, b) => a.index - b.index);
+    let previous = null;
+    for (const { hop } of trips) {
+        if (hop && hop.hub === previous?.hub) connect(hop.site, previous.site);
+        previous = hop;
+    }
+    return [...roads.values()];
+}
 
-/**
- * @param {object} host map.js state getters and shared helpers (same shape as createDiorama's host)
- */
+/** @param {object} host map.js state getters and shared chart helpers */
 export function createWorld3d(host) {
     let camState = null;
     let rootEl = null;
@@ -299,7 +321,7 @@ export function createWorld3d(host) {
     let territoryLabels = []; // { el, x, y, z, key, priority }
     let labelNodes = [];      // every positioned label for the frame loop
     let mapmarksEl = null;    // svg overlay: territory loops + journey trails
-    let trailShapes = [];     // { el, pts: [{x,y,z}] }
+
     let territoryShapes = []; // { el, pts: [[x,y]], level }
     let worldMeta = null;     // { name, genre, era, summary, time, weather }
 
@@ -530,7 +552,7 @@ export function createWorld3d(host) {
         } catch { /* no window */ }
     }
 
-    /* ---------- model: story places, context places, landmarks ---------- */
+    /* ---------- model: story places, context places ---------- */
 
     function buildModel() {
         const atlas = host.atlas();
@@ -550,7 +572,7 @@ export function createWorld3d(host) {
             world.atmosphere.weather = sky === 'blizzard' ? 'snow' : WEATHERS.includes(sky) ? sky : 'clear';
         }
         const arch = world.architecture;
-        const chatSeedText = `${rawRecord ? world.name : ''}|${world.genre}|${world.era}|${host.lastSignature?.() || ''}`.slice(0, 96);
+        const chatSeedText = `${rawRecord ? world.name : ''}|${world.genre}|${world.era}`.slice(0, 96);
         const rng = randFrom(hashStr(chatSeedText) || 7);
         const nowId = derived?.nowId || '';
         const items = layout?.items || {};
@@ -581,7 +603,7 @@ export function createWorld3d(host) {
         /* anchors of the map places (lots + standalone places) */
         const originalAnchors = new Map();
         for (const mp of structure.places) {
-            const anchor = normAnchor(mp.anchor) || anchorOfItem(items[mp.id]) || normAnchor(layout?.anchor?.(mp.id));
+            const anchor = normAnchor(rawRecord?.identity?.positions?.[mp.key]) || normAnchor(mp.anchor) || anchorOfItem(items[mp.id]) || normAnchor(layout?.anchor?.(mp.id));
             if (anchor) originalAnchors.set(mp.id, anchor);
         }
         const identity = rawRecord?.identity;
@@ -606,13 +628,6 @@ export function createWorld3d(host) {
             seenAnchors.add(key);
             flatAnchors.push([x, y]);
         };
-        for (const it of layout?.order || []) {
-            const nid = it?.n?.id;
-            if (!nid) continue;
-            const pid = placeIds.has(nid) ? nid : (structure.placeOf?.[nid] || null);
-            if (!pid) continue;
-            pushAnchor(it.ax, it.ay);
-        }
         for (const anchor of placeAnchors.values()) pushAnchor(anchor.x, anchor.y);
 
         /* map-level places: one mass per lot and per standalone place */
@@ -647,9 +662,9 @@ export function createWorld3d(host) {
             if (isLot && mp.outline && Number.isFinite(mp.outline.w) && Number.isFinite(mp.outline.h)) {
                 // the lot's layout plate gives its site footprint; keep the mass
                 // inside the plate so a pad reads around it
-                const base = 0.3 * style.footprint;
-                halfW = clampNum(mp.outline.w * base, 24, 170);
-                halfD = clampNum(mp.outline.h * base, 24, 150);
+                const base = 0.24 * Math.sqrt(style.footprint);
+                halfW = clampNum(mp.outline.w * base, 27, 55 * Math.sqrt(style.footprint));
+                halfD = clampNum(mp.outline.h * base, 25, 48 * Math.sqrt(style.footprint));
             } else {
                 halfW = clampNum(34 * style.footprint, 16, 96);
                 halfD = halfW;
@@ -723,9 +738,11 @@ export function createWorld3d(host) {
             if (!kids.length) continue;
             const anchor = anchorOfItem(item) || anchorForId(node.id);
             if (!anchor) continue;
+            const members = places.filter(p => p.key.startsWith(node.key + '/'));
+            const center = axis => members.reduce((sum, p) => sum + p[axis], 0) / members.length;
             territories.push({
                 id: node.id, key: node.key, name: node.name, level: node.level,
-                x: anchor.x, y: anchor.y, z: GROUND_Z + 14,
+                x: members.length ? center('x') : anchor.x, y: members.length ? center('y') : anchor.y, z: GROUND_Z + 14,
                 priority: (node.level === 0 ? 1 : 2) + node.visits.length * 0.01,
             });
         }
@@ -756,67 +773,43 @@ export function createWorld3d(host) {
             pushAnchor(x, y);
         }
 
-        /* the world's far landmarks */
-        const landmarks = (world.landmarks || []).map((l, i) => {
-            const [dx, dy] = DIR_VEC[l.dir] || DIR_VEC.n;
-            const radius = 420 + rnd01('lmr', i, l.name) * 260;
-            return {
-                ...l, index: i,
-                x: storyCenter.x + dx * radius,
-                y: storyCenter.y + dy * radius,
-                radius,
-            };
-        });
-
         /* terrain extents around every place */
         let x0 = bounds.x0, x1 = bounds.x1, y0 = bounds.y0, y1 = bounds.y1;
         for (const [ax, ay] of flatAnchors) { x0 = Math.min(x0, ax); x1 = Math.max(x1, ax); y0 = Math.min(y0, ay); y1 = Math.max(y1, ay); }
-        for (const l of landmarks) { x0 = Math.min(x0, l.x); x1 = Math.max(x1, l.x); y0 = Math.min(y0, l.y); y1 = Math.max(y1, l.y); }
+        if (flatAnchors.length) {
+            bounds.x0 = x0 - 95;
+            bounds.x1 = x1 + 95;
+            bounds.y0 = y0 - 95;
+            bounds.y1 = y1 + 95;
+        }
         const cx = (x0 + x1) / 2;
         const cy = (y0 + y1) / 2;
         const halfW = Math.max(360, (x1 - x0) / 2 + MARGIN);
         const halfH = Math.max(300, (y1 - y0) / 2 + MARGIN);
 
-        /* the organic island around the map places (content-hugging, not the full grid) */
-        let ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity;
-        for (const [ax, ay] of flatAnchors) {
-            ax0 = Math.min(ax0, ax); ax1 = Math.max(ax1, ax);
-            ay0 = Math.min(ay0, ay); ay1 = Math.max(ay1, ay);
-        }
-        if (!Number.isFinite(ax0)) { ax0 = ax1 = storyCenter.x; ay0 = ay1 = storyCenter.y; }
-        const island = {
-            cx: (ax0 + ax1) / 2,
-            cy: (ay0 + ay1) / 2,
-            rx: Math.max(390, (ax1 - ax0) / 2 + 215),
-            ry: Math.max(325, (ay1 - ay0) / 2 + 215),
+        for (const p of attachments) pushAnchor(p.x, p.y);
+        const roads = localRoads(places, structure.placeOf, derived?.legs || []);
+        const distanceToSite = (x, y) => {
+            let d2 = Infinity;
+            for (let i = 0; i < flatAnchors.length; i++) {
+                const dx = flatAnchors[i][0] - x, dy = flatAnchors[i][1] - y;
+                d2 = Math.min(d2, dx * dx + dy * dy);
+            }
+            return Math.sqrt(d2);
         };
-
-        /* terrain height function: flat under every place/road, island coast and
-           sea outside, hills and inland basins on open land */
-        const flatSpan = 68;
-        const outerSpan = 400;
+        // Expanding coastlines surround settled clusters. Distant regions can
+        // now have open sea between them, independent of the camera bounds.
         const amp = 18 + world.terrain.relief * 105;
         const microAmp = 5 + world.terrain.relief * 12;
         const basinDepth = 20 + world.terrain.water * 62;
         const seabedDepth = 14 + world.terrain.water * 10;
         const seed = (hashStr(chatSeedText) ^ 0x9e3779b9) >>> 0;
         const zAt = (x, y) => {
-            // organic island silhouette: a noisy superellipse around the map places
-            const nfx = (x - island.cx) / island.rx;
-            const nfy = (y - island.cy) / island.ry;
-            const en = Math.pow(Math.pow(Math.abs(nfx), 2.6) + Math.pow(Math.abs(nfy), 2.6), 1 / 2.6);
-            const edge = (fbm(x / 560, y / 560, seed + 31, 2) - 0.5) * 0.30
-                + (fbm(x / 200, y / 200, seed + 41, 2) - 0.5) * 0.12;
-            const landness = 1 - (en + edge);
-            const coast = smoothstep(-0.10, 0.055, landness);
-
-            let minD = Infinity;
-            for (let i = 0; i < flatAnchors.length; i += 1) {
-                const f = flatAnchors[i];
-                const d = Math.hypot(x - f[0], y - f[1]);
-                if (d < minD) minD = d;
-            }
-            const outer = smoothstep(flatSpan, flatSpan + outerSpan, minD);
+            const minD = distanceToSite(x, y);
+            const edge = (fbm(x / 195, y / 195, seed + 31, 4) - 0.5) * 295
+                + (fbm(x / 65, y / 65, seed + 41, 2) - 0.5) * 80;
+            const coast = 1 - smoothstep(360, 535, minD + edge * smoothstep(345, 460, minD));
+            const outer = smoothstep(145, 370, minD);
             const n = fbm(x / 420, y / 420, seed, 3);
             const n2 = fbm(x / 780 + 17, y / 780 - 9, seed + 7, 2);
             const hills = (n * 0.75 + n2 * 0.35) * amp;
@@ -833,8 +826,8 @@ export function createWorld3d(host) {
         };
 
         return {
-            spec, world, record: rawRecord ? rawRecord : {}, places, attachments, context, landmarks, territories, structure,
-            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, island,
+            spec, world, record: rawRecord ? rawRecord : {}, places, attachments, context, territories, structure,
+            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, roads, distanceToSite,
             anchors: flatAnchors, nowId, nowPlace,
             empty: !rawRecord || (!rawRecord.world && !places.length),
         };
@@ -895,7 +888,6 @@ export function createWorld3d(host) {
         const ground = liftRgb(groundRaw, clampNum((0.4 - lumaRgb(groundRaw)) * 1.25, 0, 0.42));
         const roadRaw = rgbOf(world.materials.road);
         const road = liftRgb(roadRaw, clampNum((0.46 - lumaRgb(roadRaw)) * 1.15, 0, 0.4));
-        const trim = rgbOf(world.materials.trim);
         const accent = rgbOf(world.palette.accent);
         const greenTone = pattern === 'snowy' ? [172, 188, 191]
             : pattern === 'sandy' ? [154, 152, 100]
@@ -966,67 +958,31 @@ export function createWorld3d(host) {
             blot(x, y, rx, ry, color, alpha, rnd() * Math.PI);
         }
 
-        const drawGrid = (spacingWorld, streetAlpha, lineWorld) => {
-            const spacing = Math.max(22, spacingWorld * sx);
-            const diag = Math.hypot(cw, ch);
-            const cols = Math.ceil(diag / 2 / spacing) + 1;
-            const roadW = Math.max(4, lineWorld * sx);
-            ctx.save();
-            ctx.translate(cw / 2, ch / 2);
-            ctx.rotate((rnd() - 0.5) * 0.34);
-            // faint varied blocks
-            for (let gy = -cols; gy <= cols; gy += 1) {
-                for (let gx = -cols; gx <= cols; gx += 1) {
-                    const px = gx * spacing;
-                    const py = gy * spacing;
-                    if (Math.abs(px) > diag / 2 || Math.abs(py) > diag / 2) continue;
-                    const pick = rnd();
-                    const fill = pick < 0.3 ? road : pick < 0.6 ? light : pick < 0.82 ? dark : green;
-                    const a = pick < 0.82 ? 0.045 + rnd() * 0.06 : 0.08 + rnd() * 0.08;
-                    ctx.fillStyle = cssRgba(fill, a);
-                    ctx.fillRect(px, py, spacing, spacing);
-                }
-            }
-            ctx.lineCap = 'butt';
-            for (let k = -cols; k <= cols; k += 1) {
-                const pos = k * spacing;
-                ctx.strokeStyle = cssRgba(road, streetAlpha);
-                ctx.lineWidth = roadW;
-                ctx.beginPath(); ctx.moveTo(-diag, pos); ctx.lineTo(diag, pos); ctx.stroke();
-                ctx.beginPath(); ctx.moveTo(pos, -diag); ctx.lineTo(pos, diag); ctx.stroke();
-                ctx.strokeStyle = cssRgba(liftRgb(road, 0.22), 0.24);
-                ctx.lineWidth = Math.max(1, roadW * 0.16);
-                ctx.beginPath(); ctx.moveTo(-diag, pos - roadW * 0.5); ctx.lineTo(diag, pos - roadW * 0.5); ctx.stroke();
-                ctx.beginPath(); ctx.moveTo(pos - roadW * 0.5, -diag); ctx.lineTo(pos - roadW * 0.5, diag); ctx.stroke();
-            }
-            // pocket parks / green squares
-            const parkBlots = pattern === 'urban' ? 5 : 2;
-            for (let i = 0; i < parkBlots; i += 1) {
-                const x = (rnd() - 0.5) * cw * 0.95;
-                const y = (rnd() - 0.5) * ch * 0.95;
-                const r = Math.min(cw, ch) * (0.07 + rnd() * 0.1);
-                blot(x, y, r * 1.25, r, green, 0.2 + rnd() * 0.12, rnd());
-                blot(x, y, r * 0.7, r * 0.55, greenLight, 0.16, rnd());
-            }
-            ctx.restore();
-        };
-
         if (pattern === 'urban' || pattern === 'industrial') {
-            drawGrid(pattern === 'industrial' ? 190 : 138, pattern === 'industrial' ? 0.44 : 0.52, pattern === 'industrial' ? 17 : 13);
-            if (pattern === 'industrial') {
-                // rail lines / yard strokes
-                ctx.save();
-                for (let i = 0; i < 6; i += 1) {
-                    const y = rnd() * ch;
-                    ctx.strokeStyle = cssRgba(dark, 0.2);
-                    ctx.lineWidth = Math.max(1.5, 3 * sy);
-                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(cw, y + (rnd() - 0.5) * 60); ctx.stroke();
-                    ctx.strokeStyle = cssRgba(liftRgb(road, 0.25), 0.16);
-                    ctx.lineWidth = 1;
-                    ctx.beginPath(); ctx.moveTo(0, y + 3); ctx.lineTo(cw, y + 3 + (rnd() - 0.5) * 60); ctx.stroke();
+            // Paint irregular bands of moss, dry grass and stone in world
+            // coordinates so enlarging the map doesn't rescale the terrain.
+            const field = document.createElement('canvas');
+            field.width = Math.ceil(cw / 2);
+            field.height = Math.ceil(ch / 2);
+            const brush = field.getContext('2d');
+            const img = brush.createImageData(field.width, field.height);
+            const meadow = mixRgb([117, 137, 92], greenLight, 0.38);
+            const grove = mixRgb([42, 84, 69], greenDeep, 0.2);
+            const earth = mixRgb([177, 154, 111], base, 0.4);
+            for (let j = 0; j < field.height; j++) {
+                for (let i = 0; i < field.width; i++) {
+                    const x = worldX0 + 2 * i / sx, y = worldY0 + 2 * j / sy;
+                    const grain = fbm(x / 33, y / 33, data.seed + 11, 3) - 0.5;
+                    const n = fbm(x / 210, y / 210, data.seed + 9, 4) + grain * 0.36;
+                    const tone = n < 0.52 ? mixRgb(grove, meadow, smoothstep(0.26, 0.52, n))
+                        : mixRgb(meadow, earth, smoothstep(0.52, 0.73, n));
+                    const k = 4 * (j * field.width + i);
+                    for (let c = 0; c < 3; c++) img.data[k + c] = tone[c] + grain * 42;
+                    img.data[k + 3] = pattern === 'urban' ? 223 : 145;
                 }
-                ctx.restore();
             }
+            brush.putImageData(img, 0, 0);
+            ctx.drawImage(field, 0, 0, cw, ch);
         } else if (pattern === 'farmland') {
             const cell = Math.max(46, Math.min(cw, ch) / 10);
             ctx.save();
@@ -1135,6 +1091,24 @@ export function createWorld3d(host) {
             blot(X(c.x), Y(c.y), rx, ry, pk ? greenLight : apron, pk ? 0.22 : 0.18, 0);
         }
 
+        // Bake local roads into the terrain so they follow the relief.
+        ctx.save();
+        ctx.scale(sx, sy);
+        ctx.translate(-worldX0, -worldY0);
+        ctx.lineCap = 'round';
+        for (const [a, b] of host.trails?.() === false ? [] : data.roads) {
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.quadraticCurveTo((a.x + b.x) / 2 + (b.y - a.y) * 0.12,
+                (a.y + b.y) / 2 - (b.x - a.x) * 0.12, b.x, b.y);
+            for (const [width, color] of [[25, cssRgba(dark, 0.5)], [19, cssRgba(sand, 0.9)], [14, cssRgba(apron, 0.95)]]) {
+                ctx.lineWidth = width;
+                ctx.strokeStyle = color;
+                ctx.stroke();
+            }
+        }
+        ctx.restore();
+
         /* topographic contour strokes on the hills */
         const nx = 72;
         const ny = 56;
@@ -1218,7 +1192,6 @@ export function createWorld3d(host) {
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.anisotropy = Math.min(8, renderer?.capabilities?.getMaxAnisotropy?.() || 4);
         tex.needsUpdate = true;
-        void trim;
         return tex;
     }
 
@@ -1231,7 +1204,7 @@ export function createWorld3d(host) {
         const ctx = canvas.getContext('2d');
         if (!ctx) return null;
         const waterRaw = rgbOf(world.palette.water);
-        const water = liftRgb(waterRaw, clampNum((0.45 - lumaRgb(waterRaw)) * 1.1, 0, 0.42));
+        const water = mixRgb(liftRgb(waterRaw, clampNum((0.45 - lumaRgb(waterRaw)) * 1.1, 0, 0.42)), [63, 137, 161], 0.46);
         ctx.fillStyle = hexOfRgb(water);
         ctx.fillRect(0, 0, size, size);
         const rnd = randFrom(hashStr(`water|${world.name}|${world.terrain.water}`) || 29);
@@ -1257,7 +1230,7 @@ export function createWorld3d(host) {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(42, 42);
+        tex.repeat.set(168, 168);
         tex.anisotropy = Math.min(4, renderer?.capabilities?.getMaxAnisotropy?.() || 2);
         tex.needsUpdate = true;
         return tex;
@@ -1430,7 +1403,6 @@ export function createWorld3d(host) {
             ground: makeMaterial(liftHexSrgb(world.palette.ground, 0.04), { rough: 0.98 }),
             pad: makeMaterial(liftHexSrgb(roadBase, 0.1), { rough: 0.95 }),
             walk: makeMaterial(liftHexSrgb(roadBase, 0.24), { rough: 0.93 }),
-            road: makeMaterial(liftHexSrgb(roadBase, 0.12), { rough: 0.92, flat: false }),
             park: makeMaterial(lawnHex, { rough: 0.96 }),
             pond: makeMaterial(liftHexSrgb(world.palette.water, lumaHex(world.palette.water) < 0.42 ? 0.16 : 0), { rough: 0.24, metal: 0.2 }),
             trunk: makeMaterial(shadeMat(world.materials.roof, 0.55), { rough: 0.95 }),
@@ -1536,7 +1508,7 @@ export function createWorld3d(host) {
                 return group;
             }
             if (type === 'gable') {
-                const h = Math.max(9, minSide * 0.34);
+                const h = Math.max(9, minSide * 0.26);
                 const g = d > w ? gableGeo(d, w, h) : gableGeo(w, d, h);
                 const m = new THREE.Mesh(g, mat);
                 if (d > w) m.rotation.z = Math.PI / 2;
@@ -1545,7 +1517,7 @@ export function createWorld3d(host) {
                 return group;
             }
             if (type === 'hip') {
-                const h = Math.max(9, minSide * 0.44);
+                const h = Math.max(9, minSide * 0.23);
                 const m = new THREE.Mesh(hipGeo(w + 4, d + 4, h), mat);
                 m.castShadow = true;
                 group.add(m);
@@ -1621,11 +1593,12 @@ export function createWorld3d(host) {
         };
 
         /* terrain: organic island heightfield under a painted ground map */
-        const segX = clampNum(Math.round(data.halfW / 12), 56, 150);
-        const segY = clampNum(Math.round(data.halfH / 12), 52, 150);
+        const segX = clampNum(Math.round(data.halfW / 8), 72, 340);
+        const segY = clampNum(Math.round(data.halfH / 8), 72, 340);
         const terrainGeo = new THREE.PlaneGeometry(data.halfW * 2, data.halfH * 2, segX, segY);
         const pos = terrainGeo.attributes.position;
         const colors = new Float32Array(pos.count * 3);
+        const fog = !!settings().mapTerrainFog;
         for (let i = 0; i < pos.count; i += 1) {
             const wx = data.cx + pos.getX(i);
             const wy = data.cy + pos.getY(i);
@@ -1640,8 +1613,16 @@ export function createWorld3d(host) {
                 const wet = 1 - smoothstep(WATER_Z, WATER_Z + 4.5, z);
                 shade = 1.0 + (n - 0.5) * 0.09 + smoothstep(0, 0.75, h) * 0.08 - wet * 0.2;
             }
-            colors[i * 3] = shade;
-            colors[i * 3 + 1] = shade;
+            // The existing fog layer darkens the wilderness without hiding
+            // travel targets. Suggestions do not reveal new territory.
+            if (fog && data.places.length) {
+                let nearest = Infinity;
+                for (const p of data.places) nearest = Math.min(nearest, (wx - p.x) ** 2 + (wy - p.y) ** 2);
+                shade *= 1 - 0.7 * smoothstep(120, 420, Math.sqrt(nearest));
+            }
+            const beach = (1 - smoothstep(WATER_Z, WATER_Z + 11, z)) * shade;
+            colors[i * 3] = shade + beach * 1.4;
+            colors[i * 3 + 1] = shade + beach * 0.85;
             colors[i * 3 + 2] = shade;
         }
         terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -1657,7 +1638,7 @@ export function createWorld3d(host) {
 
         /* the painted sea around the island */
         const waterTex = paintWaterTexture(data);
-        const waterGeo = new THREE.PlaneGeometry(24000, 24000);
+        const waterGeo = new THREE.PlaneGeometry(96000, 96000);
         const waterMat = new THREE.MeshStandardMaterial({
             color: waterTex ? 0xffffff : new THREE.Color(liftHexSrgb(world.palette.water, lumaHex(world.palette.water) < 0.45 ? 0.24 : 0)),
             map: waterTex || null,
@@ -1689,8 +1670,8 @@ export function createWorld3d(host) {
             for (let f = 0; f < rows; f += 1) {
                 const wz = zBase + floorH * 0.5 + f * floorH;
                 const rowH = floorH * 0.36;
-                const ww = Math.max(2.4, Math.min(4.6, (w / colsY) * 0.42));
-                const wd = Math.max(2.4, Math.min(4.6, (d / colsX) * 0.42));
+                const ww = Math.max(2.4, Math.min(7.5, (w / colsY) * 0.42));
+                const wd = Math.max(2.4, Math.min(7.5, (d / colsX) * 0.42));
                 for (let c = 0; c < colsX; c += 1) {
                     const oy = ((c + 0.5) / colsX - 0.5) * d * 0.72;
                     pushWindow(bx + w / 2 + 0.2, by + oy, wz, 0.3, wd, rowH);
@@ -1980,7 +1961,7 @@ export function createWorld3d(host) {
                         root.add(roof);
                     }
                 }
-            } else if (p.style.kind === 'park' || p.style.kind === 'garden' || p.style.plaza || p.style.kind === 'outdoor') {
+            } else if (p.style.kind === 'park' || p.style.kind === 'garden' || p.style.kind === 'plaza' || p.style.kind === 'outdoor') {
                 const greenPad = p.style.kind === 'park' || p.style.kind === 'garden';
                 const pad = new THREE.Mesh(geos.flatSlab, greenPad ? mats.park : mats.pad);
                 pad.position.set(p.x, p.y, GROUND_Z - 0.6);
@@ -2004,7 +1985,7 @@ export function createWorld3d(host) {
                     kind: p.style.kind, accent: p.style.accent, seedKey: p.seedKey,
                 });
             }
-            if (p.trees && !(p.style.kind === 'park' || p.style.kind === 'garden' || p.style.plaza || p.style.kind === 'outdoor')) {
+            if (p.trees && !(p.style.kind === 'park' || p.style.kind === 'garden' || p.style.kind === 'plaza' || p.style.kind === 'outdoor')) {
                 addTreesAround(p, p.x, p.y, Math.max(p.halfW, p.halfD) + 22, p.trees);
             }
         }
@@ -2049,151 +2030,28 @@ export function createWorld3d(host) {
             root.add(ring);
         }
 
-        /* far landmarks */
-        for (const l of data.landmarks) {
-            const color = l.color || world.palette.accent;
-            const lm = new THREE.Group();
-            const groundZ = data.zAt(l.x, l.y);
-            lm.position.set(l.x, l.y, Math.max(WATER_Z + 0.2, groundZ));
-            if (groundZ < WATER_Z - 1) {
-                // a far landmark standing out in the water gets a small rocky islet
-                const islet = new THREE.Mesh(geos.box, mats.ground);
-                islet.position.set(l.x, l.y, WATER_Z - 4);
-                islet.scale.set(48, 48, 9);
-                islet.receiveShadow = true;
-                root.add(islet);
-            }
-            const h = clampNum(l.height, 1, 18) * 26;
-            const mat = makeMaterial(color, { rough: 0.72, metal: 0.08 });
-            root.add(lm);
-            const addBox = (sx, sy, sz, x, y, z, m = mat) => {
-                const mesh = new THREE.Mesh(geos.box, m);
-                mesh.position.set(x, y, z);
-                mesh.scale.set(sx, sy, sz);
-                mesh.castShadow = true;
-                lm.add(mesh);
-                return mesh;
-            };
-            if (l.kind === 'towerblock') {
-                // a far skyline cluster instead of one slab
-                const cols = 5;
-                for (let i = 0; i < cols; i += 1) {
-                    const bx = (i - (cols - 1) / 2) * 18;
-                    const bh = h * (0.42 + rnd01('skyh', l.name, i) * 0.58);
-                    const bw = 11 + rnd01('skyw', l.name, i) * 6;
-                    const tint = rnd01('skyt', l.name, i);
-                    const tone = tint > 0.66 ? liftHexSrgb(color, 0.14) : tint > 0.33 ? color : liftHexSrgb(color, -0.12);
-                    const m = makeMaterial(tone, { rough: 0.72, metal: 0.1 });
-                    addBox(bw, bw * (0.78 + rnd01('skyd', l.name, i) * 0.5), bh, bx, (rnd01('skyy', l.name, i) - 0.5) * 18, bh / 2, m);
-                    if (i % 2 === 0) addBox(2.0, 2.0, bh * 0.16, bx, 0, bh + bh * 0.08, m);
-                    if (tint > 0.55) addBox(bw * 0.55, bw * 0.5, bh * 0.14, bx, 0, bh + bh * 0.07, m);
-                }
-            } else if (l.kind === 'tower' || l.kind === 'spire') {
-                addBox(30, 30, h * 0.68, 0, 0, h * 0.34);
-                addBox(20, 20, h * 0.22, 0, 0, h * 0.68 + h * 0.11);
-                if (l.kind === 'spire') {
-                    const spire = new THREE.Mesh(geos.cone, mat);
-                    spire.scale.set(10, 10, h * 0.55);
-                    spire.position.z = h * 0.9;
-                    spire.castShadow = true;
-                    lm.add(spire);
-                } else {
-                    addBox(8, 8, h * 0.16, 0, 0, h * 0.9 + h * 0.08);
-                }
-            } else if (l.kind === 'dome') {
-                addBox(48, 48, h * 0.5, 0, 0, h * 0.25);
-                const dome = new THREE.Mesh(geos.dome, mat);
-                dome.scale.set(30, 30, h * 0.6);
-                dome.position.z = h * 0.5;
-                dome.castShadow = true;
-                lm.add(dome);
-            } else if (l.kind === 'wall') {
-                addBox(130, 12, h * 0.5, 0, 0, h * 0.25);
-            } else if (l.kind === 'arch') {
-                addBox(13, 13, h * 0.7, -30, 0, h * 0.35);
-                addBox(13, 13, h * 0.7, 30, 0, h * 0.35);
-                addBox(74, 13, 11, 0, 0, h * 0.7);
-            } else if (l.kind === 'bridge') {
-                addBox(170, 17, 8, 0, 0, h * 0.22);
-                addBox(11, 26, h * 0.24, -56, 0, h * 0.1);
-                addBox(11, 26, h * 0.24, 56, 0, h * 0.1);
-            } else if (l.kind === 'statue') {
-                addBox(17, 17, h * 0.35, 0, 0, h * 0.17);
-                const fig = new THREE.Mesh(geos.cone, mat);
-                fig.scale.set(9, 9, h * 0.65);
-                fig.position.z = h * 0.35;
-                fig.castShadow = true;
-                lm.add(fig);
-            } else if (l.kind === 'tree') {
-                const canopy = new THREE.Mesh(geos.canopy, makeMaterial(shadeMat(world.terrain.pattern === 'snowy' ? '#dfe9ea' : world.materials.wall, 0.8), { rough: 0.95 }));
-                canopy.scale.set(34, 34, h);
-                canopy.position.z = 8;
-                canopy.castShadow = true;
-                lm.add(canopy);
-            } else if (l.kind === 'rock') {
-                const rock = new THREE.Mesh(geos.ico, mat);
-                rock.scale.set(34, 25, Math.max(15, h * 0.5));
-                rock.position.z = h * 0.2;
-                rock.castShadow = true;
-                lm.add(rock);
-            } else if (l.kind === 'ruin') {
-                for (let i = 0; i < 4; i += 1) addBox(11, 11, h * (0.4 + (i % 2) * 0.25), -34 + i * 22, 0, h * 0.22);
-            } else if (l.kind === 'sign') {
-                addBox(6, 6, h * 0.8, 0, 0, h * 0.4);
-                addBox(42, 6, 22, 15, 0, h * 0.78);
-            } else {
-                addBox(34, 34, Math.max(11, h * 0.5), 0, 0, Math.max(11, h * 0.5) / 2);
-            }
-        }
-
-        /* roads between neighbouring story places */
-        const roadNodes = data.places.filter(p => !p.plan && p.style.kind !== 'outdoor' || p.plan).slice(0, 80);
-        const roadEdges = [];
-        const linked = new Set();
-        for (const a of roadNodes) {
-            let best = null;
-            let bestD = Infinity;
-            for (const b of roadNodes) {
-                if (a === b) continue;
-                const d = Math.hypot(a.x - b.x, a.y - b.y);
-                if (d < 20 || d > 900) continue;
-                const pair = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-                if (linked.has(pair)) continue;
-                if (d < bestD) { bestD = d; best = b; }
-            }
-            if (best) {
-                const pair = a.id < best.id ? `${a.id}|${best.id}` : `${best.id}|${a.id}`;
-                if (!linked.has(pair)) {
-                    linked.add(pair);
-                    roadEdges.push([a, best, bestD]);
-                }
-            }
-        }
-        for (const [a, b, d] of roadEdges) {
-            const w = clampNum(10 - d / 140, 4.5, 10);
-            const road = new THREE.Mesh(geos.box, mats.road);
-            road.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, 0.42);
-            road.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
-            road.scale.set(d, w, 0.8);
-            road.receiveShadow = true;
-            root.add(road);
-        }
-
         /* trees: instanced trunks plus two canopy shapes (conifer + round) */
         const existingSpots = treeSpots.length;
-        const scatter = clampNum(Math.round(world.terrain.green * 170 + world.density * 36 + 12), 0, 240);
-        const targetTrees = Math.min(430, existingSpots + scatter);
-        for (let i = 0; i < scatter * 5 && treeSpots.length < targetTrees; i += 1) {
-            const x = data.cx + (seedRnd() * 2 - 1) * (data.halfW - 40);
-            const y = data.cy + (seedRnd() * 2 - 1) * (data.halfH - 40);
-            let minD = Infinity;
-            for (let k = 0; k < data.anchors.length; k += 1) {
-                const d = Math.hypot(x - data.anchors[k][0], y - data.anchors[k][1]);
-                if (d < minD) minD = d;
+        const scatter = Math.min(2800, Math.round(data.halfW * data.halfH / 4400 * (0.32 + world.terrain.green)));
+        const targetTrees = existingSpots + scatter;
+        for (let i = 0; i < 1600 && treeSpots.length < targetTrees; i++) {
+            const anchor = data.anchors[Math.floor(seedRnd() * data.anchors.length)];
+            if (!anchor) break;
+            const x = anchor[0] + (seedRnd() - 0.5) * 820;
+            const y = anchor[1] + (seedRnd() - 0.5) * 820;
+            if (fbm(x / 210, y / 210, data.seed + 9, 4) > 0.53) continue;
+            const count = 4 + Math.floor(seedRnd() * 14);
+            for (let j = 0; j < count; j++) {
+                const tx = x + (seedRnd() - 0.5) * 115, ty = y + (seedRnd() - 0.5) * 115;
+                if (data.distanceToSite(tx, ty) < 110 || data.zAt(tx, ty) < WATER_Z + 7) continue;
+                if (data.roads.some(([a, b]) => {
+                    const dx = b.x - a.x, dy = b.y - a.y;
+                    const t = clampNum(((tx - a.x) * dx + (ty - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+                    const bend = 0.24 * t * (1 - t);
+                    return Math.hypot(tx - a.x - t * dx - bend * dy, ty - a.y - t * dy + bend * dx) < 24;
+                })) continue;
+                treeSpots.push([tx, ty, 0.65 + seedRnd() * 1.15]);
             }
-            const z = data.zAt(x, y);
-            if (minD < 96 || z < WATER_Z + 4 || z > data.amp * 0.82) continue;
-            treeSpots.push([x, y, 0.8 + seedRnd() * 0.6]);
         }
         if (treeSpots.length) {
             const conifers = [];
@@ -2349,8 +2207,8 @@ export function createWorld3d(host) {
     function roofHeightFor(type, w, d, baseH = 0) {
         const minSide = Math.min(w, d);
         if (type === 'flat') return 2.4;
-        if (type === 'gable') return Math.max(9, minSide * 0.34);
-        if (type === 'hip') return Math.max(9, minSide * 0.44);
+        if (type === 'gable') return Math.max(9, minSide * 0.26);
+        if (type === 'hip') return Math.max(9, minSide * 0.23);
         if (type === 'dome') return Math.max(12, minSide * 0.42);
         if (type === 'spire') return 12 + baseH * 0.16 + Math.max(22, minSide * 0.95);
         if (type === 'pagoda') return Math.max(30, minSide * 0.95);
@@ -2399,11 +2257,11 @@ export function createWorld3d(host) {
         if (renderer) renderer.toneMappingExposure = 1.14 + darkness * 0.16;
         const L = Math.max(data.halfW, data.halfH) * 0.85;
         // the scene root mirrors Z, so world +Z_map is Three -Z here
-        lights.sun.position.set(data.cx + sunDir[0] * L, data.cy + sunDir[1] * L, -Math.max(220, data.amp * 9 + 160));
+        lights.sun.position.set(data.cx + sunDir[0] * L, data.cy + sunDir[1] * L, -Math.max(220, L * (time === 'day' ? 1.4 : 0.86)));
         lights.sun.target.position.set(data.cx, data.cy, 0);
         lights.sun.target.updateMatrixWorld();
         if (lights.fill) {
-            lights.fill.position.set(data.cx - sunDir[0] * L * 0.8, data.cy - sunDir[1] * L * 0.8, -Math.max(190, data.amp * 5 + 135));
+            lights.fill.position.set(data.cx - sunDir[0] * L * 0.8, data.cy - sunDir[1] * L * 0.8, -Math.max(190, L * 0.8));
             lights.fill.target.position.set(data.cx, data.cy, 0);
             lights.fill.target.updateMatrixWorld();
         }
@@ -2413,7 +2271,7 @@ export function createWorld3d(host) {
         const r = Math.max(data.halfW, data.halfH) * 1.05;
         const rShadow = Math.min(r * 1.5, Math.hypot(data.halfW, data.halfH) * 0.92);
         sc.left = -rShadow; sc.right = rShadow; sc.top = rShadow; sc.bottom = -rShadow;
-        sc.near = 1; sc.far = L * 2 + 900;
+        sc.near = 1; sc.far = L * 3.8 + 900;
         sc.updateProjectionMatrix();
         lights.sun.shadow.bias = -0.0006;
         lights.sun.shadow.normalBias = 0.6;
@@ -2578,6 +2436,7 @@ export function createWorld3d(host) {
             host.layoutLots?.() || '',
             worldSig,
             host.trails?.() ? 1 : 0,
+            settings().mapTerrainFog ? 1 : 0,
         ].join('|');
     }
 
@@ -2644,7 +2503,7 @@ export function createWorld3d(host) {
         contextLabels = [];
         territoryLabels = [];
         labelNodes = [];
-        trailShapes = [];
+
         territoryShapes = [];
         const atlas = host.atlas();
         const world = data.world;
@@ -2736,7 +2595,7 @@ export function createWorld3d(host) {
             frag.append(el);
             const lbl = {
                 el, x: t.x, y: t.y, z: 8, key: t.id, id: t.id, kind: 'terr', level,
-                baseBudget: 360 + (level === 0 ? 30 : level === 1 ? 20 : level === 2 ? 10 : 0),
+                baseBudget: 270 + (level === 0 ? 30 : level === 1 ? 20 : level === 2 ? 10 : 0),
                 boxW: Math.max(46, Math.min(260, t.name.length * (level === 0 ? 9.5 : level === 1 ? 7.8 : 7) + 26)),
                 boxH: level === 0 ? 30 : 24,
             };
@@ -2746,7 +2605,7 @@ export function createWorld3d(host) {
 
         labelsEl.replaceChildren(frag);
 
-        /* territory boundary loops + journey trails on the SVG layer */
+        /* territory boundary loops on the SVG layer */
         if (mapmarksEl) {
             mapmarksEl.replaceChildren();
             const SVGNS = 'http://www.w3.org/2000/svg';
@@ -2773,44 +2632,6 @@ export function createWorld3d(host) {
                 path.style.stroke = territoryTint(world, Math.min(3, t.level ?? 0));
                 mapmarksEl.appendChild(path);
                 territoryShapes.push({ el: path, pts: hull, level: t.level ?? 0 });
-            }
-            const derived = host.derived?.() || null;
-            if (derived) {
-                const placePos = new Map(data.places.map(p => [p.id, p]));
-                const placeOf = data.structure?.placeOf || {};
-                const seen = new Set();
-                let count = 0;
-                for (const leg of derived.legs || []) {
-                    if (count >= 48) break;
-                    const aId = placeOf[leg.a] || leg.a;
-                    const bId = placeOf[leg.b] || leg.b;
-                    const A = placePos.get(aId);
-                    const B = placePos.get(bId);
-                    if (!A || !B || A === B) continue;
-                    const key = aId < bId ? `${aId}|${bId}` : `${bId}|${aId}`;
-                    if (seen.has(key)) continue;
-                    seen.add(key);
-                    const dx = B.x - A.x;
-                    const dy = B.y - A.y;
-                    const len = Math.hypot(dx, dy);
-                    if (len < 20) continue;
-                    const hash = hashStr(key);
-                    const bow = (hash % 2 ? 1 : -1) * len * (0.1 + (hash % 8) * 0.012);
-                    const mx = (A.x + B.x) / 2 + (-dy / len) * bow;
-                    const my = (A.y + B.y) / 2 + (dx / len) * bow;
-                    const pts = [];
-                    for (let i = 0; i <= 16; i += 1) {
-                        const u = i / 16;
-                        const x = (1 - u) ** 2 * A.x + 2 * (1 - u) * u * mx + u ** 2 * B.x;
-                        const y = (1 - u) ** 2 * A.y + 2 * (1 - u) * u * my + u ** 2 * B.y;
-                        pts.push({ x, y, z: Math.max(0, data.zAt(x, y)) + 1.6 });
-                    }
-                    const path = document.createElementNS(SVGNS, 'path');
-                    path.setAttribute('class', 'w3d-trail');
-                    mapmarksEl.appendChild(path);
-                    trailShapes.push({ el: path, pts });
-                    count += 1;
-                }
             }
         }
 
@@ -2884,9 +2705,12 @@ export function createWorld3d(host) {
             const [sx, sy] = positionOf(lbl, c);
             const off = sx < -140 || sx > w + 140 || sy < -90 || sy > h + 130;
             let hide = off;
-            if (lbl.kind === 'terr') hide = off || c.s < 0.05 || !tagsOn;
+            if (lbl.kind === 'terr') {
+                const minZoom = [0, 0.11, 0.19, 0.32][lbl.level];
+                hide = off || c.s < minZoom || !tagsOn;
+            }
             else if (lbl.kind === 'place') hide = off || (!tagsOn && !lbl.isNow && !lbl.isSelected) || (c.s < 0.07 && !lbl.isNow && !lbl.isSelected);
-            else if (lbl.kind === 'context') hide = off || c.s < 0.09 || !tagsOn;
+            else if (lbl.kind === 'context') hide = off || c.s < 0.38 || !tagsOn;
             if (hide) {
                 if (lbl.shown !== false) { lbl.el.style.display = 'none'; lbl.shown = false; }
                 continue;
@@ -2922,7 +2746,7 @@ export function createWorld3d(host) {
                 search: for (const column of [0, -1, 1]) {
                     const x = column * (lbl.boxW / 2 + 84);
                     if (item.x0 + x < 6 || item.x1 + x > w - 6) continue;
-                    for (const step of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
+                    for (const step of [0, -1, 1, -2, 2]) {
                         const y = step * (lbl.boxH + 5);
                         if (item.y0 + y < 6 || item.y1 + y > h - 6) continue;
                         if (placed.some(b => item.x0 + x < b.x1 + 5 && item.x1 + x > b.x0 - 5
@@ -2965,16 +2789,6 @@ export function createWorld3d(host) {
             }
             shape.el.style.display = '';
             shape.el.setAttribute('d', smoothClosedPath(q));
-        }
-        const trailsOn = typeof host.trails === 'function' ? host.trails() !== false : true;
-        for (const trail of trailShapes) {
-            if (!trailsOn || !trail.pts.length) {
-                if (trail.el.style.display !== 'none') trail.el.style.display = 'none';
-                continue;
-            }
-            const q = trail.pts.map(p => project(c, p.x, p.y, p.z));
-            trail.el.style.display = '';
-            trail.el.setAttribute('d', openPath(q));
         }
     }
 
@@ -3153,7 +2967,7 @@ export function createWorld3d(host) {
             if (target.ang !== undefined) cam.ang = ((target.ang % 360) + 360) % 360;
             if (target.elev !== undefined) cam.elev = clampNum(target.elev, TILT_MIN, TILT_MAX);
             cam.placed = true;
-            clampFocus(cam, host.viewBounds(), prev);
+            clampFocus(cam, model?.bounds || host.viewBounds(), prev);
             syncValues();
             requestFrame();
             return;
@@ -3172,7 +2986,7 @@ export function createWorld3d(host) {
             cam.fy = from.fy + (to.fy - from.fy) * e;
             cam.s = from.s * (to.s / from.s) ** e;
             cam.placed = true;
-            clampFocus(cam, host.viewBounds(), prev);
+            clampFocus(cam, model?.bounds || host.viewBounds(), prev);
             syncValues();
             renderOne();
             if (k < 1) glideRaf = requestAnimationFrame(step);
@@ -3221,14 +3035,14 @@ export function createWorld3d(host) {
         cam.fx += b[0] - a[0];
         cam.fy += b[1] - a[1];
         cam.placed = true;
-        clampFocus(cam, host.viewBounds(), prev);
+        clampFocus(cam, model?.bounds || host.viewBounds(), prev);
     }
 
     function zoomAt(cx, cy, factor) {
         const cam = ensureCam();
         const prev = { fx: cam.fx, fy: cam.fy };
         const dims = stageSize();
-        const fitS = fitCamera(host.viewBounds(), cam, dims.w, dims.h).s;
+        const fitS = fitCamera(model?.bounds || host.viewBounds(), cam, dims.w, dims.h).s;
         const next = clampNum(cam.s * factor, zoomFloor(fitS), ZOOM_MAX);
         if (!Number.isFinite(next) || next === cam.s) return;
         const c = cameraAt(cam, dims.w, dims.h);
@@ -3239,7 +3053,7 @@ export function createWorld3d(host) {
         cam.fx += g[0] - h[0];
         cam.fy += g[1] - h[1];
         cam.placed = true;
-        clampFocus(cam, host.viewBounds(), prev);
+        clampFocus(cam, model?.bounds || host.viewBounds(), prev);
     }
 
     function eventPoint(event) {
@@ -3330,7 +3144,7 @@ export function createWorld3d(host) {
         const cam = ensureCam();
         const prevFocus = { fx: cam.fx, fy: cam.fy };
         const camBefore = cameraAt(cam, w, h);
-        const fitS = fitCamera(host.viewBounds(), cam, w, h).s;
+        const fitS = fitCamera(model?.bounds || host.viewBounds(), cam, w, h).s;
         const g0 = unproject(camBefore, g.prevMid.x, g.prevMid.y, cam.s);
         let dAng = angDeg - g.prevAngle;
         while (dAng > 180) dAng -= 360;
@@ -3351,7 +3165,7 @@ export function createWorld3d(host) {
             cam.fy += p1[1] - p0[1];
         }
         cam.placed = true;
-        clampFocus(cam, host.viewBounds(), prevFocus);
+        clampFocus(cam, model?.bounds || host.viewBounds(), prevFocus);
         g.prevDist = dist;
         g.prevAngle = angDeg;
         g.prevMid = mid;
@@ -3519,7 +3333,7 @@ export function createWorld3d(host) {
         disposeScene();
         hideCard();
         if (jsonEl) jsonEl.hidden = true;
-        trailShapes = [];
+
         territoryShapes = [];
         if (mapmarksEl) mapmarksEl.replaceChildren();
     }
@@ -3560,15 +3374,15 @@ export function createWorld3d(host) {
         showLoading(false);
         const dims = stageSize();
         const cam = ensureCam();
+        ensureScene();
         if (!host.view().placed || !cam.placed) {
-            const f = fitCamera(storyBounds(host.layout()), cam, dims.w, dims.h, 28);
+            const f = fitCamera(model?.bounds || storyBounds(host.layout()), cam, dims.w, dims.h, 28);
             cam.s = f.s;
             cam.fx = f.fx;
             cam.fy = f.fy;
             cam.placed = true;
             host.view().placed = true;
         }
-        ensureScene();
         requestFrame();
     }
 
@@ -3615,13 +3429,14 @@ export function createWorld3d(host) {
         zoomBy(direction) {
             const cam = ensureCam();
             const dims = stageSize();
-            const fitS = fitCamera(host.viewBounds(), cam, dims.w, dims.h).s;
+            const fitS = fitCamera(model?.bounds || host.viewBounds(), cam, dims.w, dims.h).s;
             const next = clampNum(cam.s * (direction > 0 ? 1.35 : 1 / 1.35), zoomFloor(fitS), ZOOM_MAX);
             glideTo({ s: next });
         },
         travelAnchor(id) {
             const target = model?.structure.destinationOf[id];
-            const pin = model?.attachments.find(p => p.id === target) || model?.places.find(p => p.id === target);
+            const pin = model?.attachments.find(p => p.id === target) || model?.places.find(p => p.id === target)
+                || model?.territories.find(t => t.id === id);
             return pin ? { ax: pin.x, ay: pin.y, pin: true } : null;
         },
         panToItem(item) {
@@ -3635,7 +3450,7 @@ export function createWorld3d(host) {
         fit() {
             const cam = ensureCam();
             const dims = stageSize();
-            glideTo(fitCamera(storyBounds(host.layout()), cam, dims.w, dims.h, 28));
+            glideTo(fitCamera(model?.bounds || storyBounds(host.layout()), cam, dims.w, dims.h, 28));
         },
         setTilt(value) {
             const cam = ensureCam();
