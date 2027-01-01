@@ -36,6 +36,7 @@ import {
     unproject,
     zoomFloor,
 } from './mapiso.js';
+import { plantTrees } from './worldtrees.js';
 import { buildStreets, roadDistance, roadPoint, parkingBays } from './worldstreets.js';
 import * as cityProps from './cityprops.js';
 import { seaMaterial } from './worldsea.js';
@@ -917,7 +918,7 @@ export function createWorld3d(host) {
         const pattern = world.terrain.pattern;
         const terrainSpec = world.terrain;
         const aspect = clampNum(data.halfH / data.halfW, 0.42, 2.4);
-        const longSide = 2048;
+        const longSide = data.urban && !IS_COARSE ? 3072 : 2048;
         const cw = Math.max(512, aspect <= 1 ? longSide : Math.round(longSide / aspect));
         const ch = Math.max(512, aspect <= 1 ? Math.round(longSide * aspect) : longSide);
         const canvas = document.createElement('canvas');
@@ -1017,17 +1018,17 @@ export function createWorld3d(host) {
             field.height = Math.ceil(ch / 2);
             const brush = field.getContext('2d');
             const img = brush.createImageData(field.width, field.height);
-            const paving = mixRgb([135, 137, 132], base, 0.24);
-            const aggregate = mixRgb([95, 107, 114], road, 0.24);
+            const paving = mixRgb([115, 107, 92], groundRaw, 0.22);
+            const aggregate = mixRgb([61, 71, 72], roadRaw, 0.24);
             for (let j = 0; j < field.height; j++) {
                 for (let i = 0; i < field.width; i++) {
                     const x = worldX0 + 2 * i / sx, y = worldY0 + 2 * j / sy;
                     const grain = fbm(x / 33, y / 33, data.seed + 11, 3) - 0.5;
-                    const n = fbm(x / 210, y / 210, data.seed + 9, 4) + grain * 0.36;
+                    const n = fbm(x / 350, y / 350, data.seed + 9, 4) + grain * 0.13;
                     const tone = mixRgb(aggregate, paving, smoothstep(0.18, 0.82, n));
                     const k = 4 * (j * field.width + i);
-                    for (let c = 0; c < 3; c++) img.data[k + c] = tone[c] + grain * 24;
-                    img.data[k + 3] = pattern === 'urban' ? 223 : 145;
+                    for (let c = 0; c < 3; c++) img.data[k + c] = tone[c] + grain * 15;
+                    img.data[k + 3] = pattern === 'urban' ? 246 : 195;
                 }
             }
             brush.putImageData(img, 0, 0);
@@ -1126,8 +1127,8 @@ export function createWorld3d(host) {
         // A feathered shoulder outside the sharp pavement edge.
         for (const p of [...data.places, ...data.context]) {
             const greenArea = ['park', 'garden'].includes(p.style?.kind || p.kind);
-            const apron = greenArea ? green : mixRgb(sand, light, 0.18);
-            blot(X(p.x), Y(p.y), (p.halfW + 98) * sx, (p.halfD + 98) * sy, apron, 0.62);
+            const shoulder = greenArea ? greenDeep : mixRgb(roadRaw, groundRaw, 0.55);
+            blot(X(p.x), Y(p.y), (p.halfW + 82) * sx, (p.halfD + 82) * sy, shoulder, 0.47);
         }
 
         /* topographic contour strokes on the hills */
@@ -1381,11 +1382,10 @@ export function createWorld3d(host) {
             wall: makeMaterial(world.materials.wall),
             roof: makeMaterial(world.materials.roof, { rough: 0.78 }),
             ground: makeMaterial(liftHexSrgb(world.palette.ground, 0.04), { rough: 0.98 }),
-            pad: makeMaterial(liftHexSrgb(roadBase, 0.1), { rough: 0.95 }),
-            walk: makeMaterial(liftHexSrgb(roadBase, 0.24), { rough: 0.93 }),
+            pad: makeMaterial(data.urban ? '#a99981' : liftHexSrgb(roadBase, 0.1), { rough: 0.95 }),
+            walk: makeMaterial(data.urban ? '#786d5a' : liftHexSrgb(roadBase, 0.24), { rough: 0.93 }),
             park: makeMaterial(lawnHex, { rough: 0.96 }),
             pond: makeMaterial(liftHexSrgb(world.palette.water, lumaHex(world.palette.water) < 0.42 ? 0.16 : 0), { rough: 0.24, metal: 0.2 }),
-            trunk: makeMaterial(shadeMat(world.materials.roof, 0.55), { rough: 0.95 }),
             accent: makeMaterial(world.palette.accent, { rough: 0.6, metal: 0.15 }),
             trim: makeMaterial(world.materials.trim, { rough: 0.8 }),
             dark: makeMaterial(liftHexSrgb(world.materials.trim, -0.58), { rough: 0.86 }),
@@ -1442,8 +1442,6 @@ export function createWorld3d(host) {
             cone: new THREE.ConeGeometry(1, 1, 8).rotateX(Math.PI / 2).translate(0, 0, 0.5),
             dome: new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2),
             ico: new THREE.IcosahedronGeometry(1, 1),
-            trunk: new THREE.CylinderGeometry(0.55, 0.8, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5),
-            canopy: new THREE.ConeGeometry(1, 1, 7).rotateX(Math.PI / 2).translate(0, 0, 0.5),
             cyl: new THREE.CylinderGeometry(1, 1, 1, 10).rotateX(Math.PI / 2).translate(0, 0, 0.5),
         };
         const extraGeos = [];
@@ -2027,7 +2025,7 @@ export function createWorld3d(host) {
             } else if (p.style.kind === 'park' || p.style.kind === 'garden' || p.style.kind === 'plaza' || p.style.kind === 'outdoor') {
                 const greenPad = p.style.kind === 'park' || p.style.kind === 'garden';
                 const pad = new THREE.Mesh(geos.flatSlab, greenPad ? mats.park : mats.pad);
-                pad.position.set(p.x, p.y, GROUND_Z - 0.6);
+                pad.position.set(p.x, p.y, GROUND_Z - (greenPad ? 0.7 : 0.6));
                 pad.scale.set(p.halfW * 2 + 18, p.halfD * 2 + 18, 1.4);
                 pad.receiveShadow = true;
                 root.add(pad);
@@ -2059,7 +2057,7 @@ export function createWorld3d(host) {
             const roofColor = shadeMat(c.roofColor, c.tone);
             const greenPad = c.kind === 'park' || c.kind === 'garden';
             const pad = new THREE.Mesh(geos.flatSlab, greenPad ? mats.park : mats.pad);
-            pad.position.set(c.x, c.y, GROUND_Z - 0.65);
+            pad.position.set(c.x, c.y, GROUND_Z - (greenPad ? 0.72 : 0.65));
             pad.scale.set(c.halfW * 2 + 18, c.halfD * 2 + 18, 1.6);
             pad.receiveShadow = true;
             root.add(pad);
@@ -2114,7 +2112,7 @@ export function createWorld3d(host) {
             root.add(ring);
         }
 
-        /* trees: instanced trunks plus two canopy shapes (conifer + round) */
+        /* Plant avenue trees and scattered groves before batching by species. */
         const clearance = data.urban ? 36 : 24;
         const onRoad = (x, y) => roadDistance(data.roads, x, y, clearance) < clearance;
         if (data.urban && host.trails?.() !== false) {
@@ -2156,71 +2154,7 @@ export function createWorld3d(host) {
                 || ponds.some(p => Math.hypot(p.px - x, p.py - y) < p.radius)
                 || data.bays.some(p => Math.hypot(p.x - x, p.y - y) < 24)) treeSpots.splice(i, 1);
         }
-        if (treeSpots.length) {
-            const conifers = [];
-            const rounds = [];
-            treeSpots.forEach(spot => {
-                if (rnd01('treekind', spot[0], spot[1]) < (data.urban ? 0.12 : 0.54)) conifers.push(spot);
-                else rounds.push(spot);
-            });
-            const coniferHex = pattern === 'snowy' ? '#cdd9da' : pattern === 'sandy' ? '#8b9c5c' : pattern === 'alien' ? world.palette.accent : '#416f3c';
-            const roundHex = mixHexSrgb(pattern === 'snowy' ? '#d7e1e2' : pattern === 'sandy' ? '#999a60' : pattern === 'alien' ? world.palette.accent : '#5b8548', world.palette.accent, 0.14);
-            const trunkMesh = new THREE.InstancedMesh(geos.trunk, mats.trunk, treeSpots.length);
-            const coniferMesh = conifers.length
-                ? new THREE.InstancedMesh(geos.canopy, makeMaterial(coniferHex, { rough: 0.95 }), conifers.length)
-                : null;
-            const roundMesh = rounds.length
-                ? new THREE.InstancedMesh(geos.ico, makeMaterial(roundHex, { rough: 0.95, flat: true }), rounds.length)
-                : null;
-            const cTint = new THREE.Color();
-            let ti = 0;
-            let ci = 0;
-            let ri = 0;
-            treeSpots.forEach(([x, y, s]) => {
-                const z = data.zAt(x, y);
-                dummy.position.set(x, y, z);
-                dummy.rotation.set(0, 0, 0);
-                dummy.scale.set(3.2 * s, 3.2 * s, 15 * s);
-                dummy.updateMatrix();
-                trunkMesh.setMatrixAt(ti, dummy.matrix);
-                ti += 1;
-                if (rnd01('treekind', x, y) < (data.urban ? 0.12 : 0.54)) {
-                    dummy.position.set(x, y, z + 10 * s);
-                    dummy.scale.set(14 * s, 14 * s, 33 * s);
-                    dummy.updateMatrix();
-                    coniferMesh.setMatrixAt(ci, dummy.matrix);
-                    if (coniferMesh.setColorAt) {
-                        cTint.setRGB(0.86 + rnd01('treec', x, y) * 0.24, 0.9 + rnd01('treed', x, y) * 0.16, 0.82 + rnd01('treee', x, y) * 0.22);
-                        coniferMesh.setColorAt(ci, cTint);
-                    }
-                    ci += 1;
-                } else {
-                    const columnar = rnd01('column', x, y) < 0.32;
-                    const radius = columnar ? 6.8 : 13.2;
-                    const height = columnar ? 19 : 11.6;
-                    dummy.position.set(x, y, z + (height + 7) * s);
-                    dummy.scale.set(radius * s, radius * s * 0.9, height * s);
-                    dummy.updateMatrix();
-                    roundMesh.setMatrixAt(ri, dummy.matrix);
-                    if (roundMesh.setColorAt) {
-                        const warm = rnd01('treec', x, y);
-                        cTint.setRGB(0.56 + warm * 0.82, 0.69 + rnd01('treed', x, y) * 0.54, 0.65 + warm * 0.3);
-                        roundMesh.setColorAt(ri, cTint);
-                    }
-                    ri += 1;
-                }
-            });
-            trunkMesh.instanceMatrix.needsUpdate = true;
-            for (const mesh of [trunkMesh, coniferMesh, roundMesh]) {
-                if (!mesh) continue;
-                mesh.instanceMatrix.needsUpdate = true;
-                if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-                mesh.castShadow = true;
-                mesh.receiveShadow = mesh !== trunkMesh;
-                mesh.frustumCulled = false;
-                root.add(mesh);
-            }
-        }
+        plantTrees(THREE, root, treeSpots, data, rnd01);
 
         /* street lamps around places and context buildings (lit at night / dusk) */
         const lampSpots = [];

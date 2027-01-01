@@ -115,7 +115,7 @@ export function buildStreets(THREE, root, data, showRoads) {
             Math.max(0, Math.abs(dy) - p.halfD - a.halfD));
         if (gap > 145 || length < 1) continue;
         const link = { a, dx, dy, length, curve: 0 };
-        strip(link, urban ? '#c1b6a1' : '#b89f79', 0.035, 0, gap < 88 ? 54 : 26);
+        strip(link, urban ? '#b29e7f' : '#b89f79', 0.035, 0, gap < 88 ? 54 : 26);
     }
     for (const p of sites) {
         const kind = p.style?.kind || p.kind;
@@ -135,21 +135,21 @@ export function buildStreets(THREE, root, data, showRoads) {
             }
             corners.forEach((v, i) => triangle(color, z, [p.x, p.y], v, corners[(i + 1) % corners.length]));
         }
-        pad(0, 0.31, '#817867');
-        pad(2, 0.37, '#ded1b6');
-        pad(5, 0.42, urban ? '#b8af9e' : '#b89f79');
+        pad(0, 0.31, '#54493a');
+        pad(3, 0.37, '#e1cda8');
+        pad(6, 0.42, urban ? '#c1ab89' : '#b89f79');
         if (park) pad(8, 0.55, '#75905c');
         if (!urban || park) continue;
         // Narrow expansion joints, inset from the rounded corners.
         for (let x = 0; x < w - 14; x += 16) {
             for (const u of x ? [p.x - x, p.x + x] : [p.x]) {
                 const v = p.y - h + 6, end = p.y + h - 6;
-                quad('#968e81', 0.48, [u, v], [u + 0.55, v], [u + 0.55, end], [u, end]);
+                quad('#907c61', 0.48, [u, v], [u + 0.55, v], [u + 0.55, end], [u, end]);
             }
         }
         for (let y = -h + 18; y < h - 14; y += 16) {
             const v = p.y + y, u = p.x - w + 6, end = p.x + w - 6;
-            quad('#968e81', 0.48, [u, v], [end, v], [end, v + 0.55], [u, v + 0.55]);
+            quad('#907c61', 0.48, [u, v], [end, v], [end, v + 0.55], [u, v + 0.55]);
         }
     }
     for (const [color, positions] of layers) {

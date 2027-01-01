@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import { buildStreets, hasCars, parkingBays, roadPoint, roadDistance } from '../src/worldstreets.js';
+import { plantTrees } from '../src/worldtrees.js';
 import * as props from '../src/cityprops.js';
 
 const world = { genre: 'modern', era: 'present day, late November 2026', terrain: { pattern: 'urban' } };
@@ -69,4 +70,30 @@ test('parking stays outside the travel lane and clear of lots and intersections'
     assert.deepEqual(parkingBays({ ...data, distanceToSite: () => 10 }), []);
     assert.deepEqual(parkingBays({ ...data, roads: [road, { ...road }] }), []);
     assert.deepEqual(parkingBays({ ...data, world: { ...world, genre: 'historical' } }), []);
+});
+
+test('street trees share three silhouettes, skip overlapping crowns and follow the ground', () => {
+    const root = new THREE.Group();
+    const spots = [[-1, 0, 1], [1, 0, 1], [50, 0, 1], [100, 0, 1], [150, 0, 1]];
+    const random = (key, x) => {
+        if (key === 'treekind' && x < 0) return 0;
+        if (key === 'column' && x === 50) return 0;
+        return 0.6;
+    };
+    plantTrees(THREE, root, spots, { world, urban: true, zAt: x => x * 0.1 }, random);
+    assert.equal(root.children.length, 6);
+    const crowns = root.children.filter(m => m.instanceColor);
+    assert.equal(crowns.length, 3);
+    assert.equal(crowns.reduce((sum, m) => sum + m.count, 0), 4);
+    for (const mesh of root.children) {
+        const pos = mesh.geometry.attributes.position;
+        assert.ok(pos.array.every(Number.isFinite));
+        assert.ok(mesh.geometry.index.array.every(i => i < pos.count));
+        for (let i = 0; i < mesh.count; i++) {
+            const matrix = new THREE.Matrix4();
+            mesh.getMatrixAt(i, matrix);
+            const { x, z } = new THREE.Vector3().setFromMatrixPosition(matrix);
+            assert.ok(Math.abs(z - x * 0.1) < 0.001);
+        }
+    }
 });
