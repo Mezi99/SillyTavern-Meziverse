@@ -36,6 +36,8 @@ import {
     unproject,
     zoomFloor,
 } from './mapiso.js';
+import { buildStreets, roadDistance, roadPoint, parkingBays } from './worldstreets.js';
+import * as cityProps from './cityprops.js';
 import { seaMaterial } from './worldsea.js';
 import { trim, square } from './citywindows.js';
 import { storyBounds } from './mapstage.js';
@@ -857,7 +859,8 @@ export function createWorld3d(host) {
                 + (fbm(x / 65, y / 65, seed + 41, 2) - 0.5) * 80;
             const shore = Math.min(minD, regionDistance(x, y));
             const coast = 1 - smoothstep(350, 520, shore + edge * smoothstep(220, 400, shore));
-            const outer = smoothstep(145, 370, minD);
+            const grading = roadDistance(roads, x, y, 165);
+            const outer = smoothstep(180, 370, minD) * smoothstep(78, 165, grading);
             const n = fbm(x / 420, y / 420, seed, 3);
             const n2 = fbm(x / 780 + 17, y / 780 - 9, seed + 7, 2);
             const hills = (n * 0.75 + n2 * 0.35) * amp;
@@ -914,7 +917,7 @@ export function createWorld3d(host) {
         const pattern = world.terrain.pattern;
         const terrainSpec = world.terrain;
         const aspect = clampNum(data.halfH / data.halfW, 0.42, 2.4);
-        const longSide = data.urban && !IS_COARSE ? 3072 : 2048;
+        const longSide = 2048;
         const cw = Math.max(512, aspect <= 1 ? longSide : Math.round(longSide / aspect));
         const ch = Math.max(512, aspect <= 1 ? Math.round(longSide * aspect) : longSide);
         const canvas = document.createElement('canvas');
@@ -1029,21 +1032,6 @@ export function createWorld3d(host) {
             }
             brush.putImageData(img, 0, 0);
             ctx.drawImage(field, 0, 0, cw, ch);
-            ctx.save();
-            ctx.scale(sx, sy);
-            ctx.translate(-worldX0, -worldY0);
-            for (const p of [...data.places, ...data.context]) {
-                const greenArea = ['garden', 'park'].includes(p.style?.kind || p.kind);
-                const w = p.halfW + 26, h = p.halfD + 24;
-                ctx.fillStyle = greenArea ? cssRgba(green, 0.88) : cssRgba(light, 0.28);
-                ctx.strokeStyle = greenArea ? cssRgba(greenDeep, 0.6) : cssRgba(aggregate, 0.46);
-                ctx.lineWidth = 3;
-                ctx.beginPath();
-                ctx.roundRect(p.x - w, p.y - h, 2 * w, 2 * h, 12);
-                ctx.fill();
-                ctx.stroke();
-            }
-            ctx.restore();
         } else if (pattern === 'farmland') {
             const cell = Math.max(46, Math.min(cw, ch) / 10);
             ctx.save();
@@ -1135,50 +1123,11 @@ export function createWorld3d(host) {
             }
         }
 
-        /* pavement / lawn aprons around every listed building so pads blend into the ground */
-        const apron = liftRgb(road, 0.12);
-        for (const p of data.places || []) {
-            if (!Number.isFinite(p.x)) continue;
-            const rx = Math.max(26, (p.halfW || 26) * sx * 2.1);
-            const ry = Math.max(26, (p.halfD || 26) * sy * 2.1);
-            const pk = p.style && (p.style.kind === 'park' || p.style.kind === 'garden');
-            blot(X(p.x), Y(p.y), rx, ry, pk ? greenLight : apron, pk ? 0.24 : 0.22, 0);
-        }
-        for (const c of data.context || []) {
-            if (!Number.isFinite(c.x)) continue;
-            const rx = Math.max(22, c.halfW * sx * 2.1);
-            const ry = Math.max(22, c.halfD * sy * 2.1);
-            const pk = c.kind === 'park' || c.kind === 'garden';
-            blot(X(c.x), Y(c.y), rx, ry, pk ? greenLight : apron, pk ? 0.22 : 0.18, 0);
-        }
-
-        // Stroke the whole network per layer so curbs stop at intersections.
-        if (host.trails?.() !== false) {
-            ctx.save();
-            ctx.scale(sx, sy);
-            ctx.translate(-worldX0, -worldY0);
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            for (const { a, b, dx, dy, curve } of data.roads) {
-                ctx.moveTo(a.x, a.y);
-                ctx.quadraticCurveTo(a.x + dx / 2 + dy * curve, a.y + dy / 2 - dx * curve, b.x, b.y);
-            }
-            const section = data.urban
-                ? [[70, '#777a73'], [56, '#51565a'], [50, '#c6beae'], [34, '#353d44']]
-                : [[38, cssRgba(dark, 0.65)], [30, cssRgba(sand, 0.98)], [22, cssRgba(apron, 0.95)]];
-            for (const [width, color] of section) {
-                ctx.lineWidth = width;
-                ctx.strokeStyle = color;
-                ctx.stroke();
-            }
-            if (data.urban) {
-                ctx.lineWidth = 3;
-                ctx.lineCap = 'butt';
-                ctx.strokeStyle = '#e2c990';
-                ctx.setLineDash([22, 21]);
-                ctx.stroke();
-            }
-            ctx.restore();
+        // A feathered shoulder outside the sharp pavement edge.
+        for (const p of [...data.places, ...data.context]) {
+            const greenArea = ['park', 'garden'].includes(p.style?.kind || p.kind);
+            const apron = greenArea ? green : mixRgb(sand, light, 0.18);
+            blot(X(p.x), Y(p.y), (p.halfW + 98) * sx, (p.halfD + 98) * sy, apron, 0.62);
         }
 
         /* topographic contour strokes on the hills */
@@ -1615,11 +1564,15 @@ export function createWorld3d(host) {
 
         /* tree spots are gathered while places are built */
         const treeSpots = [];
+        const ponds = [];
         const addTreesAround = (owner, x, y, radius, count) => {
             for (let i = 0; i < count; i += 1) {
                 const a = rnd01('trea', owner.id, i) * Math.PI * 2;
                 const d = radius + 4 + rnd01('tred', owner.id, i) * Math.max(14, radius * 0.75);
-                treeSpots.push([x + Math.cos(a) * d, y + Math.sin(a) * d, 0.8 + rnd01('treh', owner.id, i) * 0.6]);
+                const tx = x + Math.cos(a) * d, ty = y + Math.sin(a) * d;
+                const inside = Math.abs(tx - x) <= owner.halfW && Math.abs(ty - y) <= owner.halfD;
+                if (!inside && roadDistance(data.roads, tx, ty, 34) < 34) continue;
+                treeSpots.push([tx, ty, 0.8 + rnd01('treh', owner.id, i) * 0.6]);
             }
         };
 
@@ -1666,6 +1619,9 @@ export function createWorld3d(host) {
         terrain.receiveShadow = true;
         terrain.position.set(data.cx, data.cy, 0);
         root.add(terrain);
+        const roadsVisible = host.trails?.() !== false;
+        data.bays = roadsVisible ? parkingBays(data) : [];
+        buildStreets(THREE, root, data, roadsVisible);
 
         /* the painted sea around the island */
         const waterGeo = new THREE.PlaneGeometry(1, 1);
@@ -1749,6 +1705,18 @@ export function createWorld3d(host) {
             return addBoxMesh(parent, mat, alongX ? width : depth, alongX ? depth : width, height, x, y, zCenter, opts);
         };
 
+        // Reuse indexed source geometry and instance by material at scene end.
+        const batches = new Map();
+        const prop = (source, colors, x, y, z, w, d, h, angle = 0) => {
+            dummy.position.set(x, y, z);
+            dummy.scale.set(w, d, h);
+            dummy.rotation.set(0, 0, angle);
+            dummy.updateMatrix();
+            for (const [i, part] of source.entries()) {
+                if (!batches.has(part)) batches.set(part, []);
+                batches.get(part).push({ matrix: dummy.matrix.clone(), color: colors[i] });
+            }
+        };
         const addBuilding = (b) => {
             const group = new THREE.Group();
             group.position.set(b.x, b.y, GROUND_Z);
@@ -1761,21 +1729,24 @@ export function createWorld3d(host) {
             const accentMat = accentFor(b.accent || world.palette.accent);
             const kind = b.kind || 'other';
             const seedKey = b.seedKey || `${b.x}|${b.y}|${kind}`;
-            const front = Math.floor(rnd01('front', seedKey, kind) * 4) % 4;
+            const front = cityFrames && kind === 'school' ? 0 : cityFrames ? (rnd01('front', seedKey, kind) < 0.55 ? 0 : 2)
+                : Math.floor(rnd01('front', seedKey, kind) * 4) % 4;
             const tall = h >= FLOOR_H * 5 || kind === 'tower' || kind === 'office';
             const outdoorKind = kind === 'park' || kind === 'garden' || kind === 'plaza' || kind === 'outdoor';
             if (outdoorKind) { root.add(group); return; }
 
             addBoxMesh(group, trimFor(shadeMat(world.materials.wall, 0.7)), w + 1.6, d + 1.6, 2.0, 0, 0, 0.8, { cast: false });
 
-            const tiered = tall && kind !== 'school' && kind !== 'warehouse' && kind !== 'factory' && kind !== 'castle';
+            const stepped = cityFrames && b.roof === 'flat' && b.floors >= 2 &&
+                (kind === 'school' || kind === 'apartment' || (kind === 'shop' && rnd01('step', seedKey) > 0.45));
+            const tiered = stepped || (tall && !['school', 'warehouse', 'factory', 'castle'].includes(kind));
             let bodyH = h;
             let tier = null;
             if (tiered) {
-                bodyH = h * 0.74;
-                const upW = w * 0.68;
+                bodyH = h * (stepped ? 1 - 1 / b.floors : 0.74);
+                const upW = w * (stepped ? 0.8 : 0.68);
                 const upD = d * 0.68;
-                const upH = Math.max(FLOOR_H, h * 0.26 - 1);
+                const upH = h - bodyH;
                 tier = { w: upW, d: upD, h: upH, z: bodyH };
                 addFacadeBody(group, w, d, bodyH, 0, wallMat);
                 addFacadeBody(group, upW, upD, upH, bodyH, wallMat);
@@ -1799,19 +1770,39 @@ export function createWorld3d(host) {
 
             /* front entrance, stoop and kind-specific ground floor */
             addOnSide(group, mats.dark, front, b.halfW, b.halfD, 0, 0.55, entranceW, 1.0, 4.6, 2.8, { cast: false });
-            if (kind === 'shop') {
+            if (kind === 'shop' && !cityFrames) {
                 addOnSide(group, mats.glass, front, b.halfW, b.halfD, 0, 0.45, fw * 0.66, 0.8, 5.6, 4.3, { cast: false });
                 addOnSide(group, mats.dark, front, b.halfW, b.halfD, 0, 0.75, entranceW, 0.9, 4.8, 2.9, { cast: false });
                 addOnSide(group, accentMat, front, b.halfW, b.halfD, 0, 2.3, fw * 0.8, 4.4, 0.8, 8.1, { cast: true });
                 addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 0.75, fw * 0.34, 0.8, 2.1, 10.2, { cast: false });
+            } else if (kind === 'shop' && cityFrames) {
+                const canvas = accentFor(['#39726c', '#9c4033', '#d39342', '#325576'][Math.floor(rnd01('awning', seedKey) * 4)]);
+                const striped = rnd01('stripe', seedKey) > 0.45;
+                for (const side of [0, 2]) {
+                    const span = (side === 0 ? w : d) * 0.88;
+                    const panel = (mat, across, out, width, depth, height, z) =>
+                        addOnSide(group, mat, side, b.halfW, b.halfD, across, out, width, depth, height, z);
+                    panel(canvas, 0, 0.8, span, 1.5, 14, 7);
+                    panel(mats.glass, 0, 1.7, span - 3, 0.7, 9.2, 6);
+                    for (const bar of [-1, 0, 1]) panel(mats.dark, bar * span * 0.23, 2.2, 0.8, 0.6, 10.5, 5.3);
+                    if (side === front) panel(mats.dark, 0, 2.4, entranceW, 0.7, 10, 5);
+                    if (side !== front && !striped) continue;
+                    panel(canvas, 0, 4.5, span, 9, 1.6, 13);
+                    panel(trimMat, 0, 8.7, span, 0.8, 1.1, 11.8);
+                    if (striped) {
+                        for (let i = -2; i <= 2; i++) panel(trimMat, i * span / 5, 4.5, span / 11, 9.1, 0.3, 13.82);
+                    }
+                }
             } else if (kind === 'office' || kind === 'tower') {
                 addOnSide(group, mats.glass, front, b.halfW, b.halfD, 0, 0.45, fw * 0.56, 0.8, 5.8, 4.6, { cast: false });
                 addOnSide(group, accentMat, front, b.halfW, b.halfD, 0, 1.7, fw * 0.62, 3.0, 0.7, 8.0, { cast: true });
             } else if (kind === 'warehouse' || kind === 'factory' || kind === 'hangar') {
                 addOnSide(group, mats.dark, front, b.halfW, b.halfD, 0, 0.5, clampNum(fw * 0.3, 6, 14), 0.9, 8.2, 4.6, { cast: false });
             } else if (kind === 'house') {
-                // stoop: three steps descending away from the door
-                for (let i = 0; i < 3; i += 1) {
+                if (cityFrames) {
+                    prop(cityProps.steps, ['#85766a', '#b4a195'], b.x + (front === 2 ? b.halfW + 5 : 0),
+                        b.y + (front === 0 ? b.halfD + 5 : 0), GROUND_Z, 13, 10, 3, front === 0 ? Math.PI : Math.PI / 2);
+                } else for (let i = 0; i < 3; i += 1) {
                     const stepH = 2.7 - i * 0.85;
                     addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 1.3 + i * 1.15, entranceW * 1.35, 1.35, stepH, stepH / 2, { cast: false });
                 }
@@ -1862,10 +1853,41 @@ export function createWorld3d(host) {
                 addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 1.1, entranceW * 1.5, 2.0, 0.8, 5.6, { cast: false });
             }
 
+            if (cityFrames && ['apartment', 'house'].includes(kind) && b.floors > 1) {
+                for (let i = 1; i < Math.min(5, b.floors - (stepped ? 1 : 0)); i++) {
+                    const z = i * h / b.floors;
+                    const width = fw * (kind === 'house' ? 0.4 : 0.72);
+                    addOnSide(group, trimMat, front, b.halfW, b.halfD, 0, 3.5, width, 7, 1.3, z, { cast: true });
+                    addOnSide(group, mats.dark, front, b.halfW, b.halfD, 0, 6.7, width, 0.7, 2.8, z + 1.7);
+                }
+            }
             /* roof details by shape */
             if (b.roof === 'flat') {
                 const detailSeed = `roof|${seedKey}`;
-                const units = tall || b.landmark ? 3 : 1;
+                if (cityFrames) {
+                    const roofZ = GROUND_Z + topZ + roofH;
+                    const variation = rnd01('rooftop', seedKey);
+                    if (variation < 0.35 && topW > 35) {
+                        for (const side of [-1, 1]) {
+                            const x = side * topW * 0.19;
+                            addBoxMesh(group, trimMat, topW * 0.24, topD * 0.57, 2, x, 0, topZ + roofH + 1);
+                            addBoxMesh(group, trimFor('#59757d'), topW * 0.24 - 1.4, topD * 0.57 - 1.4, 1, x, 0, topZ + roofH + 2.3);
+                        }
+                    } else {
+                        prop(cityProps.unit, ['#a4a8a4'], b.x - topW * 0.21, b.y + topD * 0.17, roofZ, 11, 6, 6.5);
+                    }
+                    if (variation > 0.75 && topW > 46 && topD > 46 && b.floors >= 3) {
+                        const x = topW * 0.2, y = -topD * 0.22, z = topZ + roofH;
+                        addBoxMesh(group, mats.dark, 5, 5, 6, x, y, z, { geo: geos.cyl });
+                        addBoxMesh(group, trimFor('#8d6243'), 8, 8, 12, x, y, z + 6, { geo: geos.cyl, cast: true });
+                        addBoxMesh(group, mats.dark, 9, 9, 4, x, y, z + 18, { geo: geos.cone, cast: true });
+                    } else if (variation > 0.5 && topW > 45 && topD > 35) {
+                        const tx = topW * 0.2, ty = -topD * 0.19;
+                        addBoxMesh(group, wallMat, topW * 0.23, topD * 0.26, 7, tx, ty, topZ + roofH + 3.5, { cast: true });
+                        addBoxMesh(group, trimMat, topW * 0.23 + 1, topD * 0.26 + 1, 1, tx, ty, topZ + roofH + 7);
+                    }
+                }
+                const units = cityFrames ? 0 : tall || b.landmark ? 3 : 1;
                 for (let i = 0; i < units; i += 1) {
                     const ux = (rnd01(detailSeed, i, 'x') - 0.5) * topW * 0.55;
                     const uy = (rnd01(detailSeed, i, 'y') - 0.5) * topD * 0.55;
@@ -1897,12 +1919,12 @@ export function createWorld3d(host) {
 
             /* windows: base facade + optional upper tier */
             if (b.windows !== false && b.floors >= 1) {
-                const baseFloors = tiered ? Math.max(1, Math.round(b.floors * 0.74)) : b.floors;
+                const baseFloors = stepped ? b.floors - 1 : tiered ? Math.max(1, Math.round(b.floors * 0.74)) : b.floors;
                 addWindowGrid(b.x, b.y, GROUND_Z, w, d, baseFloors, bodyH / Math.max(1, baseFloors),
                     ['house', 'shop', 'school', 'apartment'].includes(kind) ? (kind === 'house' ? 0 : 1) : null);
                 if (tier) {
                     const tierFloors = Math.max(1, b.floors - baseFloors);
-                    addWindowGrid(b.x, b.y, GROUND_Z + bodyH, tier.w, tier.d, tierFloors, tier.h / tierFloors);
+                    addWindowGrid(b.x, b.y, GROUND_Z + bodyH, tier.w, tier.d, tierFloors, tier.h / tierFloors, stepped ? 1 : null);
                 }
             }
         };
@@ -1917,17 +1939,24 @@ export function createWorld3d(host) {
                 addBoxMesh(root, pathMat, halfW * 2.1, Math.max(2.2, halfD * 0.13), 0.3, x, y, GROUND_Z + 0.18, { receive: true });
                 addBoxMesh(root, pathMat, Math.max(2.2, halfW * 0.13), halfD * 2.1, 0.3, x, y, GROUND_Z + 0.19, { receive: true });
                 if (halfW > 24 && r('pond') > 0.35) {
-                    const px = x + (r('px') - 0.5) * halfW * 0.8;
-                    const py = y + (r('py') - 0.5) * halfD * 0.8;
+                    const px = x - halfW * 0.48;
+                    const py = y + halfD * 0.48;
                     const pr = Math.max(5, Math.min(halfW, halfD) * (0.2 + r('pr') * 0.16));
+                    ponds.push({ px, py, radius: pr + 5 });
                     addBoxMesh(root, mats.pond, pr, pr, 0.42, px, py, GROUND_Z + 0.1, { geo: geos.cyl, receive: true });
-                    addBoxMesh(root, trimFor(world.materials.trim), pr * 2.25, pr * 2.25, 0.3, px, py, GROUND_Z + 0.14, { geo: geos.cyl, receive: true }).renderOrder = -1;
+                    addBoxMesh(root, trimFor(world.materials.trim), pr * 1.14, pr * 1.14, 0.3, px, py, GROUND_Z + 0.14, { geo: geos.cyl, receive: true }).renderOrder = -1;
                 }
-                for (let i = 0; i < 3; i += 1) {
-                    const side = i % 2 ? 1 : -1;
-                    const bx = x + side * halfW * 0.28 * (1 + i * 0.15);
-                    const by = y + (i - 1) * halfD * 0.22;
-                    addBoxMesh(root, pathMat, 4.8, 1.5, 1.1, bx, by, GROUND_Z + 0.85, { cast: false });
+                for (const side of [-1, 1]) {
+                    const bx = x + side * halfW * 0.48, by = y + side * 7;
+                    const wood = trimFor('#925636');
+                    addBoxMesh(root, wood, 12, 3.6, 1, bx, by, GROUND_Z + 2.5, { cast: true });
+                    addBoxMesh(root, wood, 12, 0.8, 3.4, bx, by + side * 1.6, GROUND_Z + 4.1);
+                    for (const leg of [-4, 4]) addBoxMesh(root, mats.dark, 1, 3, 2, bx + leg, by, GROUND_Z + 1);
+                    if (cityFrames) {
+                        const px = x + side * (halfW + 12);
+                        prop(cityProps.planter, ['#baaa8d', '#503d2c'], px, y, 0.55, 11, 11, 4);
+                        treeSpots.push([px, y, 0.83]);
+                    }
                 }
             } else if (kind === 'plaza') {
                 addBoxMesh(root, trimFor(world.materials.trim), 7.2, 7.2, 1.5, x, y, GROUND_Z + 0.75, { cast: true });
@@ -2049,6 +2078,27 @@ export function createWorld3d(host) {
             if (c.trees && !c.outdoor) addTreesAround(c, c.x, c.y, Math.max(c.halfW, c.halfD) + 20, c.trees);
         }
 
+        const paints = ['#d2d7d2', '#477486', '#9d4c37', '#414653', '#cfac6c'];
+        for (const { road, x, y, angle } of data.bays) {
+            const color = paints[Math.floor(rnd01('paint', road.a.key, road.b.key) * paints.length)];
+            prop(cityProps.car, [color, '#202228', '#263845', '#b6bab9'], x, y, 0.2, 10, 24, 9.8, angle);
+        }
+        for (const [[positions, indices], instances] of batches) {
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions.map(v => v / 1000), 3));
+            geometry.setIndex(indices);
+            geometry.computeVertexNormals();
+            const material = makeMaterial('#ffffff');
+            material.side = THREE.DoubleSide;
+            const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
+            instances.forEach(({ matrix, color }, i) => {
+                mesh.setMatrixAt(i, matrix);
+                mesh.setColorAt(i, new THREE.Color(color));
+            });
+            mesh.castShadow = mesh.receiveShadow = true;
+            root.add(mesh);
+        }
+
         /* the current map place: an accent ring on the ground around its pad */
         for (const p of data.places) {
             if (!p.isNow && data.nowPlace?.placeId !== p.id) continue;
@@ -2065,18 +2115,15 @@ export function createWorld3d(host) {
         }
 
         /* trees: instanced trunks plus two canopy shapes (conifer + round) */
-        const onRoad = (x, y) => data.roads.some(({ a, dx, dy, curve, length }) => {
-            const t = clampNum(((x - a.x) * dx + (y - a.y) * dy) / (length * length), 0, 1);
-            const bend = 2 * curve * t * (1 - t);
-            return Math.hypot(x - a.x - t * dx - bend * dy, y - a.y - t * dy + bend * dx) < (data.urban ? 36 : 24);
-        });
+        const clearance = data.urban ? 36 : 24;
+        const onRoad = (x, y) => roadDistance(data.roads, x, y, clearance) < clearance;
         if (data.urban && host.trails?.() !== false) {
             let count = 0;
-            for (const { a, dx, dy, length, curve } of data.roads) {
+            for (const road of data.roads) {
+                const { length } = road;
                 for (let d = 100; d < length - 80 && count < 450; d += 82) {
                     const t = d / length;
-                    const bend = 2 * curve * t * (1 - t) + 47 / length;
-                    const x = a.x + t * dx + bend * dy, y = a.y + t * dy - bend * dx;
+                    const [x, y] = roadPoint(road, t, 47);
                     if (onRoad(x, y) || data.distanceToSite(x, y) < 105 || data.zAt(x, y) < WATER_Z + 6) continue;
                     treeSpots.push([x, y, 0.66 + rnd01('avenue', x, y) * 0.43]);
                     count++;
@@ -2099,6 +2146,15 @@ export function createWorld3d(host) {
                 if (onRoad(tx, ty)) continue;
                 treeSpots.push([tx, ty, 0.65 + seedRnd() * 1.15]);
             }
+        }
+        const buildings = [...data.places, ...data.context].filter(p =>
+            !['outdoor', 'plaza', 'park', 'garden'].includes(p.style?.kind || p.kind));
+        for (let i = treeSpots.length - 1; i >= 0; i--) {
+            const [x, y] = treeSpots[i];
+            const buffer = 10 * treeSpots[i][2];
+            if (buildings.some(p => Math.abs(p.x - x) < p.halfW + buffer && Math.abs(p.y - y) < p.halfD + buffer)
+                || ponds.some(p => Math.hypot(p.px - x, p.py - y) < p.radius)
+                || data.bays.some(p => Math.hypot(p.x - x, p.y - y) < 24)) treeSpots.splice(i, 1);
         }
         if (treeSpots.length) {
             const conifers = [];
@@ -2139,13 +2195,16 @@ export function createWorld3d(host) {
                     }
                     ci += 1;
                 } else {
-                    dummy.position.set(x, y, z + 16.5 * s);
-                    dummy.scale.set(12.5 * s, 12.5 * s, 15 * s);
+                    const columnar = rnd01('column', x, y) < 0.32;
+                    const radius = columnar ? 6.8 : 13.2;
+                    const height = columnar ? 19 : 11.6;
+                    dummy.position.set(x, y, z + (height + 7) * s);
+                    dummy.scale.set(radius * s, radius * s * 0.9, height * s);
                     dummy.updateMatrix();
                     roundMesh.setMatrixAt(ri, dummy.matrix);
                     if (roundMesh.setColorAt) {
                         const warm = rnd01('treec', x, y);
-                        cTint.setRGB(0.86 + warm * 0.28, 0.88 + rnd01('treed', x, y) * 0.18, 0.78 + warm * 0.16);
+                        cTint.setRGB(0.56 + warm * 0.82, 0.69 + rnd01('treed', x, y) * 0.54, 0.65 + warm * 0.3);
                         roundMesh.setColorAt(ri, cTint);
                     }
                     ri += 1;
