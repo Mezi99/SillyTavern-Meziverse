@@ -424,11 +424,11 @@ export function unexpandedStops(snapshot, world) {
 
 /** Restrict watcher output before the generic, backwards-compatible merger.
  * Only the application can promote, delete or relocate an existing record. */
-export function mergeAgentAnswer(base, delta, snapshot, anchor = null, { nearby = false } = {}) {
+export function mergeAgentAnswer(base, delta, snapshot, anchor = null) {
     const sites = snapshot.places;
     const stops = anchor ? [anchor] : unexpandedStops(snapshot, base);
     const allowed = new Set(stops.map(p => p.id));
-    const styles = nearby ? [] : anchor ? stops : sites;
+    const styles = anchor ? stops : sites;
     const places = {};
     for (const p of styles) {
         if (anchor && base?.identity?.promoted?.[p.id]) continue;
@@ -458,14 +458,11 @@ export function mergeAgentAnswer(base, delta, snapshot, anchor = null, { nearby 
         context[id] = { ...item, travelable: true };
         counts.set(item.at, count + 1);
     }
-    const world = !nearby && (!anchor || !base) ? delta.world : undefined;
+    const world = !anchor || !base ? delta.world : undefined;
     // Keep older destinations intact even on a manual styling pass.
     const merged = mergeWorldSpec(base, { world, places, context }, { sites, knownIds: snapshot.knownIds });
     for (const stop of stops) {
         if (Object.values(merged.context).some(c => c.at === stop.id && context[c.id])) expanded.add(stop.key);
     }
-    const manual = new Set(Array.isArray(base?.manualKeys) ? base.manualKeys : []);
-    if (nearby && anchor && expanded.has(anchor.key)) manual.add(anchor.key);
-    return { ...merged, expandedKeys: [...expanded], ...(manual.size ? { manualKeys: [...manual] } : {}),
-        ...(base?.identity ? { identity: base.identity } : {}) };
+    return { ...merged, expandedKeys: [...expanded], ...(base?.identity ? { identity: base.identity } : {}) };
 }

@@ -617,9 +617,9 @@ LocationTag: {locationTag})`;
  *
  * @param {{core?:string}} [options]
  */
-export function mapAgentSystemPrompt({ core = DEFAULT_MAP_PROMPT, includeWorld = true, nearby = false, world = null } = {}) {
+export function mapAgentSystemPrompt({ core = DEFAULT_MAP_PROMPT, includeWorld = true, world = null } = {}) {
     const base = typeof core === 'string' && core.trim() ? core.trim() : DEFAULT_MAP_PROMPT;
-    return `${base}\n\nAnswer with one JSON object and nothing else.\n{\n${includeWorld ? MAP_WORLD_FIELDS : ''}${nearby ? '' : MAP_PLACE_FIELDS}${mapAnswerFormat(nextContextId({ ...world?.identity?.dormant, ...world?.context }))}`;
+    return `${base}\n\nAnswer with one JSON object and nothing else.\n{\n${includeWorld ? MAP_WORLD_FIELDS : ''}${MAP_PLACE_FIELDS}${mapAnswerFormat(nextContextId({ ...world?.identity?.dormant, ...world?.context }))}`;
 }
 
 const indoorTag = value => (value === 'indoor' ? 'indoor' : value === 'outdoor' ? 'outdoor' : 'location');
@@ -643,7 +643,7 @@ function placeBlock(place, isNew = false) {
  * Builds the Map Agent's user prompt from the structured snapshot.
  *
  * @param {object} input
- * @param {'rebuild'|'turn'|'nearby'} input.mode
+ * @param {'rebuild'|'turn'} input.mode
  * @param {string} input.story
  * @param {string} input.last
  * @param {object} input.snapshot mapAgentSnapshot() result
@@ -659,13 +659,11 @@ export function buildMapAgentPrompt({ mode, story, last, snapshot, world, anchor
     if (!rebuild && !anchor) return '';
     const anchors = rebuild ? unexpandedStops(snapshot, world) : [anchor];
     const ids = anchors.map(p => p.id).join(', ');
-    const requested = mode === 'nearby' || world?.identity?.promoted?.[anchor?.id]
+    const requested = world?.identity?.promoted?.[anchor?.id]
         ? 'context entries' : `places.${anchor?.id} and context entries`;
     const task = rebuild
         ? `REBUILD world and style every numbered map place. Generate neighbours only for these narrated stops: ${ids || 'none'}.`
-        : mode === 'nearby'
-            ? `MANUAL request for ${anchor.name} only. Write context entries with at="${anchor.id}". Keep world and places unchanged. The current scene may be elsewhere.`
-            : `TURN update for ${anchor.id} (${anchor.name}) only. Write only ${requested} with at="${anchor.id}". ${world ? 'Omit world.' : 'Include the initial world design.'}`;
+        : `TURN update for ${anchor.id} (${anchor.name}) only. Write only ${requested} with at="${anchor.id}". ${world ? 'Omit world.' : 'Include the initial world design.'}`;
     parts.push(`<task>${task} For each requested stop add 4 to 6 new destinations, starting at ${nextContextId({ ...world?.identity?.dormant, ...current.context })}. Inner locations are reference only.</task>`);
 
     const nowLines = [];

@@ -476,10 +476,8 @@ A promoted marker uses the original displacement relative to its nearby anchor, 
 
 Regression coverage includes nested relative placement, ID reuse, same-name lots in different districts, unsolicited arrivals, interrupted travel, multiple intermediate arrivals, active swipe changes, restored neighbourhoods and a failed watcher answer. A local replay with a seeded Los Primos Deli suggestion retained its four floors and three total mock requests at indices 44, 52 and 54. No live chat or model was used for that replay.
 
-## World3D — checking a transit ending and requesting one neighbourhood
+## World3D — transit endings and rebuild feedback
 
 If a reply enters a home and ends on a scooter, the home is on the map but the final scene is transit. Automatic expansion makes zero calls. Rebuild world restyles existing places and fills missing neighbourhoods at eligible final stops. The status shows new suggestion and changed style counts. An unchanged count does not establish that the call failed.
-
-Suggest nearby on a known destination card is a separate, explicit request. It uses the selected lot or independent location, even when the current scene is somewhere else. This request can add neighbours only for that anchor and never changes the story, styles or world design. It uses the regular short history setting. The saved manualKeys keep those user-requested suggestions visible while the anchor remains narrated. A later first stop does not generate a second set. An empty or invalid answer leaves the action available for retry.
 
 World3D considers all territory names at the selected map depth. It resolves on-screen overlap with other labels and the HUD rather than discarding territories after the first 18. Zoom or change detail to separate tightly packed names.

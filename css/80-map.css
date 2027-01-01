@@ -763,8 +763,6 @@
 .mz-w3d-card details { margin-bottom: 11px; font-size: 11px; color: var(--mz-text-muted); }
 .mz-w3d-card summary { cursor: pointer; }
 .mz-w3d-card pre { margin: 7px 0 0; padding: 9px; white-space: pre-wrap; font: 12px/1.45 var(--mz-font-ui); background: var(--mz-surface-2); border-radius: 7px; color: var(--mz-text); }
-.mz-w3d-card [data-mz-w3d="nearby"] { margin-top: 8px; }
-.mz-w3d-card [data-mz-w3d="nearby"][hidden] { display: none; }
 .mz-w3d-travel.is-draft { border-color: var(--mz-line-strong); color: var(--mz-text); background: transparent; }
 .mz-w3d-card small { display: block; padding-right: 22px; color: var(--mz-accent); font: 600 10px var(--mz-font-ui); letter-spacing: .1em; text-transform: uppercase; }
 .mz-w3d-card h4 { margin: 3px 24px 4px 0; font: 650 15px var(--mz-font-ui); line-height: 1.25; }
