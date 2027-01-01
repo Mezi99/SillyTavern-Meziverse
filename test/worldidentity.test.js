@@ -148,3 +148,40 @@ test('World3D road layer uses unique local land journeys between lots', async ()
     legs[0].mode = { medium: 'plane' };
     assert.deepEqual(routes(legs), []);
 });
+
+test('World3D keeps distant districts connected within each root and the ocean between roots', async () => {
+    const { landDistance } = await import('../src/mapworld3d.js');
+    const places = [
+        { id: 'a', key: 'usa/nyc/brooklyn', x: 0, y: 0 },
+        { id: 'b', key: 'usa/nyc/manhattan', x: 0, y: 3000 },
+        { id: 'c', key: 'korea/seoul/mapo', x: 5000, y: 0 },
+    ];
+    const distance = landDistance(places, [], []);
+    assert.equal(distance(0, 1500), 0);
+    assert.equal(distance(2500, 0), 2500);
+    assert.equal(distance(5000, 0), 0);
+    const expanded = landDistance(places, [{ at: 'b', x: 400, y: 2800 }], [{ placeId: 'a', x: 350, y: 100 }]);
+    assert.equal(expanded(300, 1500), 0);
+    assert.ok(expanded(2500, 500) > 2000);
+});
+
+test('long city journeys draw roads across districts without creating air or intercity routes', async () => {
+    const { localRoads } = await import('../src/mapworld3d.js');
+    const places = [
+        { id: 'a', key: 'usa/nyc/brooklyn/home', x: 0, y: 0 },
+        { id: 'b', key: 'usa/nyc/manhattan/shop', x: 0, y: 3200 },
+        { id: 'c', key: 'usa/boston/shop', x: 1100, y: 0 },
+    ];
+    const route = { a: 'a', b: 'b', mode: { medium: 'car' } };
+    assert.deepEqual(localRoads(places, {}, [route]), [[places[0], places[1]]]);
+    assert.deepEqual(localRoads(places, {}, [{ ...route, b: 'c' }, { ...route, mode: { medium: 'plane' } }]), []);
+});
+
+test('both modular city window frames have valid indexed triangles', async () => {
+    const { trim, square } = await import('../src/citywindows.js');
+    for (const mesh of [trim, square]) {
+        assert.equal(mesh.positions.length % 3, 0);
+        assert.equal(mesh.indices.length % 3, 0);
+        assert.ok(mesh.indices.every(n => Number.isInteger(n) && n >= 0 && n < mesh.positions.length / 3));
+    }
+});

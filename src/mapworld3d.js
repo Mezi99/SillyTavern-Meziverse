@@ -36,6 +36,8 @@ import {
     unproject,
     zoomFloor,
 } from './mapiso.js';
+import { seaMaterial } from './worldsea.js';
+import { trim, square } from './citywindows.js';
 import { storyBounds } from './mapstage.js';
 import { buildMapPlaces } from './mapplaces.js';
 import { promotedAnchors } from './worldidentity.js';
@@ -250,6 +252,40 @@ function stormFlash(nowSec, seed) {
     return f;
 }
 
+// Round the hull of each root separately. One or two sites naturally
+// produce a disk or capsule. The noise applied by zAt breaks up the shore.
+export function landDistance(places, context, attachments) {
+    const groups = new Map();
+    const rootOf = new Map();
+    for (const p of places) {
+        const key = p.key.split('/')[0];
+        rootOf.set(p.id, key);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push([p.x, p.y]);
+    }
+    for (const p of [...context, ...attachments]) {
+        groups.get(rootOf.get(p.at || p.placeId))?.push([p.x, p.y]);
+    }
+    const hulls = [...groups.values()].map(convexHull);
+    return (x, y) => {
+        let best = Infinity;
+        for (const hull of hulls) {
+            let inside = hull.length >= 3;
+            let a = hull[hull.length - 1];
+            for (const b of hull) {
+                const dx = b[0] - a[0], dy = b[1] - a[1];
+                const px = x - a[0], py = y - a[1];
+                if (dx * py < dy * px) inside = false;
+                const t = clampNum((px * dx + py * dy) / (dx * dx + dy * dy || 1), 0, 1);
+                best = Math.min(best, (px - t * dx) ** 2 + (py - t * dy) ** 2);
+                a = b;
+            }
+            if (inside) return 0;
+        }
+        return Math.sqrt(best);
+    };
+}
+
 /** Deduplicate local overland journeys at lot level. */
 export function localRoads(places, placeOf, legs) {
     const sites = new Map(places.map(p => [p.id, p]));
@@ -257,7 +293,10 @@ export function localRoads(places, placeOf, legs) {
     const endpoint = id => sites.get(placeOf[id] || id);
     const connect = (a, b) => {
         if (!a || !b || a === b || a.key.split('/')[0] !== b.key.split('/')[0]) return;
-        if (Math.hypot(a.x - b.x, a.y - b.y) > 680) return;
+        const path = a.key.split('/');
+        const other = b.key.split('/');
+        const sameCity = path.length > 2 && other.length > 2 && path[1] === other[1];
+        if (!sameCity && Math.hypot(a.x - b.x, a.y - b.y) > 680) return;
         const pair = a.id < b.id ? [a, b] : [b, a];
         roads.set(pair[0].id + ':' + pair[1].id, pair);
     };
@@ -773,6 +812,7 @@ export function createWorld3d(host) {
             pushAnchor(x, y);
         }
 
+        for (const p of attachments) pushAnchor(p.x, p.y);
         /* terrain extents around every place */
         let x0 = bounds.x0, x1 = bounds.x1, y0 = bounds.y0, y1 = bounds.y1;
         for (const [ax, ay] of flatAnchors) { x0 = Math.min(x0, ax); x1 = Math.max(x1, ax); y0 = Math.min(y0, ay); y1 = Math.max(y1, ay); }
@@ -787,8 +827,14 @@ export function createWorld3d(host) {
         const halfW = Math.max(360, (x1 - x0) / 2 + MARGIN);
         const halfH = Math.max(300, (y1 - y0) / 2 + MARGIN);
 
-        for (const p of attachments) pushAnchor(p.x, p.y);
-        const roads = localRoads(places, structure.placeOf, derived?.legs || []);
+        const regionDistance = landDistance(places, context, attachments);
+        const roads = localRoads(places, structure.placeOf, derived?.legs || []).map(([a, b]) => {
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const length = Math.hypot(dx, dy) || 1;
+            // Keep curves inside the rounded margin even on a long route.
+            const curve = Math.min(0.12, 210 / length);
+            return { a, b, dx, dy, length, curve };
+        });
         const distanceToSite = (x, y) => {
             let d2 = Infinity;
             for (let i = 0; i < flatAnchors.length; i++) {
@@ -799,7 +845,8 @@ export function createWorld3d(host) {
         };
         // Expanding coastlines surround settled clusters. Distant regions can
         // now have open sea between them, independent of the camera bounds.
-        const amp = 18 + world.terrain.relief * 105;
+        const urban = ['urban', 'industrial'].includes(world.terrain.pattern);
+        const amp = urban ? 8 + world.terrain.relief * 30 : 18 + world.terrain.relief * 105;
         const microAmp = 5 + world.terrain.relief * 12;
         const basinDepth = 20 + world.terrain.water * 62;
         const seabedDepth = 14 + world.terrain.water * 10;
@@ -808,7 +855,8 @@ export function createWorld3d(host) {
             const minD = distanceToSite(x, y);
             const edge = (fbm(x / 195, y / 195, seed + 31, 4) - 0.5) * 295
                 + (fbm(x / 65, y / 65, seed + 41, 2) - 0.5) * 80;
-            const coast = 1 - smoothstep(360, 535, minD + edge * smoothstep(345, 460, minD));
+            const shore = Math.min(minD, regionDistance(x, y));
+            const coast = 1 - smoothstep(350, 520, shore + edge * smoothstep(220, 400, shore));
             const outer = smoothstep(145, 370, minD);
             const n = fbm(x / 420, y / 420, seed, 3);
             const n2 = fbm(x / 780 + 17, y / 780 - 9, seed + 7, 2);
@@ -820,14 +868,14 @@ export function createWorld3d(host) {
                 const th = 0.68 - world.terrain.water * 0.26;
                 basin = Math.max(0, (b - th) / (1 - th + 0.001)) * basinDepth * outer;
             }
-            const landZ = outer * (hills + micro * (0.35 + 0.65 * outer) - basin);
+            const landZ = outer * (hills + micro * (0.35 + 0.65 * outer) - (urban ? 0 : basin));
             const seabed = WATER_Z - seabedDepth - fbm(x / 260, y / 260, seed + 61, 2) * seabedDepth * 0.45;
             return seabed + (landZ - seabed) * coast;
         };
 
         return {
             spec, world, record: rawRecord ? rawRecord : {}, places, attachments, context, territories, structure,
-            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, roads, distanceToSite,
+            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, roads, distanceToSite, urban,
             anchors: flatAnchors, nowId, nowPlace,
             empty: !rawRecord || (!rawRecord.world && !places.length),
         };
@@ -866,7 +914,7 @@ export function createWorld3d(host) {
         const pattern = world.terrain.pattern;
         const terrainSpec = world.terrain;
         const aspect = clampNum(data.halfH / data.halfW, 0.42, 2.4);
-        const longSide = 2048;
+        const longSide = data.urban && !IS_COARSE ? 3072 : 2048;
         const cw = Math.max(512, aspect <= 1 ? longSide : Math.round(longSide / aspect));
         const ch = Math.max(512, aspect <= 1 ? Math.round(longSide * aspect) : longSide);
         const canvas = document.createElement('canvas');
@@ -959,30 +1007,43 @@ export function createWorld3d(host) {
         }
 
         if (pattern === 'urban' || pattern === 'industrial') {
-            // Paint irregular bands of moss, dry grass and stone in world
-            // coordinates so enlarging the map doesn't rescale the terrain.
+            // Mineral aggregate, paved aprons and low-contrast seams.
+            // Keep the pattern aligned to world units as regions grow.
             const field = document.createElement('canvas');
             field.width = Math.ceil(cw / 2);
             field.height = Math.ceil(ch / 2);
             const brush = field.getContext('2d');
             const img = brush.createImageData(field.width, field.height);
-            const meadow = mixRgb([117, 137, 92], greenLight, 0.38);
-            const grove = mixRgb([42, 84, 69], greenDeep, 0.2);
-            const earth = mixRgb([177, 154, 111], base, 0.4);
+            const paving = mixRgb([135, 137, 132], base, 0.24);
+            const aggregate = mixRgb([95, 107, 114], road, 0.24);
             for (let j = 0; j < field.height; j++) {
                 for (let i = 0; i < field.width; i++) {
                     const x = worldX0 + 2 * i / sx, y = worldY0 + 2 * j / sy;
                     const grain = fbm(x / 33, y / 33, data.seed + 11, 3) - 0.5;
                     const n = fbm(x / 210, y / 210, data.seed + 9, 4) + grain * 0.36;
-                    const tone = n < 0.52 ? mixRgb(grove, meadow, smoothstep(0.26, 0.52, n))
-                        : mixRgb(meadow, earth, smoothstep(0.52, 0.73, n));
+                    const tone = mixRgb(aggregate, paving, smoothstep(0.18, 0.82, n));
                     const k = 4 * (j * field.width + i);
-                    for (let c = 0; c < 3; c++) img.data[k + c] = tone[c] + grain * 42;
+                    for (let c = 0; c < 3; c++) img.data[k + c] = tone[c] + grain * 24;
                     img.data[k + 3] = pattern === 'urban' ? 223 : 145;
                 }
             }
             brush.putImageData(img, 0, 0);
             ctx.drawImage(field, 0, 0, cw, ch);
+            ctx.save();
+            ctx.scale(sx, sy);
+            ctx.translate(-worldX0, -worldY0);
+            for (const p of [...data.places, ...data.context]) {
+                const greenArea = ['garden', 'park'].includes(p.style?.kind || p.kind);
+                const w = p.halfW + 26, h = p.halfD + 24;
+                ctx.fillStyle = greenArea ? cssRgba(green, 0.88) : cssRgba(light, 0.28);
+                ctx.strokeStyle = greenArea ? cssRgba(greenDeep, 0.6) : cssRgba(aggregate, 0.46);
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.roundRect(p.x - w, p.y - h, 2 * w, 2 * h, 12);
+                ctx.fill();
+                ctx.stroke();
+            }
+            ctx.restore();
         } else if (pattern === 'farmland') {
             const cell = Math.max(46, Math.min(cw, ch) / 10);
             ctx.save();
@@ -1091,23 +1152,34 @@ export function createWorld3d(host) {
             blot(X(c.x), Y(c.y), rx, ry, pk ? greenLight : apron, pk ? 0.22 : 0.18, 0);
         }
 
-        // Bake local roads into the terrain so they follow the relief.
-        ctx.save();
-        ctx.scale(sx, sy);
-        ctx.translate(-worldX0, -worldY0);
-        ctx.lineCap = 'round';
-        for (const [a, b] of host.trails?.() === false ? [] : data.roads) {
+        // Stroke the whole network per layer so curbs stop at intersections.
+        if (host.trails?.() !== false) {
+            ctx.save();
+            ctx.scale(sx, sy);
+            ctx.translate(-worldX0, -worldY0);
+            ctx.lineCap = 'round';
             ctx.beginPath();
-            ctx.moveTo(a.x, a.y);
-            ctx.quadraticCurveTo((a.x + b.x) / 2 + (b.y - a.y) * 0.12,
-                (a.y + b.y) / 2 - (b.x - a.x) * 0.12, b.x, b.y);
-            for (const [width, color] of [[25, cssRgba(dark, 0.5)], [19, cssRgba(sand, 0.9)], [14, cssRgba(apron, 0.95)]]) {
+            for (const { a, b, dx, dy, curve } of data.roads) {
+                ctx.moveTo(a.x, a.y);
+                ctx.quadraticCurveTo(a.x + dx / 2 + dy * curve, a.y + dy / 2 - dx * curve, b.x, b.y);
+            }
+            const section = data.urban
+                ? [[70, '#777a73'], [56, '#51565a'], [50, '#c6beae'], [34, '#353d44']]
+                : [[38, cssRgba(dark, 0.65)], [30, cssRgba(sand, 0.98)], [22, cssRgba(apron, 0.95)]];
+            for (const [width, color] of section) {
                 ctx.lineWidth = width;
                 ctx.strokeStyle = color;
                 ctx.stroke();
             }
+            if (data.urban) {
+                ctx.lineWidth = 3;
+                ctx.lineCap = 'butt';
+                ctx.strokeStyle = '#e2c990';
+                ctx.setLineDash([22, 21]);
+                ctx.stroke();
+            }
+            ctx.restore();
         }
-        ctx.restore();
 
         /* topographic contour strokes on the hills */
         const nx = 72;
@@ -1191,47 +1263,6 @@ export function createWorld3d(host) {
         tex.wrapS = THREE.ClampToEdgeWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.anisotropy = Math.min(8, renderer?.capabilities?.getMaxAnisotropy?.() || 4);
-        tex.needsUpdate = true;
-        return tex;
-    }
-
-    function paintWaterTexture(data) {
-        const world = data.world;
-        const size = 256;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return null;
-        const waterRaw = rgbOf(world.palette.water);
-        const water = mixRgb(liftRgb(waterRaw, clampNum((0.45 - lumaRgb(waterRaw)) * 1.1, 0, 0.42)), [63, 137, 161], 0.46);
-        ctx.fillStyle = hexOfRgb(water);
-        ctx.fillRect(0, 0, size, size);
-        const rnd = randFrom(hashStr(`water|${world.name}|${world.terrain.water}`) || 29);
-        for (let i = 0; i < 64; i += 1) {
-            const y = rnd() * size;
-            const x = rnd() * size;
-            const len = 14 + rnd() * 38;
-            const amp = 0.8 + rnd() * 2.2;
-            const color = rnd() < 0.5 ? liftRgb(water, 0.16) : liftRgb(water, -0.1);
-            ctx.strokeStyle = cssRgba(color, 0.13 + rnd() * 0.15);
-            ctx.lineWidth = 0.8 + rnd() * 1.4;
-            for (const offset of [-size, 0, size]) {
-                ctx.beginPath();
-                for (let k = 0; k <= 8; k += 1) {
-                    const px = x + offset + (k / 8) * len;
-                    const py = y + Math.sin((k / 8) * Math.PI * 2 + i) * amp;
-                    if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-                }
-                ctx.stroke();
-            }
-        }
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(168, 168);
-        tex.anisotropy = Math.min(4, renderer?.capabilities?.getMaxAnisotropy?.() || 2);
         tex.needsUpdate = true;
         return tex;
     }
@@ -1618,7 +1649,7 @@ export function createWorld3d(host) {
             if (fog && data.places.length) {
                 let nearest = Infinity;
                 for (const p of data.places) nearest = Math.min(nearest, (wx - p.x) ** 2 + (wy - p.y) ** 2);
-                shade *= 1 - 0.7 * smoothstep(120, 420, Math.sqrt(nearest));
+                shade *= 1 - (data.urban ? 0.36 : 0.7) * smoothstep(140, 540, Math.sqrt(nearest));
             }
             const beach = (1 - smoothstep(WATER_Z, WATER_Z + 11, z)) * shade;
             colors[i * 3] = shade + beach * 1.4;
@@ -1637,14 +1668,8 @@ export function createWorld3d(host) {
         root.add(terrain);
 
         /* the painted sea around the island */
-        const waterTex = paintWaterTexture(data);
-        const waterGeo = new THREE.PlaneGeometry(96000, 96000);
-        const waterMat = new THREE.MeshStandardMaterial({
-            color: waterTex ? 0xffffff : new THREE.Color(liftHexSrgb(world.palette.water, lumaHex(world.palette.water) < 0.45 ? 0.24 : 0)),
-            map: waterTex || null,
-            roughness: 0.22,
-            metalness: 0.2,
-        });
+        const waterGeo = new THREE.PlaneGeometry(1, 1);
+        const waterMat = seaMaterial(THREE, data, terrainGeo, WATER_Z, fog);
         const water = new THREE.Mesh(waterGeo, waterMat);
         water.position.set(data.cx, data.cy, WATER_Z);
         // the open sea does not take the land's shadow map (clamped map edges
@@ -1654,16 +1679,24 @@ export function createWorld3d(host) {
 
         /* windows gather here: one instanced mesh for every building */
         const windowMatrices = [];
+        const frames = [[], []];
+        const cityFrames = data.urban && world.genre === 'modern';
         const dummy = new THREE.Object3D();
-        const pushWindow = (x, y, z, sx, sy, sz) => {
+        const pushWindow = (x, y, z, sx, sy, sz, angle, style) => {
             if (windowMatrices.length >= WINDOW_CAP) return;
             dummy.position.set(x, y, z);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(sx, sy, sz);
             dummy.updateMatrix();
             windowMatrices.push(dummy.matrix.clone());
+            if (cityFrames && style != null && windowMatrices.length <= (IS_COARSE ? 550 : 1500)) {
+                dummy.rotation.z = angle;
+                dummy.scale.set(Math.max(sx, sy) * 1.34, sz * 0.55, sz * 0.74);
+                dummy.updateMatrix();
+                frames[style].push(dummy.matrix.clone());
+            }
         };
-        const addWindowGrid = (bx, by, zBase, w, d, floors, floorH = FLOOR_H) => {
+        const addWindowGrid = (bx, by, zBase, w, d, floors, floorH = FLOOR_H, style = null) => {
             const rows = Math.min(floors, 11);
             const colsX = clampNum(Math.round(d / 16), 1, 5);
             const colsY = clampNum(Math.round(w / 16), 1, 5);
@@ -1674,13 +1707,13 @@ export function createWorld3d(host) {
                 const wd = Math.max(2.4, Math.min(7.5, (d / colsX) * 0.42));
                 for (let c = 0; c < colsX; c += 1) {
                     const oy = ((c + 0.5) / colsX - 0.5) * d * 0.72;
-                    pushWindow(bx + w / 2 + 0.2, by + oy, wz, 0.3, wd, rowH);
-                    pushWindow(bx - w / 2 - 0.2, by + oy, wz, 0.3, wd, rowH);
+                    pushWindow(bx + w / 2 + 0.2, by + oy, wz, 0.3, wd, rowH, Math.PI / 2, style);
+                    pushWindow(bx - w / 2 - 0.2, by + oy, wz, 0.3, wd, rowH, -Math.PI / 2, style);
                 }
                 for (let c = 0; c < colsY; c += 1) {
                     const ox = ((c + 0.5) / colsY - 0.5) * w * 0.72;
-                    pushWindow(bx + ox, by + d / 2 + 0.2, wz, ww, 0.3, rowH);
-                    pushWindow(bx + ox, by - d / 2 - 0.2, wz, ww, 0.3, rowH);
+                    pushWindow(bx + ox, by + d / 2 + 0.2, wz, ww, 0.3, rowH, Math.PI, style);
+                    pushWindow(bx + ox, by - d / 2 - 0.2, wz, ww, 0.3, rowH, 0, style);
                 }
             }
         };
@@ -1865,7 +1898,8 @@ export function createWorld3d(host) {
             /* windows: base facade + optional upper tier */
             if (b.windows !== false && b.floors >= 1) {
                 const baseFloors = tiered ? Math.max(1, Math.round(b.floors * 0.74)) : b.floors;
-                addWindowGrid(b.x, b.y, GROUND_Z, w, d, baseFloors, bodyH / Math.max(1, baseFloors));
+                addWindowGrid(b.x, b.y, GROUND_Z, w, d, baseFloors, bodyH / Math.max(1, baseFloors),
+                    ['house', 'shop', 'school', 'apartment'].includes(kind) ? (kind === 'house' ? 0 : 1) : null);
                 if (tier) {
                     const tierFloors = Math.max(1, b.floors - baseFloors);
                     addWindowGrid(b.x, b.y, GROUND_Z + bodyH, tier.w, tier.d, tierFloors, tier.h / tierFloors);
@@ -2031,8 +2065,26 @@ export function createWorld3d(host) {
         }
 
         /* trees: instanced trunks plus two canopy shapes (conifer + round) */
+        const onRoad = (x, y) => data.roads.some(({ a, dx, dy, curve, length }) => {
+            const t = clampNum(((x - a.x) * dx + (y - a.y) * dy) / (length * length), 0, 1);
+            const bend = 2 * curve * t * (1 - t);
+            return Math.hypot(x - a.x - t * dx - bend * dy, y - a.y - t * dy + bend * dx) < (data.urban ? 36 : 24);
+        });
+        if (data.urban && host.trails?.() !== false) {
+            let count = 0;
+            for (const { a, dx, dy, length, curve } of data.roads) {
+                for (let d = 100; d < length - 80 && count < 450; d += 82) {
+                    const t = d / length;
+                    const bend = 2 * curve * t * (1 - t) + 47 / length;
+                    const x = a.x + t * dx + bend * dy, y = a.y + t * dy - bend * dx;
+                    if (onRoad(x, y) || data.distanceToSite(x, y) < 105 || data.zAt(x, y) < WATER_Z + 6) continue;
+                    treeSpots.push([x, y, 0.66 + rnd01('avenue', x, y) * 0.43]);
+                    count++;
+                }
+            }
+        }
         const existingSpots = treeSpots.length;
-        const scatter = Math.min(2800, Math.round(data.halfW * data.halfH / 4400 * (0.32 + world.terrain.green)));
+        const scatter = Math.min(data.urban ? 90 : 2800, Math.round(data.halfW * data.halfH / 4400 * (0.32 + world.terrain.green)));
         const targetTrees = existingSpots + scatter;
         for (let i = 0; i < 1600 && treeSpots.length < targetTrees; i++) {
             const anchor = data.anchors[Math.floor(seedRnd() * data.anchors.length)];
@@ -2044,12 +2096,7 @@ export function createWorld3d(host) {
             for (let j = 0; j < count; j++) {
                 const tx = x + (seedRnd() - 0.5) * 115, ty = y + (seedRnd() - 0.5) * 115;
                 if (data.distanceToSite(tx, ty) < 110 || data.zAt(tx, ty) < WATER_Z + 7) continue;
-                if (data.roads.some(([a, b]) => {
-                    const dx = b.x - a.x, dy = b.y - a.y;
-                    const t = clampNum(((tx - a.x) * dx + (ty - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
-                    const bend = 0.24 * t * (1 - t);
-                    return Math.hypot(tx - a.x - t * dx - bend * dy, ty - a.y - t * dy + bend * dx) < 24;
-                })) continue;
+                if (onRoad(tx, ty)) continue;
                 treeSpots.push([tx, ty, 0.65 + seedRnd() * 1.15]);
             }
         }
@@ -2057,7 +2104,7 @@ export function createWorld3d(host) {
             const conifers = [];
             const rounds = [];
             treeSpots.forEach(spot => {
-                if (rnd01('treekind', spot[0], spot[1]) < 0.54) conifers.push(spot);
+                if (rnd01('treekind', spot[0], spot[1]) < (data.urban ? 0.12 : 0.54)) conifers.push(spot);
                 else rounds.push(spot);
             });
             const coniferHex = pattern === 'snowy' ? '#cdd9da' : pattern === 'sandy' ? '#8b9c5c' : pattern === 'alien' ? world.palette.accent : '#416f3c';
@@ -2081,7 +2128,7 @@ export function createWorld3d(host) {
                 dummy.updateMatrix();
                 trunkMesh.setMatrixAt(ti, dummy.matrix);
                 ti += 1;
-                if (rnd01('treekind', x, y) < 0.54) {
+                if (rnd01('treekind', x, y) < (data.urban ? 0.12 : 0.54)) {
                     dummy.position.set(x, y, z + 10 * s);
                     dummy.scale.set(14 * s, 14 * s, 33 * s);
                     dummy.updateMatrix();
@@ -2189,6 +2236,20 @@ export function createWorld3d(host) {
         }
 
         /* windows instanced mesh */
+        // Batch the two CC0 trim meshes independently of the emissive panes.
+        frames.forEach((matrices, type) => {
+            if (!matrices.length) return;
+            const source = type === 0 ? trim : square;
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(source.positions.map(n => n / 1000), 3));
+            geo.setIndex(source.indices);
+            geo.computeVertexNormals();
+            const material = makeMaterial(type === 0 ? '#e5d6b7' : '#b9b3a5');
+            material.side = THREE.DoubleSide;
+            const mesh = new THREE.InstancedMesh(geo, material, matrices.length);
+            matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+            root.add(mesh);
+        });
         let windowsMesh = null;
         if (windowMatrices.length) {
             windowsMesh = new THREE.InstancedMesh(geos.box, mats.glass, windowMatrices.length);
@@ -2291,6 +2352,8 @@ export function createWorld3d(host) {
             CAM_D - r * 0.05,
             CAM_D + r * (1.15 + fogAmt * 1.25),
         );
+        sceneCtx.fogStart = scene.fog.near - CAM_D;
+        sceneCtx.fogEnd = scene.fog.far - CAM_D;
         scene.background = null;
 
         // CSS sky behind the transparent canvas: horizon glow + layered gradient
@@ -2330,10 +2393,6 @@ export function createWorld3d(host) {
         if (sceneCtx.terrainMat) {
             sceneCtx.terrainMat.roughness = wet ? 0.56 : 0.95;
             sceneCtx.terrainMat.metalness = wet ? 0.08 : 0;
-        }
-        if (sceneCtx.waterMat) {
-            sceneCtx.waterMat.roughness = wet ? 0.12 : 0.22;
-            sceneCtx.waterMat.metalness = wet ? 0.3 : 0.2;
         }
         if (sceneCtx.lamps) {
             const lamps = sceneCtx.lamps;
@@ -2389,7 +2448,6 @@ export function createWorld3d(host) {
             }
         }
         fx.water = water;
-        fx.waterBaseZ = WATER_Z;
     }
 
     function disposeObject(obj) {
@@ -2404,6 +2462,7 @@ export function createWorld3d(host) {
         const geos = new Set();
         const mats = new Set();
         scene.traverse(obj => {
+            if (obj.isInstancedMesh) obj.dispose();
             if (obj.geometry) geos.add(obj.geometry);
             const list = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
             for (const m of list) if (m) mats.add(m);
@@ -2662,15 +2721,25 @@ export function createWorld3d(host) {
         camera.right = w / (2 * s);
         camera.top = h / (2 * s);
         camera.bottom = -h / (2 * s);
-        camera.updateProjectionMatrix();
         // view basis: right=(ca,-sa,0), up=(-sy*sa,-sy*ca,vz), back=(-vz*sa,-vz*ca,-sy).
         // The camera sits D back along its own +Z axis from the focus point so
         // every world point (sea below, land and towers above) is in front of
         // it with a normal near/far range - a negative near would invert the
         // depth test and let the ground cover everything above it.
-        const D = CAM_D;
+        // Cover the complete ray footprint on the horizontal sea, including
+        // the bottom edge at minimum zoom and shallow camera angles.
+        const reach = (h / (2 * s) + 60) / Math.max(c.sy, 0.001);
+        const D = Math.max(CAM_D, reach * c.vz + 1500);
         camera.near = 1;
         camera.far = D * 2 + 4000;
+        if (activeScene?.water) {
+            const diameter = 2.2 * (reach + w / (2 * s));
+            activeScene.water.scale.set(diameter, diameter, 1);
+            activeScene.water.position.set(c.fx, c.fy, WATER_Z);
+            const fog = activeScene.scene.fog;
+            fog.near = D + activeScene.fogStart;
+            fog.far = D + Math.max(activeScene.fogEnd, reach * c.vz * 1.65);
+        }
         camera.updateProjectionMatrix();
         // The scene root mirrors Z (z_three = -z_map), so the camera looks down
         // from above in a right-handed world while keeping mapiso.project's
@@ -2826,7 +2895,7 @@ export function createWorld3d(host) {
             pos.needsUpdate = true;
         }
         if (fx.water) {
-            fx.water.position.z = fx.waterBaseZ + Math.sin(nowSec * 0.8) * 0.09;
+            fx.water.material.uniforms.clock.value = nowSec;
         }
         void dt; void data;
     }

@@ -2132,7 +2132,7 @@ function syncLookChips() {
         button.setAttribute('aria-disabled', String(flat));
         button.hidden = false;
         const hint = button.querySelector('small');
-        if (hint) hint.textContent = use3dStage() ? 'Shades land beyond story locations' : 'Hides places not yet visited';
+        if (hint) hint.textContent = use3dStage() ? 'Shades unexplored land and sea' : 'Hides places not yet visited';
     });
     win.querySelectorAll('[data-mz-map-layer]').forEach(button => {
         const layer = button.dataset.mzMapLayer;
