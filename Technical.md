@@ -528,3 +528,5 @@ Modern urban and industrial scenes can have stepped upper floors, glazed storefr
 Run `node --test test/worldstreets.test.js` for the geometry and vehicle eligibility checks.
 
 World3D uses muted urban ground and a darker border around warm stone aprons so lot edges remain legible at neighbourhood scale. `src/worldtrees.js` builds original broadleaf, poplar and evergreen meshes. Placement uses deterministic variation and checks neighbouring crowns before adding a tree. Instancing shares trunk and canopy geometry across sites. These details are local to the renderer and require no World JSON rebuild.
+
+The tree renderer adapts the procedural branches and canopy from the frozen 3DWorld_Revamp lab (streetscape.js and finishes.js). Tilted leaf cards share one generated texture. Orthographic zoom selects one, two or four layers per branch and hides scattered autumn leaves at overview scale. Seasonal tint uses a northern temperate calendar from the latest scene date (English month names or ISO dates), falling back to the world era if absent. Snowy, sandy and alien palettes take precedence. No agent calls or additional scene tags are involved.

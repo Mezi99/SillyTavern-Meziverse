@@ -879,7 +879,7 @@ export function createWorld3d(host) {
 
         return {
             spec, world, record: rawRecord ? rawRecord : {}, places, attachments, context, territories, structure,
-            bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, roads, distanceToSite, urban,
+            date: scene?.date, bounds, storyCenter, cx, cy, halfW, halfH, zAt, amp, basinDepth, seed, roads, distanceToSite, urban,
             anchors: flatAnchors, nowId, nowPlace,
             empty: !rawRecord || (!rawRecord.world && !places.length),
         };
@@ -1570,7 +1570,7 @@ export function createWorld3d(host) {
                 const tx = x + Math.cos(a) * d, ty = y + Math.sin(a) * d;
                 const inside = Math.abs(tx - x) <= owner.halfW && Math.abs(ty - y) <= owner.halfD;
                 if (!inside && roadDistance(data.roads, tx, ty, 34) < 34) continue;
-                treeSpots.push([tx, ty, 0.8 + rnd01('treh', owner.id, i) * 0.6]);
+                treeSpots.push([tx, ty, 0.8 + rnd01('treh', owner.id, i) * 0.6, inside ? GROUND_Z + .35 : 0]);
             }
         };
 
@@ -2154,7 +2154,7 @@ export function createWorld3d(host) {
                 || ponds.some(p => Math.hypot(p.px - x, p.py - y) < p.radius)
                 || data.bays.some(p => Math.hypot(p.x - x, p.y - y) < 24)) treeSpots.splice(i, 1);
         }
-        plantTrees(THREE, root, treeSpots, data, rnd01);
+        const treeDetail = plantTrees(THREE, root, treeSpots, data, rnd01);
 
         /* street lamps around places and context buildings (lit at night / dusk) */
         const lampSpots = [];
@@ -2253,7 +2253,7 @@ export function createWorld3d(host) {
         }
 
         return {
-            root, mats: allMats(), extraGeos: [...extraGeos, ...roofExtras], geos: Object.values(geos),
+            root, treeDetail, mats: allMats(), extraGeos: [...extraGeos, ...roofExtras], geos: Object.values(geos),
             terrainGeo, terrainMat, water, waterMat, windowsMesh, glassMat: mats.glass, lamps,
         };
     }
@@ -2524,7 +2524,7 @@ export function createWorld3d(host) {
         // down on a normal right-handed world with the same screen projection
         built.root.scale.z = -1;
         const sceneCtx = {
-            scene, root: built.root, data, world: data.world, lights, glassMat: built.glassMat,
+            scene, root: built.root, treeDetail: built.treeDetail, data, world: data.world, lights, glassMat: built.glassMat,
             water: built.water, waterMat: built.waterMat, terrainMat: built.terrainMat, lamps: built.lamps,
             fx, mats: built.mats,
         };
@@ -2923,6 +2923,7 @@ export function createWorld3d(host) {
                 rootEl.style.setProperty('--w3d-glow', flash > 0.02 ? cssRgba([236, 240, 255], 0.16 + flash * 0.5) : activeScene.glowCss);
             }
         }
+        activeScene.treeDetail(c.s);
         renderer.render(scene, camera);
         updateLabels(c, w, h);
         updateSvgOverlay(c, w, h);

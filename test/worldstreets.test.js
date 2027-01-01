@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import { buildStreets, hasCars, parkingBays, roadPoint, roadDistance } from '../src/worldstreets.js';
-import { plantTrees } from '../src/worldtrees.js';
+import { plantTrees, treeSeason } from '../src/worldtrees.js';
 import * as props from '../src/cityprops.js';
 
 const world = { genre: 'modern', era: 'present day, late November 2026', terrain: { pattern: 'urban' } };
@@ -80,9 +80,21 @@ test('street trees share three silhouettes, skip overlapping crowns and follow t
         if (key === 'column' && x === 50) return 0;
         return 0.6;
     };
-    plantTrees(THREE, root, spots, { world, urban: true, zAt: x => x * 0.1 }, random);
-    assert.equal(root.children.length, 6);
-    const crowns = root.children.filter(m => m.instanceColor);
+    const zoom = plantTrees(THREE, root, spots, { world, urban: true, zAt: x => x * 0.1 }, random);
+    assert.equal(root.children.length, 8);
+    const litter = root.children.filter(m => m.name === 'fallen');
+    assert.equal(litter.length, 2);
+    zoom(.3);
+    assert.ok(litter.every(m => !m.visible));
+    assert.ok(root.children.filter(m => m.name === 'trunk').every(m => m.geometry.drawRange.count === m.geometry.index.count / 9));
+    const crown = root.children.find(m => m.name === 'crown').geometry;
+    assert.equal(crown.drawRange.count, crown.index.count / 4);
+    zoom(.8);
+    assert.equal(crown.drawRange.count, crown.index.count / 2);
+    zoom(2);
+    assert.equal(crown.drawRange.count, Infinity);
+    assert.ok(litter.every(m => m.visible));
+    const crowns = root.children.filter(m => m.name === 'crown');
     assert.equal(crowns.length, 3);
     assert.equal(crowns.reduce((sum, m) => sum + m.count, 0), 4);
     for (const mesh of root.children) {
@@ -96,4 +108,25 @@ test('street trees share three silhouettes, skip overlapping crowns and follow t
             assert.ok(Math.abs(z - x * 0.1) < 0.001);
         }
     }
+});
+
+test('street tree colours track the story calendar and terrain', () => {
+    assert.equal(treeSeason('2026-03-19'), 'spring');
+    assert.equal(treeSeason('Saturday, November 28, 2026'), 'autumn');
+    assert.equal(treeSeason('midwinter, January'), 'winter');
+    assert.equal(treeSeason('unknown'), 'summer');
+    function trees(date, pattern = 'urban') {
+        const root = new THREE.Group();
+        plantTrees(THREE, root, [[0, 0, 1]], {
+            date, world: { ...world, terrain: { pattern } }, urban: true, zAt: () => 0,
+        }, () => .65);
+        return root.children;
+    }
+    const spring = trees('2026-04-19');
+    const fall = trees('2026-10-19');
+    assert.equal(spring.length, 2);
+    assert.equal(fall.length, 3);
+    assert.equal(trees('2026-10-19', 'snowy').length, 2);
+    assert.deepEqual(spring[1].instanceMatrix.array, fall[1].instanceMatrix.array);
+    assert.notDeepEqual(spring[1].instanceColor.array, fall[1].instanceColor.array);
 });
