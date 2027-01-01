@@ -481,3 +481,20 @@ Regression coverage includes nested relative placement, ID reuse, same-name lots
 If a reply enters a home and ends on a scooter, the home is on the map but the final scene is transit. Automatic expansion makes zero calls. Rebuild world restyles existing places and fills missing neighbourhoods at eligible final stops. The status shows new suggestion and changed style counts. An unchanged count does not establish that the call failed.
 
 World3D considers all territory names at the selected map depth. It resolves on-screen overlap with other labels and the HUD rather than discarding territories after the first 18. Zoom or change detail to separate tightly packed names.
+
+## Phase 5 — narrative travel evaluation
+
+Run `node --test test/mapagent.test.js` for the travel scenarios. They exercise the real scene parser, atlas, plain-text offers, known-locations builder, watcher and saved World3D record. The test supplies narrator turns and simulates the Map Agent provider. No external API or private conversation is needed.
+
+| Story outcome | Observed behaviour |
+| --- | --- |
+| Return to a gallery at the entrance, a familiar room or a newly invented basement | The offer targets the lot. All three replies resolve to that lot with zero requests. Indoor rooms stay off the travel menu. |
+| First visit to suggested shops, directly or inside a new shop | Only the narrated tag promotes the destination. One request adds a neighbour to the correct lot. Another room incurs no extra request. |
+| A truck interrupts the journey | The intermediate underpass appears on the map. Only the warehouse gets neighbours. The intended shops stay available as a suggestion. |
+| Ignore suggestions for 40 replies, then choose one | Zero requests during repeated visits. Neither suggestion enters knownLocations. The later offer includes only the selected description. |
+
+The same seven cases passed against independent in-memory copies of an 85-message story. Its older shops entry lacked a stored address, so that replay used the inferred sibling address that the UI requires users to review in a draft. A recorded trip in the same story also reached a new outdoor destination using the full supplied chain. The narrator incorporated the suggested performers, and the destination gained six neighbours. This is one live example. Scripted replies establish what the extension does with different outcomes and cannot measure how often a given preset will choose them.
+
+**Continuity limits.** A character death in a synthetic branch left the earlier library routine in the stored travel description. Legacy descriptions can also carry obsolete time-of-day details. Review affected drafts before sending. A future description-only refresh should preserve addresses and identities. The story clock also drifted before the recorded trip. Date and time in the current-location hint remain separate follow-up work.
+
+**Spatial continuity.** Reopening unchanged history three times at each of four story checkpoints produced stable positions in an isolated browser. Adding a transit landing and then an outdoor destination changed the district footprint. Atlas packing moved the district and its established lot, and the nearby suggestions followed. Returning to a known home added no footprint and positions held. Revisit World3D placement stability before refining buildings.

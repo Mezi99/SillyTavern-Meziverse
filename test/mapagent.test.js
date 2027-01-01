@@ -172,7 +172,6 @@ test('draft and direct travel use the native composer and recheck the selected d
     push(scene('School'));
     push(scene('Gallery'));
     const snapshot = mapAgentSnapshot();
-    const { travelOffer } = await import('../src/maptravel.js');
     const target = snapshot.destinations.find(d => d.name === 'School');
     const offer = { ...travelOffer(snapshot, null, { id: target.id, known: true }), chatId: 'demo' };
     const sent = [];
@@ -317,4 +316,132 @@ test('a scooter ending excludes the intermediate home even on rebuild, then the 
     assert.equal(calls.length, 3);
     assert.equal(saved.context.c1.at, at);
     assert.notEqual(at, house.id);
+});
+
+const { travelOffer } = await import('../src/maptravel.js');
+const { buildTagAtlas, buildKnownLocations } = await import('../src/mapprompt.js');
+const knownText = () => buildKnownLocations(buildTagAtlas(ctx.chat)).text;
+const gallery = 'The Foundry Gallery';
+const shops = 'Nassau Avenue Shops';
+const park = 'McCarren Park';
+const userTurn = mes => ctx.chat.push({ is_user: true, mes: mes.replaceAll('{{user}}', 'Jin') });
+const findPlace = name => mapAgentSnapshot().places.find(p => p.name === name);
+
+function tripStart() {
+    reset();
+    push(scene(gallery, 'Installation Room'));
+    push(scene(park, '', 'Outdoor'));
+    push(scene('Cafe'));
+    const at = findPlace(park).id;
+    ctx.chatMetadata.meziverse = { world: { context: {
+        c70: { at, name: shops, location: 'USA | City | ' + shops, lot: shops,
+            locationTag: 'Outdoor', description: 'A row of small shops facing the park.' },
+        c16: { at, name: 'School Library', location: 'USA | City | School Library',
+            lot: 'School Library', locationTag: 'Indoor', description: 'Eli usually studies here.' },
+    } } };
+}
+
+function answerWithNeighbour() {
+    ctx.generateRaw = async req => {
+        calls.push(req);
+        const { places, now } = mapAgentSnapshot();
+        const site = places.find(p => p.id === now.placeId);
+        const name = 'Lantern Square';
+        return JSON.stringify({ context: { c999: {
+            at: site.id, name, locationTag: 'Outdoor', lot: name,
+            location: [...site.chain.slice(0, -1), name].join(' | '),
+            description: 'A cobbled square with iron lanterns.',
+        } } });
+    };
+}
+
+function trip(id, known = false) {
+    const offer = travelOffer(mapAgentSnapshot(), agent.worldRecordView(), { id, known });
+    assert.equal(offer.reason, '');
+    assert.doesNotMatch(offer.text, /<scene/);
+    const before = knownText();
+    userTurn(offer.text);
+    assert.equal(knownText(), before);
+    return offer;
+}
+
+for (const room of ['', 'Installation Room', 'Basement']) {
+    test('return to gallery ending at ' + (room || 'lot entrance'), async () => {
+        tripStart();
+        const site = findPlace(gallery);
+        const offer = trip(site.id, true);
+        assert.equal(offer.location, site.chainText);
+        assert.doesNotMatch(offer.text, /Installation Room|Basement/);
+        push(scene(gallery, room));
+        await agent.mapAgentArrived();
+        assert.equal(calls.length, 0);
+        assert.equal(mapAgentSnapshot().now.placeId, site.id);
+        if (room) {
+            assert.equal(findPlace(gallery).inner.filter(i => i.name === room).length, 1);
+            assert.ok(!mapAgentSnapshot().destinations.some(d => d.name === room));
+        }
+    });
+}
+
+for (const room of ['', 'Tailor']) {
+    test('suggested shops first reached at ' + (room || 'lot') + ' then revisited', async () => {
+        tripStart();
+        answerWithNeighbour();
+        const offer = trip('c70');
+        assert.equal(offer.near, park);
+        assert.equal(offer.lot, shops);
+        assert.doesNotMatch(knownText(), /Nassau Avenue Shops/);
+        push(scene(shops, room, room ? 'Indoor' : 'Outdoor'));
+        await agent.mapAgentArrived();
+        const site = findPlace(shops);
+        assert.equal(site.chainText, offer.location);
+        assert.equal(agent.worldRecordView().context.c999.at, site.id);
+        assert.doesNotMatch(knownText(), /Lantern Square/);
+        assert.equal(agent.worldRecordView().identity.promoted[site.id], 'c70');
+        assert.equal(agent.worldRecordView().context.c70, undefined);
+        assert.match(knownText(), /Nassau Avenue Shops/);
+        assert.doesNotMatch(knownText(), /School Library/);
+        userTurn('Jin walks inside.');
+        push(scene(shops, 'Stockroom'));
+        await agent.mapAgentArrived();
+        assert.equal(calls.length, 1);
+        assert.equal(mapAgentSnapshot().now.placeId, site.id);
+    });
+}
+
+test('interrupted trip expands only the actual final stop', async () => {
+    tripStart();
+    answerWithNeighbour();
+    trip('c70');
+    push(scene('Underpass') + ' A truck cuts off the route. ' + scene('Warehouse'));
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 1);
+    assert.equal(mapAgentSnapshot().now.placeId, findPlace('Warehouse').id);
+    assert.equal(agent.worldRecordView().context.c999.at, findPlace('Warehouse').id);
+    assert.match(knownText(), /Underpass/);
+    assert.doesNotMatch(knownText(), /Nassau Avenue Shops/);
+    assert.equal(agent.worldRecordView().context.c70.name, shops);
+    assert.equal(calls[0].prompt.match(/\[NEW\]/g).length, 1);
+});
+
+test('ignored suggestions stay private across 40 replies and the selected trip keeps its description', async () => {
+    tripStart();
+    const original = agent.worldRecordView().context.c70.description;
+    for (let i = 0; i < 40; i++) {
+        userTurn('Jin listens.');
+        push(scene(gallery, 'Installation Room') + (i === 10 ? ' Eli has died.' : ' They talk.'));
+        await agent.mapAgentArrived();
+        assert.doesNotMatch(knownText(), /School Library|Nassau Avenue Shops/);
+    }
+    assert.equal(calls.length, 0);
+    const library = travelOffer(mapAgentSnapshot(), agent.worldRecordView(), { id: 'c16', known: false });
+    assert.match(library.text, /Eli/); // Stored descriptions are currently static.
+    const lateTrip = trip('c70');
+    assert.ok(lateTrip.text.includes(original));
+    assert.doesNotMatch(lateTrip.text, /School Library|Eli/);
+    push(scene(shops, '', 'Outdoor'));
+    await agent.mapAgentArrived();
+    assert.equal(calls.length, 1);
+    assert.match(knownText(), /Nassau Avenue Shops/);
+    assert.doesNotMatch(knownText(), /School Library/);
 });
